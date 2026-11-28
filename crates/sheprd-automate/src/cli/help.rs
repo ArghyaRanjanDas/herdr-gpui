@@ -4,6 +4,9 @@ sheprd-automate: scheduled and manual scripts for Herdr
 Writing scripts:
   check FILE                 Load a script and print its plan, or what is wrong
   steps                      List the steps a script can call
+  samples                    List built-in sample automations
+  install-sample ID --repo PATH
+                             Copy a sample script into PATH/.herdr/automations and register it
 
 Running them on this host:
   approve FILE [--hash H]    Approve a script's exact text after reading its plan

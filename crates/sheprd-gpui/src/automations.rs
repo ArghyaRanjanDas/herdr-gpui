@@ -27,6 +27,7 @@ mod logs;
 mod model;
 mod notify;
 mod page;
+mod samples;
 mod section;
 mod timeline;
 
@@ -168,6 +169,7 @@ pub(crate) enum Mode {
     #[default]
     Hosts,
     Timeline,
+    Samples,
 }
 
 impl Mode {
@@ -176,6 +178,7 @@ impl Mode {
         match self {
             Self::Hosts => crate::i18n::fl!("automations-mode-hosts"),
             Self::Timeline => crate::i18n::fl!("automations-mode-timeline"),
+            Self::Samples => crate::i18n::fl!("automations-mode-samples"),
         }
     }
 
@@ -184,6 +187,7 @@ impl Mode {
         match self {
             Self::Hosts => "hosts",
             Self::Timeline => "timeline",
+            Self::Samples => "samples",
         }
     }
 }
@@ -241,6 +245,10 @@ pub(crate) struct Automations {
     pub(crate) list_hidden: bool,
     /// The one machine the timeline shows, or all.
     pub(crate) filter: Option<Machine>,
+    /// Selected target `(machine, repo)` in the Samples view.
+    pub(crate) sample_repo: Option<(Machine, String)>,
+    /// Which built-in sample has its Luau script preview expanded.
+    pub(crate) sample_expanded: Option<&'static str>,
     pub(crate) runs: HashMap<(Machine, i64), Loaded<RunDetail>>,
     pub(crate) logs: HashMap<LogKey, Loaded<LogText>>,
     /// The version of the `herdr-automate` this app ships, once read.

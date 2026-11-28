@@ -22,6 +22,7 @@ mod error;
 #[cfg(feature = "engine")]
 mod plan;
 pub mod report;
+pub mod samples;
 #[cfg(feature = "engine")]
 mod schedule;
 #[cfg(feature = "engine")]
@@ -53,7 +54,7 @@ pub use script::{End, Script, Trigger};
 #[cfg(feature = "engine")]
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]
-pub use step::{Call, Kind, Step, Verdict};
+pub use step::{AgentMode, Call, Dedupe, IssueSort, Kind, PrCondition, Step, Verdict};
 #[cfg(feature = "engine")]
 pub use tokens::{DATE, Resolved, TIME, Values};
 #[cfg(feature = "engine")]

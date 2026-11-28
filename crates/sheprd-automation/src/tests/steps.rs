@@ -39,7 +39,9 @@ fn each_step_reads_its_arguments() {
         },
         Step::Agent {
             harness: "claude".to_owned(),
+            mode: AgentMode::Terminal,
             prompt: "line one\nline two".to_owned(),
+            follow_ups: Vec::new(),
             worktree: Some("fix".to_owned()),
             base: None,
             wait: true,

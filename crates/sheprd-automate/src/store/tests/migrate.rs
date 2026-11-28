@@ -74,3 +74,54 @@ fn a_database_another_process_already_upgraded_is_left_as_it_is() {
     drop((first, second));
     assert_eq!(Store::open(&path).unwrap().agents(false).unwrap().len(), 1);
 }
+
+#[test]
+fn upgraded_store_supports_dispatch_deduplication() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.sqlite");
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(SCHEMA_1)
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert!(
+        !store
+            .has_dispatch(
+                "/repo/.herdr/automations/pr.luau",
+                "pr_agents",
+                "pr:42",
+                "sha1"
+            )
+            .unwrap()
+    );
+    store
+        .record_dispatch(
+            "/repo/.herdr/automations/pr.luau",
+            "pr_agents",
+            "pr:42",
+            "sha1",
+            Some("w1:p1"),
+            100,
+        )
+        .unwrap();
+    assert!(
+        store
+            .has_dispatch(
+                "/repo/.herdr/automations/pr.luau",
+                "pr_agents",
+                "pr:42",
+                "sha1"
+            )
+            .unwrap()
+    );
+    assert!(
+        !store
+            .has_dispatch(
+                "/repo/.herdr/automations/pr.luau",
+                "pr_agents",
+                "pr:42",
+                "sha2"
+            )
+            .unwrap()
+    );
+}

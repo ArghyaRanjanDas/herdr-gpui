@@ -20,6 +20,9 @@ pub struct Status {
     pub caps: HostCaps,
     /// Tokens every automated agent used today, in the host's zone.
     pub today: Tokens,
+    /// Registered repository paths on this host.
+    #[serde(default)]
+    pub repos: Vec<String>,
     pub scripts: Vec<ScriptStatus>,
     /// Recent runs of every script, newest first, at most [`RECENT_RUNS`].
     pub runs: Vec<RunSummary>,

@@ -372,7 +372,58 @@ fn commands_that_leave_scripts_to_run_start_the_daemon() {
     for command in [
         Command::Status { json: false },
         Command::Steps { json: false },
+        Command::Samples { json: false },
     ] {
         assert!(!run::leaves_scripts_to_run(&command), "{command:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn samples_list_and_install_sample_into_repository() {
+    let fixture = crate::testing::Fixture::new();
+    let repo = fixture.repo();
+    let paths = &fixture.paths;
+
+    let (code, text) = output(&Command::Samples { json: true }, paths);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let listed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let ids: Vec<&str> = listed["samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"pr-greptile-five"), "{ids:?}");
+    assert!(ids.contains(&"pr-fix-ci"), "{ids:?}");
+    assert!(ids.contains(&"triage-issues"), "{ids:?}");
+
+    let install = Command::InstallSample {
+        id: "pr-greptile-five".to_owned(),
+        repo: repo.clone(),
+        json: true,
+    };
+    let (code, text) = output(&install, paths);
+    assert_eq!(code, ExitCode::SUCCESS, "{text}");
+    assert!(
+        repo.join(".herdr/automations/pr-greptile-five.luau")
+            .is_file()
+    );
+
+    // Installing again refuses rather than overwriting local edits.
+    let (code, text) = output(&install, paths);
+    assert_eq!(code, ExitCode::FAILURE, "{text}");
+    assert!(text.contains("already exists"), "{text}");
+
+    // Status immediately sees the registered repo and the new awaiting-approval script.
+    let (code, text) = output(&Command::Status { json: true }, paths);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let status: sheprd_automation::report::Status = serde_json::from_str(&text).unwrap();
+    assert_eq!(status.repos.len(), 1);
+    assert!(
+        status.scripts.iter().any(|s| s.name == "pr-greptile-five"
+            && s.state == sheprd_automation::report::ScriptState::AwaitingApproval),
+        "{:?}",
+        status.scripts
+    );
 }

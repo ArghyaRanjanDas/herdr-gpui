@@ -11474,6 +11474,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sheprd-automation",
+ "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
  "sysinfo 0.39.6",

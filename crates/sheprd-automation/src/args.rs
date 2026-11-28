@@ -107,6 +107,70 @@ impl Site {
         Ok(number as u64)
     }
 
+    /// An optional whole number in `min..=max`, from a Luau number.
+    pub(crate) fn optional_whole(
+        self,
+        table: &Table,
+        field: &'static str,
+        min: u64,
+        max: u64,
+        range: &'static str,
+    ) -> mlua::Result<Option<u64>> {
+        match table.raw_get::<Value>(field)? {
+            Value::Nil => Ok(None),
+            _ => self.whole(table, field, min, max, range).map(Some),
+        }
+    }
+
+    /// An optional sequential list of up to `max_items` strings.
+    pub(crate) fn optional_text_list(
+        self,
+        table: &Table,
+        rule: Text,
+        max_items: usize,
+        range: &'static str,
+    ) -> mlua::Result<Option<Vec<String>>> {
+        let value = table.raw_get::<Value>(rule.field)?;
+        if matches!(value, Value::Nil) {
+            return Ok(None);
+        }
+        let Value::Table(list) = value else {
+            return Err(self.refuse(Problem::Type {
+                field: rule.field,
+                expected: "a list of strings, as in { \"...\" }",
+            }));
+        };
+        let mut count = 0usize;
+        for pair in list.pairs::<Value, Value>() {
+            let (key, _) = pair?;
+            let valid_index = match key {
+                Value::Integer(index) => index >= 1,
+                Value::Number(index) => index.fract() == 0. && index >= 1.,
+                _ => false,
+            };
+            if !valid_index {
+                return Err(self.refuse(Problem::Type {
+                    field: rule.field,
+                    expected: "a list of strings, as in { \"...\" }",
+                }));
+            }
+            count += 1;
+        }
+        let len = usize::try_from(list.raw_len()).unwrap_or(usize::MAX);
+        if count == 0 || count != len || count > max_items {
+            return Err(self.refuse(Problem::Range {
+                field: rule.field,
+                range,
+            }));
+        }
+        let mut items = Vec::with_capacity(count);
+        for index in 1..=count {
+            let entry = list.raw_get::<Value>(index)?;
+            items.push(self.text(entry, rule)?);
+        }
+        Ok(Some(items))
+    }
+
     /// A duration such as `30m`, between `min` and `max`.
     pub(crate) fn duration(
         self,

@@ -101,6 +101,17 @@ pub struct PaneAgent {
     pub agent_session: Option<Session>,
 }
 
+/// One open pane discovered from `herdr pane list` / `workspace list`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenPane {
+    pub pane_id: String,
+    pub cwd: Option<String>,
+    pub branch: Option<String>,
+    pub agent: Option<String>,
+    pub agent_status: Option<String>,
+    pub chat_endpoint: Option<sheprd_chat_protocol::EndpointId>,
+}
+
 /// An agent's session as Herdr knows it: an id or a file path.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Session {
@@ -347,6 +358,152 @@ impl Herdr {
             source,
         })
     }
+
+    /// Sends raw shell input to `pane` (followed by a newline), e.g. to start
+    /// `sheprd-acp` inside a newly created worktree's shell pane.
+    pub fn send_text(&self, pane: &str, text: &str) -> Result<()> {
+        let line = if text.ends_with('\n') {
+            text.to_owned()
+        } else {
+            format!("{text}\n")
+        };
+        self.call(&["pane", "send-text", pane, &line]).map(drop)
+    }
+
+    /// Starts a native `sheprd-acp` chat inside `pane` with a pre-assigned
+    /// endpoint ID so the caller can connect immediately once ready.
+    pub fn start_chat_in_pane(
+        &self,
+        pane: &str,
+        acp_program: &Path,
+        harness: &str,
+        endpoint: &sheprd_chat_protocol::EndpointId,
+    ) -> Result<()> {
+        let program = acp_program.to_string_lossy();
+        let line = format!(
+            " HERDR_ACP_ENDPOINT={} {} {}",
+            sheprd_client::shell_quote(endpoint.as_str()),
+            sheprd_client::shell_quote(&program),
+            sheprd_client::shell_quote(harness),
+        );
+        self.send_text(pane, &line)
+    }
+
+    /// Lists open panes across workspaces along with their cwd, branch, agent
+    /// status, and any `acp` native chat endpoint token.
+    pub fn list_open_panes(&self) -> Result<Vec<OpenPane>> {
+        let mut workspace_info: std::collections::HashMap<
+            String,
+            (Option<String>, Option<String>),
+        > = std::collections::HashMap::new();
+        if let Ok(ws_result) = self.call(&["workspace", "list"])
+            && let Some(workspaces) = ws_result
+                .get("workspaces")
+                .or_else(|| ws_result.as_array().map(|_| &ws_result))
+                .and_then(Value::as_array)
+        {
+            for ws in workspaces {
+                let Some(id) = ws
+                    .get("workspace_id")
+                    .or_else(|| ws.get("id"))
+                    .and_then(Value::as_str)
+                else {
+                    continue;
+                };
+                let path = ws
+                    .get("cwd")
+                    .or_else(|| ws.get("path"))
+                    .or_else(|| ws.pointer("/worktree/path"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let branch = ws
+                    .get("branch")
+                    .or_else(|| ws.pointer("/worktree/branch"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                workspace_info.insert(id.to_owned(), (path, branch));
+            }
+        }
+        let result = self.call(&["pane", "list"])?;
+        let panes = result
+            .get("panes")
+            .or_else(|| result.as_array().map(|_| &result))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut open = Vec::new();
+        for pane in panes {
+            let Some(pane_id) = pane
+                .get("pane_id")
+                .or_else(|| pane.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let ws_id = pane
+                .get("workspace_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let (ws_cwd, ws_branch) = workspace_info.get(ws_id).cloned().unwrap_or((None, None));
+            let cwd = pane
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or(ws_cwd);
+            let branch = pane
+                .get("branch")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or(ws_branch);
+            let agent = pane.get("agent").and_then(Value::as_str).map(str::to_owned);
+            let agent_status = pane
+                .get("agent_status")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let chat_endpoint = extract_acp_endpoint(&pane);
+            open.push(OpenPane {
+                pane_id,
+                cwd,
+                branch,
+                agent,
+                agent_status,
+                chat_endpoint,
+            });
+        }
+        Ok(open)
+    }
+}
+
+fn extract_acp_endpoint(pane: &Value) -> Option<sheprd_chat_protocol::EndpointId> {
+    if let Some(tokens) = pane.get("tokens").and_then(Value::as_array) {
+        for entry in tokens {
+            if let Some(pair) = entry.as_array()
+                && pair.first().and_then(Value::as_str) == Some(sheprd_chat_protocol::TOKEN)
+                && let Some(val) = pair.get(1).and_then(Value::as_str)
+                && let Ok(id) = val.parse()
+            {
+                return Some(id);
+            }
+            if entry.get("key").and_then(Value::as_str) == Some(sheprd_chat_protocol::TOKEN)
+                && let Some(val) = entry.get("value").and_then(Value::as_str)
+                && let Ok(id) = val.parse()
+            {
+                return Some(id);
+            }
+        }
+    }
+    if let Some(map) = pane
+        .get("tokens")
+        .or_else(|| pane.get("metadata"))
+        .or_else(|| pane.get("labels"))
+        .and_then(Value::as_object)
+        && let Some(val) = map.get(sheprd_chat_protocol::TOKEN).and_then(Value::as_str)
+        && let Ok(id) = val.parse()
+    {
+        return Some(id);
+    }
+    None
 }
 
 /// A command's name for messages: its first two words.

@@ -234,7 +234,7 @@ fn write_steps(f: &mut fmt::Formatter<'_>, steps: &[PlannedStep], indent: usize)
         let under = " ".repeat(indent + number.len() + 1);
         // Everything that runs is shown before it is approved: the summary
         // shortens, so the whole text follows, every line escaped.
-        if let Some((label, text)) = step.call.full_text() {
+        for (label, text) in step.call.full_texts() {
             writeln!(f, "{under}┆ {label}:")?;
             for line in text.split('\n') {
                 writeln!(f, "{under}┆ {}", crate::visible(line))?;

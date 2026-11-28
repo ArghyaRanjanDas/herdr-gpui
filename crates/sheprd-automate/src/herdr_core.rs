@@ -153,12 +153,76 @@ impl HerdrCore {
         Ok(Started { checkout, terminal })
     }
 
+    /// A new worktree, and a native `sheprd-acp` chat started in it with a
+    /// pre-assigned endpoint ID and `acp` label so Sheprd attaches to it.
+    pub fn start_chat(
+        &self,
+        start: &AgentStart<'_>,
+        acp_program: &Path,
+        endpoint: &sheprd_chat_protocol::EndpointId,
+        until: Until<'_>,
+    ) -> Result<Started> {
+        let core = self.core()?;
+        let checkout = Self::create_worktree(start.repo, start.branch, start.base, until)?;
+        until.check()?;
+        let argv = vec![
+            acp_program.to_string_lossy().into_owned(),
+            start.harness.to_owned(),
+        ];
+        let cwd = checkout.to_string_lossy();
+        let run = Run {
+            argv: &argv,
+            cwd: Some(&cwd),
+            env: BTreeMap::from([(sheprd_chat_protocol::ENDPOINT_ENV, endpoint.as_str())]),
+            keep: true,
+            labels: BTreeMap::from([
+                (RUN_LABEL, start.label),
+                (sheprd_chat_protocol::TOKEN, endpoint.as_str()),
+            ]),
+            name: Some(start.branch),
+            ..Run::default()
+        };
+        let terminal = core.run(&run)?.address;
+        Ok(Started { checkout, terminal })
+    }
+
     /// Sends `prompt` once the agent in `terminal` is ready; with `wait`,
     /// returns once it is done with it. Stopping ends the wait, not the
     /// agent, which keeps its terminal as any agent the daemon started does.
     pub fn prompt(&self, terminal: &str, prompt: &str, wait: bool, until: Until<'_>) -> Result<()> {
         let core = self.core()?;
         let sent = agent::prompt(&core, terminal, prompt, until)?;
+        if wait {
+            agent::finish(&core, terminal, sent.turn, until)?;
+        }
+        Ok(())
+    }
+
+    /// Sends `prompt` to an already-running terminal agent, optionally
+    /// requiring that it currently reports `idle` status.
+    pub fn prompt_existing(
+        &self,
+        terminal: &str,
+        prompt: &str,
+        idle_only: bool,
+        wait: bool,
+        until: Until<'_>,
+    ) -> Result<()> {
+        let core = self.core()?;
+        let sent = if idle_only {
+            core.send(&sheprd_core_client::wire::SendText {
+                terminal,
+                text: prompt,
+                only_if: Some("idle"),
+                ..Default::default()
+            })?
+        } else {
+            core.send(&sheprd_core_client::wire::SendText {
+                terminal,
+                text: prompt,
+                ..Default::default()
+            })?
+        };
         if wait {
             agent::finish(&core, terminal, sent.turn, until)?;
         }

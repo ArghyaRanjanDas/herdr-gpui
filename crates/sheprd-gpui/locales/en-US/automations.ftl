@@ -6,6 +6,7 @@
 automations-title = Automations
 automations-mode-hosts = Hosts
 automations-mode-timeline = Timeline
+automations-mode-samples = Samples
 automations-updating = Updating…
 automations-refresh = Refresh
 # The header's meter of tokens agents used today, against the hosts' caps.
@@ -22,6 +23,15 @@ automations-reading = Reading…
 automations-missing-here = sheprd-automate is not installed here, and this app does not ship it.
 automations-missing-host = sheprd-automate is not installed on this host.
 automations-no-scripts = No scripts yet. Put one in .herdr/automations/ of a repository, check it with `sheprd-automate check`, then approve it here.
+automations-browse-samples = Browse samples
+automations-samples-intro = Ready-to-use scripts showing what Sheprd automations can do. Adding a sample copies it into the repository's .herdr/automations folder for you to review and approve before it runs.
+automations-samples-repo = Target repository
+automations-samples-no-repo = Open a Git repository workspace or register one with `sheprd-automate repo add` to add a sample.
+automations-sample-add = Add to repository
+automations-sample-added = Added
+automations-sample-show-script = Show script
+automations-sample-hide-script = Hide script
+automations-doing-install-sample = Adding sample…
 automations-enable = Enable automations
 # $version is sheprd-automate's version, such as 0.4.2.
 automations-update-to = Update to { $version }

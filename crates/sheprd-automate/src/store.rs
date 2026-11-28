@@ -14,13 +14,22 @@ pub use rows::{
     AgentRow, DaemonRow, NewRun, Request, RequestKind, RunRow, ScriptRow, StepRow, Switch,
 };
 
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// What each older schema needs to become the next one.
-const MIGRATIONS: &[(i64, &str)] = &[(
-    1,
-    "ALTER TABLE steps ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';
-     ALTER TABLE agents ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';",
-)];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (
+        1,
+        "ALTER TABLE steps ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';
+         ALTER TABLE agents ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';",
+    ),
+    (
+        2,
+        "CREATE TABLE IF NOT EXISTS dispatches (
+             script TEXT NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL,
+             fingerprint TEXT NOT NULL, pane TEXT, dispatched_at INTEGER NOT NULL,
+             PRIMARY KEY (script, kind, item_key, fingerprint));",
+    ),
+];
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SCHEMA: &str = "
@@ -66,6 +75,10 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE TABLE IF NOT EXISTS daemon (
     id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER, version TEXT, started_at INTEGER,
     beat_at INTEGER, paused_all INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS dispatches (
+    script TEXT NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, pane TEXT, dispatched_at INTEGER NOT NULL,
+    PRIMARY KEY (script, kind, item_key, fingerprint));
 ";
 
 pub struct Store {
@@ -662,6 +675,47 @@ impl Store {
         self.connection.execute(
             "UPDATE daemon SET pid = NULL, beat_at = NULL WHERE id = 1",
             [],
+        )?;
+        Ok(())
+    }
+
+    // Cross-run dispatch deduplication
+
+    /// Whether `script` already dispatched `kind` for `item_key` at `fingerprint`.
+    pub fn has_dispatch(
+        &self,
+        script: &str,
+        kind: &str,
+        item_key: &str,
+        fingerprint: &str,
+    ) -> Result<bool> {
+        let found: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT 1 FROM dispatches
+                 WHERE script = ?1 AND kind = ?2 AND item_key = ?3 AND fingerprint = ?4",
+                params![script, kind, item_key, fingerprint],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Records a dispatch so future runs with matching dedupe scope skip it.
+    pub fn record_dispatch(
+        &self,
+        script: &str,
+        kind: &str,
+        item_key: &str,
+        fingerprint: &str,
+        pane: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO dispatches
+                 (script, kind, item_key, fingerprint, pane, dispatched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![script, kind, item_key, fingerprint, pane, now],
         )?;
         Ok(())
     }

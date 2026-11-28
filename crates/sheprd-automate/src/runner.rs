@@ -110,6 +110,14 @@ pub fn execute(
     let mut walker = Walker::new(trigger);
     let deadline = Instant::now() + plan.caps.wall_time;
     let reserved = Cell::new(None);
+    let agents = Cell::new(0u32);
+    let reserve_agent = || -> std::result::Result<Reservation, String> {
+        let count = agents.get();
+        let slot = agent_cap(&store, settings, slots, &plan, &job.path, count)
+            .map_err(|halt| halt.to_string())?;
+        agents.set(count + 1);
+        Ok(slot)
+    };
     let context = StepContext {
         paths,
         store: &store,
@@ -121,11 +129,11 @@ pub fn execute(
         worktree: job.worktree.as_ref(),
         stop: &job.stop,
         reserved: &reserved,
+        reserve_agent: &reserve_agent,
         now,
     };
     let mut log_tails = Vec::<Option<String>>::new();
     let mut run_ids = Vec::<Option<String>>::new();
-    let mut agents = 0u32;
     let mut failure = None::<String>;
     let end = job
         .source
@@ -142,11 +150,12 @@ pub fn execute(
                 return Verdict::Halt(Halt::OffPlan);
             }
             if call.step.kind() == Kind::Agent {
-                match agent_cap(&store, settings, slots, &plan, &job.path, agents) {
+                let count = agents.get();
+                match agent_cap(&store, settings, slots, &plan, &job.path, count) {
                     Ok(slot) => reserved.set(Some(slot)),
                     Err(halt) => return Verdict::Halt(halt),
                 }
-                agents += 1;
+                agents.set(count + 1);
             }
             let values = Values {
                 date: &job.date,
