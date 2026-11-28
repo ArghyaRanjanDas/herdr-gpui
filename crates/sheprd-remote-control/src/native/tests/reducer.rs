@@ -117,6 +117,7 @@ fn entries() -> Vector {
             entry: entry(
                 1,
                 EntryKind::User {
+                    guest: None,
                     text: "Look at this\n\u{1f4ce} shot.png".into(),
                     files: 1,
                     note: None,
@@ -142,6 +143,7 @@ fn entries() -> Vector {
                         data: "R0lGODlhAQABAAAAACw=".into(),
                         kind: ImageType::Gif,
                     },
+                    caption: None,
                 },
             ),
         },
@@ -289,6 +291,7 @@ fn session() -> Vector {
         },
         Change::Queue {
             queued: vec![Queued {
+                guest: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {
                     path: "/tmp/shot.png".into(),
                 }],
@@ -301,6 +304,7 @@ fn session() -> Vector {
         Change::Clients { count: 2 },
         Change::Session {
             session: Some(SessionInfo {
+                can_steer: false,
                 continued: None,
                 cwd: Some("/work".into()),
                 id: "s1".into(),

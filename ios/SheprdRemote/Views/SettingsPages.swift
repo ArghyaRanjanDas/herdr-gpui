@@ -2,88 +2,24 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
-/// Settings > Computers: the paired computers, each opening its page, with
-/// Edit to forget them and a button to pair another.
-struct ComputersSettingsView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(WindowState.self) private var window: WindowState?
-    @State private var forgetting: Computer?
-    @State private var editMode = EditMode.inactive
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(model.computers) { computer in
-                    NavigationLink {
-                        ComputerScreen(device: computer.device).makesRoomForConnectionToast()
-                    } label: {
-                        ComputerRow(computer: computer)
-                    }
-                    .swipeActions {
-                        // Not `.destructive`: that removes the row before
-                        // the confirmation answers.
-                        Button("Forget", systemImage: "trash") { forgetting = computer }.tint(.red)
-                    }
-                }
-                .onDelete { offsets in forgetting = offsets.first.map { model.computers[$0] } }
-                Button("Pair a Computer", systemImage: "plus") { window?.pairing = true }
-            } footer: {
-                if !model.computers.isEmpty {
-                    Text("Forgetting a computer removes its chats from this \(UIDevice.current.model). It does not stop Sheprd there.")
-                }
-            }
-        }
-        .agentGuideScrolling()
-        .navigationTitle("Computers")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if !model.computers.isEmpty { EditButton() } }
-        .forgetConfirmation($forgetting)
-        .environment(\.editMode, $editMode)
-        #if DEBUG
-        .task { if UserDefaults.standard.bool(forKey: "editComputers") { editMode = .active } }
-        #endif
-    }
-}
-
-/// A computer in Settings: its name, then how it stands or where it is.
-private struct ComputerRow: View {
-    @Environment(AppModel.self) private var model
-    var computer: Computer
-
-    var body: some View {
-        let machine = model.fleet.machines.first { $0.id == computer.device }
-        let status = machine?.status
-        VStack(alignment: .leading, spacing: 2) {
-            Text(model.displayName(computer))
-            if status == .revoked {
-                ComputerStatusLine(status: .revoked).font(.caption)
-            } else if status == .outdated || machine?.needsUpdate == true {
-                ComputerStatusLine(status: .outdated).font(.caption)
-            } else if let vouching = model.vouching(computer) {
-                let via = "via \(model.displayName(vouching))"
-                Text(computer.relay == nil ? via : "\(via) · \(Computer.relayLabel)")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if let label = computer.reachLabel {
-                Text(label).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
 /// Settings > Chats.
 struct ChatSettingsView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(RowLines.key) private var rowLines = RowLines.choices.lowerBound
+    @AppStorage(RowLines.key) private var rowLines = RowLines.detailDefault
+    @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
 
     var body: some View {
         List {
             Section {
+                Picker("Title Lines", selection: $titleLines) {
+                    ForEach(RowLines.choices, id: \.self) { Text($0, format: .number).tag($0) }
+                }
                 Picker("Lines per Row", selection: $rowLines) {
                     ForEach(RowLines.choices, id: \.self) { Text($0, format: .number).tag($0) }
                 }
                 .agentHighlight(.chatRows)
             } footer: {
-                Text("How much of a chat's latest reply or summary its row shows in the lists.")
+                Text("How much of a chat's title, and of its latest reply or summary, its row shows in the lists.")
             }
             Section {
                 NavigationLink(value: AgentSettingsPage.textShortcuts) {

@@ -286,6 +286,7 @@ impl Projection {
         }
         let kind = match role {
             Role::User => EntryKind::User {
+                guest: None,
                 text: crate::project::shown(&text).to_owned(),
                 files: 0,
                 note: None,
@@ -432,6 +433,7 @@ impl Projection {
             return;
         }
         self.transcript.session = Some(SessionInfo {
+            can_steer: false,
             continued: None,
             id: limited(id, MAX_ID),
             cwd: (!cwd.is_empty()).then(|| limited(cwd, MAX_CWD)),

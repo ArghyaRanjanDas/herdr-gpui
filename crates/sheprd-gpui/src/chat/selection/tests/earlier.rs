@@ -8,6 +8,7 @@ fn user(id: u64, text: &str) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::User {
+            guest: None,
             files: 0,
             note: None,
             text: text.to_owned(),
@@ -32,6 +33,7 @@ fn continued() -> (Transcript, Prepared, Vec<(EntryId, u64)>) {
         },
     ]);
     transcript.session = Some(SessionInfo {
+        can_steer: false,
         continued: Some(EntryId(5)),
         cwd: None,
         id: "s".into(),

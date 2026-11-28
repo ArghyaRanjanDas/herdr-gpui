@@ -209,6 +209,10 @@ pub enum EntryKind {
         /// to see what the agent was told; ones that predate it skip it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// Who wrote it, when the person allowed a guest's prompt rather
+        /// than typing it (revision 6).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guest: Option<crate::Guest>,
     },
     /// The agent's answer, streamed in chunks.
     Agent {
@@ -222,6 +226,10 @@ pub enum EntryKind {
     Image {
         author: Author,
         image: Image,
+        /// What the picture shows, in at most [`crate::MAX_CAPTION`]
+        /// characters: a title line, then any detail on the lines after it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
     },
     Tool(Tool),
     /// How a prompt turn ended: how long it took and what it used.
@@ -429,6 +437,11 @@ pub struct Permission {
     /// choices; answered with [`Command::AnswerQuestion`](crate::Command::AnswerQuestion).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
+    /// A guest's prompt waiting for the person, rather than a question
+    /// from the agent; answered with its [`GUEST_ALLOW`](crate::GUEST_ALLOW)
+    /// or [`GUEST_DENY`](crate::GUEST_DENY) option (revision 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<Box<crate::GuestPrompt>>,
     pub title: String,
 }
 
@@ -521,6 +534,9 @@ pub struct Mode {
 pub struct Queued {
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// Who wrote it, for a guest's prompt the person allowed (revision 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<crate::Guest>,
     /// Kept when the turn was stopped: it waits until sent now or
     /// withdrawn, and no later turn's end sends it.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -567,6 +583,9 @@ impl Attachment {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
+    /// The agent accepts a queued message inside its running turn.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub can_steer: bool,
     /// The notice that closes the conversation a continued session brought
     /// with it, such as a terminal agent's moved into this chat: entries up
     /// to it came before this chat, and a client may fold them.

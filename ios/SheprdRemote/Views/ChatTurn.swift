@@ -1,90 +1,136 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// One turn of a conversation: the prompt as its heading, the steps folded
-/// to one line, the answer, then the files it changed. Every turn reads the
-/// same, so the conversation scrolls back through its history as a messages
-/// app does.
-struct ChatTurn: View {
-    let entries: ArraySlice<Entry>
+/// Static helpers and flattened row views for a chat turn (`ChatTurnRow`).
+/// Each part of a turn is rendered as a direct child of `ChatDocument`'s
+/// `LazyVStack` so long coding turns stay lazy during navigation pushes and
+/// scrolling.
+enum ChatTurn {
+    /// A transcript's entries split where each prompt starts; whatever came
+    /// before the first prompt is a turn of its own, without a heading.
+    static func split(_ entries: [Entry]) -> [ArraySlice<Entry>] {
+        ChatTurns.split(entries)
+    }
+
+    static func stepsLine(_ tools: [Tool]) -> String {
+        ChatTurns.stepsLine(tools)
+    }
+}
+
+/// One turn's prompt heading, brief card, or collapsible prompts-only header.
+struct ChatPromptRow: View {
+    let text: String
     /// Set on the latest turn: whether its prompt has scrolled up past the
     /// top of the chat, so the chat pins it there.
     var promptAbove: Binding<Bool>?
     /// Set when another agent wrote the prompt: it shows as a card.
     var brief: Brief?
-
-    /// A transcript's entries split where each prompt starts; whatever came
-    /// before the first prompt is a turn of its own, without a heading.
-    static func split(_ entries: [Entry]) -> [ArraySlice<Entry>] {
-        var turns: [ArraySlice<Entry>] = []
-        var start = entries.startIndex
-        for index in entries.indices where index > start {
-            if case .user = entries[index].kind {
-                turns.append(entries[start ..< index])
-                start = index
-            }
-        }
-        if start < entries.endIndex { turns.append(entries[start...]) }
-        return turns
-    }
+    var promptsOnly = false
+    var peeked = false
+    var collapsedMeta: String?
+    var onTogglePeek: (() -> Void)?
 
     var body: some View {
-        let tools = entries.compactMap { if case let .tool(tool) = $0.kind { tool } else { nil } }
-        let prompt: (text: String, rest: ArraySlice<Entry>)? = if case let .user(text, _) = entries.first?.kind {
-            (text, entries.dropFirst())
-        } else {
-            nil
-        }
-        VStack(alignment: .leading, spacing: 16) {
-            if let prompt {
-                if let promptAbove {
-                    heading(prompt.text)
-                        .id(PinnedPrompt.anchor)
-                        // Below the viewport (reading earlier turns) is not
-                        // "above": only a prompt scrolled past pins.
-                        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { promptAbove.wrappedValue = $0 }
-                } else {
-                    heading(prompt.text)
-                }
-            }
-            if !tools.isEmpty {
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(tools, id: \.callId) { ToolRow(tool: $0) }
+        if promptsOnly {
+            Button {
+                onTogglePeek?()
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        heading(selectable: false)
+                        if let collapsedMeta {
+                            Text(collapsedMeta)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .padding(.leading, 13)
+                                .transition(.opacity)
+                        }
                     }
-                    .padding(.top, 6)
-                } label: {
-                    Label(Self.stepsLine(tools), systemImage: "list.bullet.indent")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(peeked ? 90 : 0))
                 }
-                Divider()
+                .padding(.vertical, 4)
+                .contentShape(.rect)
             }
-            ForEach(Array(prompt?.rest ?? entries)) { entry in
-                if case .tool = entry.kind {} else { EntryView(entry: entry) }
-            }
-            ForEach(tools.flatMap(Self.diffs), id: \.path) { diff in
-                DiffBlock(path: diff.path, old: diff.old, new: diff.new)
-            }
+            .buttonStyle(.plain)
+            .accessibilityHint(peeked ? "Collapses this turn" : "Shows this turn's response")
+        } else if let promptAbove {
+            heading(selectable: true)
+                // Below the viewport (reading earlier turns) is not
+                // "above": only a prompt scrolled past pins.
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { promptAbove.wrappedValue = $0 }
+        } else {
+            heading(selectable: true)
         }
     }
 
     @ViewBuilder
-    private func heading(_ text: String) -> some View {
+    private func heading(selectable: Bool) -> some View {
         if let brief {
             BriefCard(text: text, brief: brief)
         } else {
-            PromptHeading(text: PastedEnvelope.unwrap(text))
+            PromptHeading(text: PastedEnvelope.unwrap(text), selectable: selectable)
         }
     }
+}
 
-    static func stepsLine(_ tools: [Tool]) -> String {
-        let edited = Set(tools.filter { $0.kind == .edit }.flatMap(\.locations)).count
-        let steps = "\(tools.count) step\(tools.count == 1 ? "" : "s")"
-        return edited > 0 ? "\(steps) · \(edited) file\(edited == 1 ? "" : "s") changed" : steps
+/// Folded tool calls for a turn. Uses an explicit `expanded` gate instead of
+/// `DisclosureGroup` so collapsed turns with dozens of tool calls build zero
+/// `ToolRow` views until tapped.
+struct ChatStepsRow: View {
+    let tools: [Tool]
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Label(ChatTurn.stepsLine(tools), systemImage: "list.bullet.indent")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .padding(.vertical, 4)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(expanded ? "Hides steps" : "Shows steps")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(tools, id: \.callId) { ToolRow(tool: $0) }
+                }
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+            }
+
+            Divider().padding(.top, 8)
+        }
     }
+}
 
-    private static func diffs(_ tool: Tool) -> [(path: String, old: String?, new: String)] {
-        tool.content.compactMap { if case let .diff(path, old, new) = $0 { (path, old, new) } else { nil } }
+/// Action shown at the foot of an inline-peeked turn in prompts-only mode.
+struct ChatShowFullRow: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Show full session here", systemImage: "arrow.up.left.and.arrow.down.right")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(.accentColor)
     }
 }
 
@@ -93,6 +139,7 @@ struct ChatTurn: View {
 /// path shows as a picture mark. Any other path stays as typed.
 private struct PromptHeading: View {
     let text: String
+    var selectable = true
 
     var body: some View {
         let (words, pictures) = PromptPictures.split(text)
@@ -104,7 +151,12 @@ private struct PromptHeading: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 if !words.isEmpty {
-                    SizedPlain(text: words, style: .title3).font(.title3.weight(.semibold)).textSelection(.enabled)
+                    let heading = SizedPlain(text: words, style: .title3).font(.title3.weight(.semibold))
+                    if selectable {
+                        heading.textSelection(.enabled)
+                    } else {
+                        heading
+                    }
                 }
             }
         }

@@ -20,6 +20,7 @@ mod construct;
 mod copy_mode;
 mod device_themes;
 mod double_shift;
+mod edge_light;
 pub(crate) mod file_drop;
 mod file_links;
 pub(crate) use file_links::FileLink;
@@ -792,6 +793,9 @@ impl SheprdWindow {
         self.update_merged_cleanup(window, cx);
         self.follow_removed_front(cx);
         if self.update_git() {
+            cx.notify();
+        }
+        if self.follow_changes_panel(cx) {
             cx.notify();
         }
         if self.update_usage(cx) {

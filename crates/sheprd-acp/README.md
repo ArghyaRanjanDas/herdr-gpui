@@ -424,13 +424,17 @@ how long it took and the tokens it used. Settings the agent offers through
 ACP's session config options (model, thinking level, mode, and any others)
 change from **Ctrl+O** here and from the header's buttons in Sheprd; the
 agent's slash commands complete after `/`, and Up and Down step through the
-session's earlier prompts, whichever client sent them.
+session's earlier prompts, whichever client sent them. PgUp/PgDn and the mouse
+wheel scroll back through the transcript without changing the prompt.
 
 ## Choosing the agent
 
-`--choose` starts a built-in agent but lets any client switch the chat to
-another one installed on the same machine whenever the agent is idle. A
-switch during a turn is refused with `agent_fixed`. The transcript then carries `harnesses`: the agents installed here (and
+Every built-in agent chat (whether started interactively, by another agent, or
+continued with `--load`, `--resume`, or `restore`) lets any client switch the
+chat to another built-in agent installed on the same machine whenever the agent
+is idle. `--choose` is accepted for compatibility and refused only for a custom
+command (`-- COMMAND`). A switch during a turn is refused with `agent_fixed`.
+The transcript then carries `harnesses`: the agents installed here (and
 the one the chat started with, even when only `npx` can run it) and the one
 running now. **Ctrl+O** shows it as the first row here; a client sends
 `SetAgent`.
@@ -460,13 +464,13 @@ handed only what happened since it last took part. When it cannot continue
 that session, it starts a new one and is handed the whole conversation. The
 handoff is built by `sheprd_chat_protocol::handoff`.
 
-`--choose` refuses a custom command, extra agent arguments, `--load`, and
-`--resume`, since another agent could not take any of them over.
+A custom command (`-- COMMAND`) keeps agent switching off, and passing
+`--choose` with one is refused.
 
 ## Behaviour
 
 - Prompts sent while the agent works are queued and sent in order; cancelling
-  ends the turn, declines pending permission requests, and drops the queue.
+  ends the turn, declines pending permission requests, and holds the queue.
 - The agent runs in its own process group and stops with the program.
 - The program advertises no file system, terminal, or elicitation support, so
   agents use their own tools; it answers only permission requests.
@@ -532,6 +536,11 @@ handoff is built by `sheprd_chat_protocol::handoff`.
   socket in `$XDG_STATE_HOME/herdr/acp` (or `~/.local/state/herdr/acp`), on
   Windows the named pipe `\\.\pipe\herdr-acp-<id>`, either one reachable by
   this user alone, so only from a Sheprd on the same machine.
+- Sheprd on another machine reaches these endpoints over SSH as this user:
+  it runs `sheprd-acp multiplex` once per host, whose standard streams carry
+  up to 64 chat connections at once, each bounded to 256 KiB in flight per
+  direction (`sheprd_chat_protocol::mux`). Older Sheprd releases, and Sheprd
+  facing an older `sheprd-acp`, run `sheprd-acp connect ID` once per chat.
 - A chat that is killed rather than quit leaves its Unix socket file behind;
   the next chat to start removes sockets nothing answers on. A pipe goes away
   with its process.

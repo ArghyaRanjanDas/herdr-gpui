@@ -20,6 +20,7 @@ fn user(id: u64, text: &str) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::User {
+            guest: None,
             files: 0,
             note: None,
             text: text.into(),
@@ -96,6 +97,7 @@ pub(super) fn apply(case: &str, transcript: &mut Transcript) {
         None,
     ));
     transcript.session = Some(SessionInfo {
+        can_steer: false,
         continued: Some(DIVIDER),
         cwd: None,
         id: "synthetic-preview-session".into(),

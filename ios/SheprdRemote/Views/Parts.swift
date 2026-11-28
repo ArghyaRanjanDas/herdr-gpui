@@ -129,7 +129,8 @@ private struct AgentLabels: View {
 }
 
 struct ChatRowLabel: View {
-    @AppStorage(RowLines.key) private var lines = RowLines.choices.lowerBound
+    @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
+    @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: ChatItem
     var showsComputer = true
     /// Off on the workspace's own screen, which names it already.
@@ -147,7 +148,7 @@ struct ChatRowLabel: View {
                 .statusBadge(StatusMark(status: item.chat.status, asking: item.question != nil))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(title).lineLimit(1)
+                    Text(title).lineLimit(RowLines.clamped(titleLines))
                         .fontWeight(item.unread ? .semibold : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if item.drafted {
@@ -258,7 +259,8 @@ enum RowPlace {
 /// detail line, so it reads apart from a chat, and what its screen last
 /// showed follows where it runs.
 struct AgentTerminalRowLabel: View {
-    @AppStorage(RowLines.key) private var lines = RowLines.choices.lowerBound
+    @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
+    @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: TerminalItem
     var showsComputer = true
     /// Off on the workspace's own screen, which shows the tab's name
@@ -275,7 +277,7 @@ struct AgentTerminalRowLabel: View {
                 .statusBadge(StatusMark(status: item.agent?.status ?? .unknown))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.title).lineLimit(1)
+                    Text(item.title).lineLimit(RowLines.clamped(titleLines))
                         .fontWeight(item.unread ? .semibold : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if !item.needsYou, !item.working, let date = item.changed { LastAnswer(date: date, unread: item.unread) }
@@ -343,7 +345,8 @@ struct LastAnswer: View {
     }
 }
 
-/// A question with its options as buttons, answered in place.
+/// A question with its options as buttons, answered in place. Its title and
+/// question open the chat, to read what the question refers to.
 struct AnswerCard: View {
     @Environment(AppModel.self) private var model
     var item: ChatItem
@@ -353,15 +356,24 @@ struct AnswerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                AgentIcon(agent: item.chat.agent, size: 24)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(item.chat.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text("\(item.computer.name) · \(item.workspace.label)").font(.caption).foregroundStyle(.secondary)
+            NavigationLink(value: Route.chat(item.key, title: item.chat.title)) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        AgentIcon(agent: item.chat.agent, size: 24)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(item.chat.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text("\(item.computer.name) · \(item.workspace.label)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    AgentLabels(tags: item.workspace.rowLabels(agent: item.chat.labels))
+                    Text(question.title)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
-            AgentLabels(tags: item.workspace.rowLabels(agent: item.chat.labels))
-            Text(question.title)
+            .buttonStyle(.plain)
+            .navigationLinkIndicatorVisibility(.hidden)
+            .accessibilityHint("Opens the chat")
             // Permissions fit on one row; a question's answers get a row each.
             let compact = question.options.allSatisfy { $0.kind != .other } && question.options.count <= 4
             if compact {

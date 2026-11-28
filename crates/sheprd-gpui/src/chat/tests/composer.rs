@@ -6,7 +6,7 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
-use gpui::{ClipboardItem, TestAppContext};
+use gpui::{ClipboardItem, Modifiers, TestAppContext};
 use sheprd_chat_protocol::Command;
 use sheprd_client::ConnectTarget;
 
@@ -35,6 +35,27 @@ fn paste_key() -> &'static str {
         "cmd-v"
     } else {
         "ctrl-shift-v"
+    }
+}
+
+#[gpui::test]
+fn composer_action_icons_follow_font_size(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    for font_size in [14., 24., 48.] {
+        view.update(cx, |view, _| view.config.terminal.size = font_size);
+        poll(&view, &program, cx);
+        for (id, mark) in [
+            ("chat-attach", "chat-attach-icon"),
+            ("chat-shortcuts", "chat-shortcuts-icon"),
+        ] {
+            let button = cx.debug_bounds(id).unwrap();
+            let icon = cx.debug_bounds(mark).unwrap();
+            let side = gpui::px(font_size - 1.);
+            assert_eq!(icon.size, gpui::size(side, side));
+            assert!(button.contains(&icon.origin) && button.contains(&icon.bottom_right()));
+        }
     }
 }
 
@@ -169,6 +190,7 @@ fn a_long_queue_keeps_the_composer_in_the_pane(cx: &mut TestAppContext) {
     transcript.status = Status::Working;
     transcript.queued = (0..20)
         .map(|n| sheprd_chat_protocol::Queued {
+            guest: None,
             attachments: Vec::new(),
             id: sheprd_chat_protocol::CommandId::random(),
             held: false,
@@ -205,6 +227,7 @@ fn a_steered_prompt_cannot_be_withdrawn_or_sent_now(cx: &mut TestAppContext) {
     transcript.queued = [true, false]
         .into_iter()
         .map(|steered| sheprd_chat_protocol::Queued {
+            guest: None,
             attachments: Vec::new(),
             id: sheprd_chat_protocol::CommandId::random(),
             held: false,
@@ -212,16 +235,44 @@ fn a_steered_prompt_cannot_be_withdrawn_or_sent_now(cx: &mut TestAppContext) {
             text: format!("steered {steered}"),
         })
         .collect();
+    let waiting = transcript.queued[1].id;
+    transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 1 });
+    transcript.session = Some(sheprd_chat_protocol::SessionInfo {
+        can_steer: true,
+        continued: None,
+        cwd: None,
+        id: "s".into(),
+        title: None,
+    });
     let snapshot = ServerMessage::Snapshot {
         cursor: cursor(1, 0),
         transcript: Box::new(transcript),
     };
-    let _stream = attach_with(&view, &program, snapshot, cx);
+    let mut stream = attach_with(&view, &program, snapshot, cx);
     // The agent already has the first; only the second waits to be sent.
     assert!(cx.debug_bounds("chat-unqueue-0").is_none());
-    assert!(cx.debug_bounds("chat-send-now-0").is_none());
+    assert!(cx.debug_bounds("chat-steer-0").is_none());
     assert!(cx.debug_bounds("chat-unqueue-1").is_some());
-    assert!(cx.debug_bounds("chat-send-now-1").is_some());
+    let steer = cx.debug_bounds("chat-steer-1").unwrap();
+    let hint_shown = std::rc::Rc::new(std::cell::Cell::new(false));
+    let observed = hint_shown.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.observe_new::<crate::menu::SettingsHint>(move |hint, _, _| {
+            observed.set(hint.text.as_ref() == crate::i18n::fl!("chat-steer-hint"));
+        })
+    });
+    cx.simulate_mouse_move(steer.center(), None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(hint_shown.get(), "hover explains steering");
+    cx.simulate_click(steer.center(), Modifiers::default());
+    assert!(matches!(
+        read(&mut stream),
+        Some(ClientMessage::Command {
+            command: Command::SendNow { id },
+            ..
+        }) if id == waiting
+    ));
 }
 
 #[gpui::test]

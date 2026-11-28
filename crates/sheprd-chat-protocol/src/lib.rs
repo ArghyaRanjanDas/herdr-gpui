@@ -10,10 +10,12 @@ mod endpoint;
 mod error;
 pub mod excerpt;
 mod frame;
+mod guest;
 pub mod handoff;
 mod harnesses;
 mod media;
 mod model;
+pub mod mux;
 pub mod naming;
 mod origin;
 mod private;
@@ -32,8 +34,12 @@ pub use endpoint::{
 };
 pub use error::{Error, Result};
 pub use frame::{MAX_FRAME_SIZE, encode_frame, read_frame, write_frame};
+pub use guest::{
+    GUEST_ALLOW, GUEST_DENY, Guest, GuestPrompt, MAX_GUEST_NAME, MAX_GUEST_PROMPT_SIZE,
+    MAX_GUEST_TOOL, MAX_GUESTS_WAITING, shows_as_written,
+};
 pub use harnesses::Harnesses;
-pub use media::{Author, Image, ImageType, MAX_IMAGE_DATA};
+pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
 pub use model::*;
 pub use origin::{Device, Origin, Via};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};

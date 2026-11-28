@@ -16,14 +16,14 @@ struct EntryView: View {
             AgentMessageView(id: entry.id, text: text)
         case let .thought(text):
             Text(text).font(.callout.italic()).foregroundStyle(.secondary).lineLimit(4)
-        case let .image(author, image):
+        case let .image(author, image, caption):
             if let data = Data(base64Encoded: image.data), let picture = UIImage(data: data) {
-                ChatPicture(picture: GalleryPicture(TranscriptPicture(id: entry.id, author: author, image: image)), image: picture)
+                ChatPicture(picture: GalleryPicture(TranscriptPicture(id: entry.id, author: author, image: image, caption: caption)), image: picture)
             }
         case let .tool(tool):
             ToolRow(tool: tool)
         case let .turn(summary):
-            Text(turnLine(summary)).font(.caption).foregroundStyle(.secondary)
+            Text(ChatTurns.turnLine(summary)).font(.caption).foregroundStyle(.secondary)
         case let .notice(notice):
             if let details = notice.details {
                 // Such as a compaction summary or a command's output: folded,
@@ -44,12 +44,6 @@ struct EntryView: View {
         Label(notice.text, systemImage: notice.level == .error ? "exclamationmark.octagon" : "info.circle")
             .font(.footnote)
             .foregroundStyle(notice.level == .info ? AnyShapeStyle(.secondary) : AnyShapeStyle(notice.level == .error ? .red : .orange))
-    }
-
-    private func turnLine(_ summary: TurnSummary) -> String {
-        let seconds = Int(summary.durationMs / 1000)
-        let time = seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
-        return summary.end == .done ? "Done in \(time)" : "Ended (\(summary.end.rawValue)) after \(time)"
     }
 }
 
@@ -99,7 +93,7 @@ struct DiffBlock: View {
     @State private var expanded = false
 
     var body: some View {
-        let lines = lines
+        let counts = counts
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.snappy) { expanded.toggle() }
@@ -109,10 +103,8 @@ struct DiffBlock: View {
                     Text((path as NSString).lastPathComponent).font(.caption.monospaced().weight(.semibold))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
-                    let added = lines.count { $0.mark == "+" }
-                    let removed = lines.count - added
-                    if added > 0 { Text("+\(added)").foregroundStyle(.green) }
-                    if removed > 0 { Text("−\(removed)").foregroundStyle(.red) }
+                    if counts.added > 0 { Text("+\(counts.added)").foregroundStyle(.green) }
+                    if counts.removed > 0 { Text("−\(counts.removed)").foregroundStyle(.red) }
                     Image(systemName: "chevron.right").foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
@@ -125,6 +117,17 @@ struct DiffBlock: View {
             if expanded { changes(lines) }
         }
         .background(.fill.quinary, in: .rect(cornerRadius: 12))
+    }
+
+    /// Added and removed line counts without allocating line tuples while folded.
+    private var counts: (added: Int, removed: Int) {
+        let before = (old ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+        let after = new.split(separator: "\n", omittingEmptySubsequences: false)
+        let common = Set(before).intersection(after)
+        return (
+            added: after.count { !common.contains($0) },
+            removed: before.count { !common.contains($0) }
+        )
     }
 
     @ViewBuilder

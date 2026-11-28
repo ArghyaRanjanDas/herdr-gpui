@@ -7,9 +7,9 @@ mod chats;
 mod checkouts;
 mod convert;
 mod create;
-pub(super) use create::Place;
 #[cfg(feature = "tmux")]
 pub(super) use create::place_labels;
+pub(super) use create::{NewCheckout, Place};
 pub(crate) use saved::TabRef;
 mod error;
 mod hold;
@@ -272,6 +272,16 @@ impl Source {
         let mut screen = lock(&screen);
         screen.follow_size(&terminal)?;
         screen.call(&core, method, params)
+    }
+
+    /// Turns the wheel for the program `pane` runs; false when it reads
+    /// none. Blocking.
+    pub(super) fn wheel(&self, pane: &str, lines: i32) -> Result<bool> {
+        let (core, terminal) = self.terminal(pane)?;
+        let screen = self.screen(&core, &terminal)?;
+        let mut screen = lock(&screen);
+        screen.follow_size(&terminal)?;
+        screen.send_wheel(&core, lines)
     }
 
     /// The connection and the terminal `pane` names, as the last poll saw.

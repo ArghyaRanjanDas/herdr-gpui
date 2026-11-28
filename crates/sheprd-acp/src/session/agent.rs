@@ -361,14 +361,23 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         self.open_history(&id.0, loaded);
+        if loaded {
+            self.thread.seed(&self.transcript.entries);
+            if let Some(prompt) = self.thread.first_prompt().map(str::to_owned) {
+                self.keep_started(&prompt);
+            }
+        }
         self.ready = true;
         (self.report)(Update::Opened(id.0.to_string()));
         self.keep_opened(id.0.as_ref());
         let continued = self.continued(loaded);
         self.emit(Change::Session {
             session: Some(sheprd_chat_protocol::SessionInfo {
+                can_steer: self.can_steer,
                 continued,
-                ..project::session(&id, &self.config.cwd)
+                cwd: Some(self.config.cwd.display().to_string()),
+                id: id.0.to_string(),
+                title: None,
             }),
         });
         // The session's answer replaces whatever the chat showed while it
@@ -505,7 +514,12 @@ impl<R: FnMut(Update)> Session<R> {
         for change in &mut changes {
             if let Change::Push { entry } = change {
                 let note = self.replayed_note.take();
-                if let sheprd_chat_protocol::EntryKind::User { note: kept, .. } = &mut entry.kind {
+                if let sheprd_chat_protocol::EntryKind::User {
+                    guest, note: kept, ..
+                } = &mut entry.kind
+                {
+                    // A guest's words stay theirs when replayed.
+                    *guest = note.as_deref().and_then(crate::context::guest_of);
                     *kept = note.map(project::bounded);
                 }
             }
@@ -585,6 +599,7 @@ impl<R: FnMut(Update)> Session<R> {
         );
         self.emit(Change::PermissionAsked {
             permission: Permission {
+                guest: None,
                 call_id: Some(call_id),
                 id: permission,
                 options,
@@ -711,6 +726,7 @@ impl<R: FnMut(Update)> Session<R> {
             message.push_str(&stderr.join("\n"));
         }
         self.asked.clear();
+        self.drop_guests(sheprd_chat_protocol::Rejection::NotReady);
         let pending: Vec<PermissionId> = self.transcript.permissions.iter().map(|p| p.id).collect();
         for id in pending {
             self.emit(Change::PermissionResolved { id });

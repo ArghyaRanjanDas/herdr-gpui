@@ -101,13 +101,55 @@ fn a_screen_of_something_not_here_is_never_sent() {
         open(Screen::Term { pane: "p1".into() }),
         Err(Answer::NotFound)
     );
-    let show = |text: &str| resolve(&state, Command::Show { text: text.into() });
+    let show = |text: &str| {
+        resolve(
+            &state,
+            Command::Show {
+                text: text.into(),
+                from: None,
+            },
+        )
+    };
     assert_eq!(show(" "), Err(Answer::Invalid));
     assert_eq!(
         show("Tests pass"),
         Ok(Drive::Show {
-            text: "Tests pass".into()
+            text: "Tests pass".into(),
+            from: None,
         })
+    );
+}
+
+#[test]
+fn a_note_names_the_asking_agents_chat_or_terminal_when_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let show = |from: &str| {
+        resolve(
+            &state,
+            Command::Show {
+                text: "Done".into(),
+                from: Some(from.into()),
+            },
+        )
+    };
+    let from = |drive| match drive {
+        Ok(Drive::Show { from, .. }) => from,
+        other => panic!("unexpected {other:?}"),
+    };
+    assert_eq!(from(show("p1")), Some(Screen::Chat { pane: "p1".into() }));
+    assert_eq!(from(show("p2")), Some(Screen::Term { pane: "p2".into() }));
+    // An unlisted or bad pane still shows the note, opening nothing.
+    assert_eq!(from(show("p9")), None);
+    assert_eq!(from(show("")), None);
+    assert_eq!(
+        serde_json::to_value(Drive::Guide {
+            text: "Look".into(),
+            highlight: None,
+            from: Some(Screen::Chat { pane: "p1".into() }),
+        })
+        .unwrap(),
+        json!({"command": "guide", "text": "Look", "highlight": null, "from": {"screen": "chat", "pane": "p1"}})
     );
 }
 
@@ -248,7 +290,8 @@ fn guidance_validates_text_and_routes_named_settings_without_a_pane() {
                 &state,
                 Command::Guide {
                     text,
-                    highlight: Some(Highlight::PushRelay)
+                    highlight: Some(Highlight::PushRelay),
+                    from: None,
                 }
             ),
             Err(Answer::Invalid)
@@ -259,23 +302,27 @@ fn guidance_validates_text_and_routes_named_settings_without_a_pane() {
             &state,
             Command::Guide {
                 text: "Push settings".into(),
-                highlight: Some(Highlight::PushRelay)
+                highlight: Some(Highlight::PushRelay),
+                from: None,
             }
         ),
         Ok(Drive::Guide {
             text: "Push settings".into(),
-            highlight: Some(Highlight::PushRelay)
+            highlight: Some(Highlight::PushRelay),
+            from: None,
         })
     );
     assert_eq!(
         resolve(
             &state,
             Command::Highlight {
-                target: Highlight::PushRelay
+                target: Highlight::PushRelay,
+                from: None,
             }
         ),
         Ok(Drive::Highlight {
-            target: Highlight::PushRelay
+            target: Highlight::PushRelay,
+            from: None,
         })
     );
     assert_eq!(resolve(&state, Command::ClearGuide), Ok(Drive::ClearGuide));
@@ -286,4 +333,86 @@ fn guidance_validates_text_and_routes_named_settings_without_a_pane() {
             Ok(Drive::Open { to })
         );
     }
+}
+
+#[test]
+fn a_luau_push_and_a_snapshot_cross_the_live_socket_as_json() {
+    let files = std::collections::BTreeMap::from([("main.luau".to_owned(), "return 1".to_owned())]);
+    let push = ServerMessage::Drive {
+        id: 3,
+        drive: Drive::Luau {
+            screen: "pull-requests".into(),
+            files,
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(&push).unwrap(),
+        json!({"type": "drive", "id": 3, "command": "luau", "screen": "pull-requests", "files": {"main.luau": "return 1"}})
+    );
+    let loaded: ClientMessage = serde_json::from_value(json!({
+        "type": "driven", "id": 3, "outcome": "luau",
+        "report": {"shown": true, "problems": ["main.luau:2: oops"]}
+    }))
+    .unwrap();
+    let ClientMessage::Driven {
+        outcome: Outcome::Luau { report },
+        ..
+    } = loaded
+    else {
+        panic!("not a report: {loaded:?}");
+    };
+    assert!(report.shown);
+    assert_eq!(report.problems, ["main.luau:2: oops"]);
+    assert!(report.logs.is_empty());
+    let shot: ClientMessage = serde_json::from_value(
+        json!({"type": "driven", "id": 4, "outcome": "snapshot", "upload": "u1"}),
+    )
+    .unwrap();
+    assert_eq!(
+        shot,
+        ClientMessage::Driven {
+            id: 4,
+            outcome: Outcome::Snapshot {
+                upload: "u1".into()
+            },
+        }
+    );
+}
+
+#[test]
+fn a_luau_push_out_of_bounds_is_never_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let push = |screen: &str, path: &str, text: String| {
+        resolve(
+            &state,
+            Command::Luau {
+                screen: screen.into(),
+                files: std::collections::BTreeMap::from([(path.to_owned(), text)]),
+            },
+        )
+    };
+    assert!(push("pull-requests", "components/row.luau", "return 1".into()).is_ok());
+    assert_eq!(
+        push("Pull Requests", "main.luau", String::new()),
+        Err(Answer::Invalid)
+    );
+    assert_eq!(
+        push("prs", "../main.luau", String::new()),
+        Err(Answer::Invalid)
+    );
+    assert_eq!(
+        push("prs", "/etc/main.luau", String::new()),
+        Err(Answer::Invalid)
+    );
+    assert_eq!(push("prs", "main.lua", String::new()), Err(Answer::Invalid));
+    assert_eq!(
+        push("prs", "a/b/c/d.luau", String::new()),
+        Err(Answer::Invalid)
+    );
+    assert_eq!(
+        push("prs", "main.luau", "x".repeat(phone::MAX_LUAU_BYTES)),
+        Err(Answer::Invalid)
+    );
+    assert_eq!(resolve(&state, Command::Snapshot), Ok(Drive::Snapshot));
 }

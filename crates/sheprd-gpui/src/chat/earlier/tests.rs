@@ -12,6 +12,7 @@ fn user(id: u64) -> Entry {
     entry(
         id,
         EntryKind::User {
+            guest: None,
             files: 0,
             note: None,
             text: format!("prompt {id}"),
@@ -44,6 +45,7 @@ fn transcript(entries: Vec<Entry>, continued: Option<u64>) -> Transcript {
     Transcript {
         entries,
         session: Some(SessionInfo {
+            can_steer: false,
             continued: continued.map(EntryId),
             cwd: None,
             id: "s".into(),
