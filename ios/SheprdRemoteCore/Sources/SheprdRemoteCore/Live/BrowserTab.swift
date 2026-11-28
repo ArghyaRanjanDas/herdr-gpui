@@ -154,31 +154,61 @@ public enum BrowserTabURL {
         return sent
     }
 
-    /// `html` with `base` as the base of its relative links: a `<base>`
-    /// first in its `<head>`, or before everything when it has none. A
-    /// page's own `<base>`, later, does not override the first.
+    /// How much of a moved page is read before its first bytes go on:
+    /// enough for a `<head>` and its `<base>`, as they come first.
+    public static let baseWindow = 4096
+
+    /// `html` with `base` as the base of its relative links. A page's own
+    /// `<base href>` stays, resolved against `base` as the page would have
+    /// resolved it at its new address; otherwise a `<base>` goes first in
+    /// its `<head>`, or before everything when it has none. Only the first
+    /// `baseWindow` bytes are looked at, so a page can stream past them.
     public static func withBase(_ html: Data, base: URL) -> Data {
-        let escaped = base.absoluteString
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-        let tag = Data("<base href=\"\(escaped)\">".utf8)
+        let html = Data(html)
         // ASCII-only lowering keeps every byte where it was.
-        let lower = Data(html.prefix(4096).map { (65...90).contains($0) ? $0 + 32 : $0 })
+        let lower = Data(html.prefix(baseWindow).map { (65...90).contains($0) ? $0 + 32 : $0 })
+        if let own = ownBase(lower) {
+            let value = String(decoding: html[own], as: UTF8.self)
+            guard let resolved = URL(string: value, relativeTo: base)?.absoluteURL else { return html }
+            var out = html
+            out.replaceSubrange(own, with: Data(attribute(resolved.absoluteString).utf8))
+            return out
+        }
+        let tag = Data("<base href=\"\(attribute(base.absoluteString))\">".utf8)
         // `<head>` or `<head …>`, never `<header>`.
         let head = [Data("<head>".utf8), Data("<head ".utf8), Data("<head\n".utf8)]
             .compactMap { lower.range(of: $0) }
             .min { $0.lowerBound < $1.lowerBound }
-            .map { $0.lowerBound..<($0.lowerBound + 5) }
-        guard let head,
-              let close = lower[head.upperBound...].firstIndex(of: UInt8(ascii: ">")),
-              close < html.startIndex + lower.count
-        else {
+        guard let head, let close = lower[(head.lowerBound + 5)...].firstIndex(of: UInt8(ascii: ">")) else {
             return tag + html
         }
         var out = html
-        out.insert(contentsOf: tag, at: html.startIndex + (close - lower.startIndex) + 1)
+        out.insert(contentsOf: tag, at: close + 1)
         return out
+    }
+
+    /// Where the value of a page's own `<base href="…">` lies, in `lower`.
+    private static func ownBase(_ lower: Data) -> Range<Int>? {
+        for opening in [Data("<base ".utf8), Data("<base\n".utf8), Data("<base\t".utf8)] {
+            guard let tag = lower.range(of: opening),
+                  let end = lower[tag.upperBound...].firstIndex(of: UInt8(ascii: ">")),
+                  let href = lower[tag.upperBound..<end].range(of: Data("href=".utf8)),
+                  href.upperBound < end
+            else { continue }
+            let quote = lower[href.upperBound]
+            guard quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'") else { continue }
+            let valueStart = href.upperBound + 1
+            guard let valueEnd = lower[valueStart..<end].firstIndex(of: quote) else { continue }
+            return valueStart..<valueEnd
+        }
+        return nil
+    }
+
+    private static func attribute(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
+            .replacingOccurrences(of: "<", with: "&lt;")
     }
 
     /// Whether a redirect with `status` repeats the request as it was,

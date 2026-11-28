@@ -166,4 +166,14 @@ struct ServedNavigationTests {
         let header = String(decoding: BrowserTabURL.withBase(Data("<header>x</header>".utf8), base: base), as: UTF8.self)
         #expect(header.hasPrefix("<base href=") && header.hasSuffix("<header>x</header>"))
     }
+
+    @Test func aMovedPageKeepsItsOwnBase() throws {
+        let base = try #require(BrowserTabURL.page(tab: "7", start: "/result/index.html"))
+        let page = Data("<html><head><BASE href='assets/'><link href=style.css></head></html>".utf8)
+        let based = String(decoding: BrowserTabURL.withBase(page, base: base), as: UTF8.self)
+        #expect(based == "<html><head><BASE href='sheprd-tab://tab-37/result/assets/'><link href=style.css></head></html>")
+        let rooted = Data("<head><base href=\"/assets/\"></head>".utf8)
+        let kept = String(decoding: BrowserTabURL.withBase(rooted, base: base), as: UTF8.self)
+        #expect(kept == "<head><base href=\"sheprd-tab://tab-37/assets/\"></head>")
+    }
 }

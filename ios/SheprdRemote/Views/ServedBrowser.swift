@@ -228,21 +228,22 @@ private struct TabSchemeHandler: URLSchemeHandler {
                 throw URLError(.badServerResponse)
             }
             continuation.yield(.response(answer))
-            if moved, (fields["Content-Type"] ?? "").lowercased().contains("text/html") {
-                var page = Data()
-                for try await byte in bytes { page.append(byte) }
-                continuation.yield(.data(BrowserTabURL.withBase(page, base: url)))
-                return nil
-            }
+            // A moved page's opening gets its base, then the rest streams.
+            var opening = moved && (fields["Content-Type"] ?? "").lowercased().contains("text/html")
             var buffer = Data()
             buffer.reserveCapacity(Self.chunk)
             for try await byte in bytes {
                 buffer.append(byte)
-                if buffer.count >= Self.chunk {
+                if opening, buffer.count >= BrowserTabURL.baseWindow {
+                    buffer = BrowserTabURL.withBase(buffer, base: url)
+                    opening = false
+                }
+                if !opening, buffer.count >= Self.chunk {
                     continuation.yield(.data(buffer))
                     buffer.removeAll(keepingCapacity: true)
                 }
             }
+            if opening { buffer = BrowserTabURL.withBase(buffer, base: url) }
             if !buffer.isEmpty { continuation.yield(.data(buffer)) }
             return nil
         }
