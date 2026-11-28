@@ -166,8 +166,9 @@ public enum BrowserTabURL {
     public static func withBase(_ html: Data, base: URL) -> Data {
         let html = Data(html)
         // ASCII-only lowering keeps every byte where it was.
-        let lower = markup(Data(html.prefix(baseWindow).map { (65...90).contains($0) ? $0 + 32 : $0 }))
-        if let own = ownBase(lower) {
+        let lower = Data(html.prefix(baseWindow).map { (65...90).contains($0) ? $0 + 32 : $0 })
+        let opening = HTMLOpening(lower)
+        if let own = opening.baseHref {
             let value = String(decoding: html[own], as: UTF8.self)
             guard let resolved = URL(string: value, relativeTo: base)?.absoluteURL else { return html }
             var out = html
@@ -175,56 +176,10 @@ public enum BrowserTabURL {
             return out
         }
         let tag = Data("<base href=\"\(attribute(base.absoluteString))\">".utf8)
-        // `<head>` or `<head …>`, never `<header>`.
-        let head = [Data("<head>".utf8), Data("<head ".utf8), Data("<head\n".utf8)]
-            .compactMap { lower.range(of: $0) }
-            .min { $0.lowerBound < $1.lowerBound }
-        guard let head, let close = lower[(head.lowerBound + 5)...].firstIndex(of: UInt8(ascii: ">")) else {
-            return tag + html
-        }
+        guard let close = opening.headEnd else { return tag + html }
         var out = html
-        out.insert(contentsOf: tag, at: close + 1)
+        out.insert(contentsOf: tag, at: close)
         return out
-    }
-
-    /// `lower` with comments and the text of scripts and styles blanked,
-    /// byte for byte, so only real tags are found in it.
-    private static func markup(_ lower: Data) -> Data {
-        var out = lower
-        let blocks = [("<!--", "-->"), ("<script", "</script"), ("<style", "</style")]
-        var at = out.startIndex
-        while at < out.endIndex {
-            let next = blocks.compactMap { open, close -> (Range<Int>, Data)? in
-                out[at...].range(of: Data(open.utf8)).map { ($0, Data(close.utf8)) }
-            }.min { $0.0.lowerBound < $1.0.lowerBound }
-            guard let (opening, close) = next else { break }
-            // A script's or style's own tag stays; its text goes.
-            let textStart = close.first == UInt8(ascii: "-")
-                ? opening.lowerBound
-                : (out[opening.upperBound...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? out.endIndex)
-            let end = out[textStart...].range(of: close)
-            let textEnd = end.map { close.first == UInt8(ascii: "-") ? $0.upperBound : $0.lowerBound } ?? out.endIndex
-            out.replaceSubrange(textStart..<textEnd, with: Data(repeating: UInt8(ascii: " "), count: textEnd - textStart))
-            at = max(textEnd, opening.upperBound)
-        }
-        return out
-    }
-
-    /// Where the value of a page's own `<base href="…">` lies, in `lower`.
-    private static func ownBase(_ lower: Data) -> Range<Int>? {
-        for opening in [Data("<base ".utf8), Data("<base\n".utf8), Data("<base\t".utf8)] {
-            guard let tag = lower.range(of: opening),
-                  let end = lower[tag.upperBound...].firstIndex(of: UInt8(ascii: ">")),
-                  let href = lower[tag.upperBound..<end].range(of: Data("href=".utf8)),
-                  href.upperBound < end
-            else { continue }
-            let quote = lower[href.upperBound]
-            guard quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'") else { continue }
-            let valueStart = href.upperBound + 1
-            guard let valueEnd = lower[valueStart..<end].firstIndex(of: quote) else { continue }
-            return valueStart..<valueEnd
-        }
-        return nil
     }
 
     private static func attribute(_ text: String) -> String {

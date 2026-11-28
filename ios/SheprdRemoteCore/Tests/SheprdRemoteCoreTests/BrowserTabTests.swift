@@ -184,4 +184,14 @@ struct ServedNavigationTests {
         #expect(based.hasPrefix("<html><head><base href=\"sheprd-tab://tab-37/result/index.html\"><!-- <base href=\"/assets/\">"))
         #expect(based.contains("'<base href=\"/x/\">'"))
     }
+
+    @Test func quotedTagsDoNotHideThePagesBase() throws {
+        let base = try #require(BrowserTabURL.page(tab: "7", start: "/result/index.html"))
+        let page = Data("<head><meta content=\"Use <script> tags\"><base href=\"/assets/\"></head>".utf8)
+        let based = String(decoding: BrowserTabURL.withBase(page, base: base), as: UTF8.self)
+        #expect(based == "<head><meta content=\"Use <script> tags\"><base href=\"sheprd-tab://tab-37/assets/\"></head>")
+        let unquoted = Data("<head><base href=/assets/ target=_self></head>".utf8)
+        #expect(String(decoding: BrowserTabURL.withBase(unquoted, base: base), as: UTF8.self)
+            == "<head><base href=sheprd-tab://tab-37/assets/ target=_self></head>")
+    }
 }
