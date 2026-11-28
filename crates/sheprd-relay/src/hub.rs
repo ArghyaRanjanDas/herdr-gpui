@@ -9,6 +9,7 @@
 //! what crosses is end-to-end encrypted.
 
 pub mod access;
+mod busy;
 mod guards;
 mod rates;
 pub(crate) mod tally;
@@ -24,6 +25,7 @@ use crate::{
     splice::Peer,
     wire::{Key, MAX_DIAL_KEYS},
 };
+use busy::{BusyDials, BusyReason, log_milestone};
 use rates::PerAddress;
 use serde::Serialize;
 use std::{
@@ -70,6 +72,7 @@ pub struct Hub {
     /// Bans, earned and manual.
     pub guard: Guard,
     pub limits: Limits,
+    busy_dials: BusyDials,
     listens: PerAddress,
     pub metrics: Metrics,
     next: AtomicU64,
@@ -238,6 +241,7 @@ impl Hub {
             forged: PerAddress::new(REFUSED_PER_MINUTE, origin),
             guard: Guard::new(limits.auto_ban, limits.max_transfer_per_hour),
             limits,
+            busy_dials: BusyDials::default(),
             listens: PerAddress::new(limits.listens_per_minute, origin),
             metrics: Metrics::default(),
             next: AtomicU64::new(1),
@@ -254,6 +258,20 @@ impl Hub {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         }
+    }
+
+    /// Logs busy refusals at doubling milestones, with a cause but no peer
+    /// identity. The counters are process-local like the relay's metrics.
+    fn busy(&self, reason: BusyReason) -> DialRefusal {
+        let dials = self.busy_dials.record(reason);
+        if log_milestone(dials) {
+            tracing::warn!(
+                reason = reason.label(),
+                dials,
+                "relay refused dials as busy"
+            );
+        }
+        DialRefusal::Busy
     }
 
     /// The throttle every session shares, unless bandwidth is unlimited.
@@ -566,21 +584,33 @@ impl Hub {
         } else {
             self.limits.max_sessions_per_key
         };
-        if on_route >= self.limits.max_sessions_per_route
-            || state.slots >= self.limits.max_sessions
-            || state.keys.get(&key) >= per_key
-        {
-            return Ok(Err(DialRefusal::Busy));
+        if on_route >= self.limits.max_sessions_per_route {
+            drop(state);
+            return Ok(Err(self.busy(BusyReason::PerRouteLimit)));
+        }
+        if state.slots >= self.limits.max_sessions {
+            drop(state);
+            return Ok(Err(self.busy(BusyReason::TotalSessionLimit)));
+        }
+        if state.keys.get(&key) >= per_key {
+            drop(state);
+            return Ok(Err(self.busy(BusyReason::PerKeyLimit)));
         }
         if !state
             .dialers
             .try_add(dialer, self.limits.max_sessions_per_ip)
         {
-            return Ok(Err(DialRefusal::Busy));
+            drop(state);
+            return Ok(Err(self.busy(BusyReason::PerDialerAddressLimit)));
         }
-        if incoming.try_send(Incoming { key, session }).is_err() {
+        if let Err(error) = incoming.try_send(Incoming { key, session }) {
             state.dialers.remove(dialer);
-            return Ok(Err(DialRefusal::Busy));
+            drop(state);
+            let reason = match error {
+                mpsc::error::TrySendError::Full(_) => BusyReason::ListenerQueueFull,
+                mpsc::error::TrySendError::Closed(_) => BusyReason::ListenerUnavailable,
+            };
+            return Ok(Err(self.busy(reason)));
         }
         state.keys.add(key);
         if let (true, Some(index), Some(listener)) =

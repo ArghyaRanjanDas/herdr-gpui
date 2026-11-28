@@ -339,7 +339,10 @@ read from standard input. Paired phones learn the relay from the computer.
   relay's first log line. `/v1/info` names only the major and minor
   version, as anyone may read it.
 
-Logs hold no addresses, routes, or payloads.
+Busy dial refusals produce structured warnings with a reason and a
+process-local count at doubling milestones (1, 2, 4, 8, …). Reasons identify
+only which limit or listener state refused the dial; no address, key, route,
+session id, or payload is logged. The count resets when the relay restarts.
 
 ### Investigating a temporary outage
 
