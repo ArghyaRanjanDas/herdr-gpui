@@ -127,6 +127,7 @@ public enum BrowserTabURL {
         var rest = String(path.dropFirst(prefix.count))
         if !rest.hasPrefix("/") { rest = "/" + rest }
         if let query = resolved.query(percentEncoded: true) { rest += "?" + query }
+        if let fragment = resolved.fragment(percentEncoded: true) { rest += "#" + fragment }
         return page(tab: tab, start: rest)
     }
 
@@ -151,6 +152,12 @@ public enum BrowserTabURL {
             sent[pageOriginHeader] = origin
         }
         return sent
+    }
+
+    /// Whether a redirect with `status` repeats the request as it was,
+    /// method and body included (307, 308), rather than as a `GET`.
+    public static func redirectKeepsMethod(_ status: Int) -> Bool {
+        status == 307 || status == 308
     }
 
     /// The response headers worth handing WebKit: the body arrives decoded

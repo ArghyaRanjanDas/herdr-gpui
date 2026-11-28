@@ -33,16 +33,20 @@ fn requests_name_plain_files_under_the_root() {
 
 #[test]
 fn links_never_lead_out_of_the_folder() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::Builder::new().prefix("pages").tempdir().unwrap();
     let root = dir.path().join("page");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("index.html"), "<p>hi</p>").unwrap();
     std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("out.txt")).unwrap();
-    let (body, kind) = read(&root, &root.join("index.html")).unwrap();
-    assert_eq!(body, b"<p>hi</p>");
-    assert_eq!(kind, "text/html; charset=utf-8");
+    assert_eq!(
+        read(&root, &root.join("index.html")),
+        Some(Served::File(
+            b"<p>hi</p>".to_vec(),
+            "text/html; charset=utf-8"
+        ))
+    );
     #[cfg(unix)]
     assert!(read(&root, &root.join("out.txt")).is_none());
     assert!(read(&root, &root.join("missing.html")).is_none());
@@ -80,6 +84,10 @@ fn redirects_to_the_same_server_stay_in_the_tab() {
         same_server("http://localhost:5173/login?next=1", &page),
         Some("/login?next=1".into())
     );
+    assert_eq!(
+        same_server("http://localhost:5173/#/settings", &page),
+        Some("/#/settings".into())
+    );
     assert_eq!(same_server("https://example.com/", &page), None);
     assert_eq!(same_server("http://localhost:3000/", &page), None);
     assert_eq!(same_server("/relative", &page), None);
@@ -102,4 +110,44 @@ fn only_the_tab_itself_speaks_with_the_page_origin() {
         "https://evil.example"
     );
     assert!(origin_for_server(None, 7, &page).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_never_lead_to_a_hidden_file_in_the_folder() {
+    let dir = tempfile::Builder::new().prefix("pages").tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join(".env"), "TOKEN=1").unwrap();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::write(root.join(".git").join("config"), "x").unwrap();
+    std::os::unix::fs::symlink(root.join(".env"), root.join("public.txt")).unwrap();
+    std::os::unix::fs::symlink(root.join(".git"), root.join("repo")).unwrap();
+    assert!(read(root, &root.join("public.txt")).is_none());
+    assert!(read(root, &root.join("repo").join("config")).is_none());
+}
+
+#[test]
+fn markdown_notes_render_without_script() {
+    let dir = tempfile::Builder::new().prefix("pages").tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("README.md"),
+        "# Plan <b>x</b>\n\n[ok](docs/a.md) [bad](javascript:alert(1)) ![p](img.png)\n\n<script>alert(1)</script>\n",
+    )
+    .unwrap();
+    let Some(Served::Note(html)) = read(root, &root.join("README.md")) else {
+        panic!("a note renders");
+    };
+    assert!(
+        html.contains("<title>Plan &lt;b&gt;x&lt;/b&gt;</title>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<h1>Plan &lt;b&gt;x&lt;/b&gt;</h1>"),
+        "{html}"
+    );
+    assert!(html.contains("href=\"docs/a.md\""));
+    assert!(html.contains("<img src=\"img.png\""));
+    assert!(!html.contains("javascript:"));
+    assert!(!html.contains("<script>"));
 }

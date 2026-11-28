@@ -56,13 +56,10 @@ impl Browser {
             }
             page @ TabPage::Web { url } => {
                 let parsed = url::Url::parse(url).ok();
-                let start =
-                    page.loopback_port()
-                        .and(parsed.as_ref())
-                        .map(|url| match url.query() {
-                            Some(query) => format!("{}?{query}", url.path()),
-                            None => url.path().to_owned(),
-                        });
+                let start = page
+                    .loopback_port()
+                    .and(parsed.as_ref())
+                    .map(super::browser_page::with_query_and_fragment);
                 let host = parsed
                     .as_ref()
                     .and_then(url::Url::host_str)

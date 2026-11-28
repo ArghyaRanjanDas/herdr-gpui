@@ -208,7 +208,7 @@ fn browser_tabs_are_listed_in_their_workspace_for_the_same_boot() {
             tab(
                 4,
                 TabPage::Web {
-                    url: "http://localhost:5173/app?x=1".into(),
+                    url: "http://localhost:5173/app?x=1#/settings".into(),
                 },
             ),
             tab(
@@ -230,7 +230,7 @@ fn browser_tabs_are_listed_in_their_workspace_for_the_same_boot() {
         serde_json::json!([
             {"tab": "3", "title": "My Mock.html", "kind": "file", "start": "/v1/My%20Mock.html"},
             {"tab": "4", "title": "localhost", "kind": "web",
-             "url": "http://localhost:5173/app?x=1", "start": "/app?x=1"},
+             "url": "http://localhost:5173/app?x=1#/settings", "start": "/app?x=1#/settings"},
             {"tab": "5", "title": "docs.rs", "kind": "web", "url": "https://docs.rs/"},
         ])
     );

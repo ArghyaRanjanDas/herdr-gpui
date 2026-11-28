@@ -175,3 +175,73 @@ async fn a_public_tab_is_not_passed_anywhere() {
     let (status, _, _) = send(&state, signed("/api/v2/browser/3/page/", &token)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_local_https_tab_is_reached_over_tls() {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    let own = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![CertificateDer::from(own.cert.der().to_vec())],
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(own.signing_key.serialize_der())),
+    )
+    .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut stream = acceptor.accept(stream).await.unwrap();
+        let mut seen = Vec::new();
+        let mut buffer = [0; 4096];
+        while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+            let read = stream.read(&mut buffer).await.unwrap();
+            seen.extend_from_slice(&buffer[..read]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecure")
+            .await
+            .unwrap();
+        stream.shutdown().await.ok();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let (stop, _) = tokio::sync::watch::channel(false);
+    let page = TabPage::Web {
+        url: format!("https://localhost:{port}/"),
+    };
+    crate::server::answer_for_tests(
+        &state,
+        &stop,
+        Request::BrowserTabs {
+            snapshot: tabs(vec![(2, page)]),
+        },
+    );
+    let (_, token) = signed_in(&state, 7);
+    let (status, _, body) = send(&state, signed("/api/v2/browser/2/page/", &token)).await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "secure"));
+}
+
+#[tokio::test]
+async fn tabs_of_another_boot_are_not_served() {
+    let dir = tempfile::Builder::new().prefix("pages").tempdir().unwrap();
+    std::fs::write(dir.path().join("index.html"), "old").unwrap();
+    let state = state(dir.path());
+    let mut stale = tabs(vec![(
+        7,
+        TabPage::File {
+            root: dir.path().to_str().unwrap().into(),
+            entry: "index.html".into(),
+        },
+    )]);
+    stale.boot_id = "an earlier boot".into();
+    state.browser_tabs.send_replace(Arc::new(stale));
+    let (_, token) = signed_in(&state, 8);
+    let (status, _, _) = send(&state, signed("/api/v2/browser/7/page/index.html", &token)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

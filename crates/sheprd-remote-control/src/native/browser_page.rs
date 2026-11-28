@@ -4,7 +4,11 @@
 //! computer's loopback passes the request to that port. Nothing else is
 //! reachable: only the tabs Sheprd last sent, never another path or port.
 
+mod loopback_tls;
+mod markdown;
 mod proxy;
+
+pub(super) use proxy::with_query_and_fragment;
 
 use crate::control::browser_tabs::{TabPage, plain_component};
 use crate::web::{Device, Shared};
@@ -43,9 +47,12 @@ pub(crate) async fn page(
         .strip_prefix(&prefix)
         .unwrap_or_default()
         .to_owned();
+    let boot = state.hub.layout().boot.clone();
     let (page, theme) = {
         let tabs = state.browser_tabs.borrow();
-        let Some(found) = tabs.get(tab) else {
+        // Tabs sent for another boot are gone from every phone's list, so
+        // their folders and ports are no longer served either.
+        let Some(found) = tabs.get(tab).filter(|_| tabs.boot_id == boot) else {
             return StatusCode::NOT_FOUND.into_response();
         };
         (found.page.clone(), tabs.theme_css.clone())
@@ -80,9 +87,17 @@ async fn file(root: PathBuf, path: String, theme: String) -> Response {
     };
     let read = tokio::task::spawn_blocking(move || read(&root, &requested)).await;
     match read {
-        Ok(Some((body, kind))) => {
+        Ok(Some(Served::File(body, kind))) => {
             ([(header::CONTENT_TYPE, kind)], Body::from(body)).into_response()
         }
+        Ok(Some(Served::Note(html))) => (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CONTENT_SECURITY_POLICY, markdown::POLICY),
+            ],
+            html,
+        )
+            .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -116,12 +131,25 @@ pub(super) fn requested_file(root: &Path, request_path: &str) -> Option<PathBuf>
     })
 }
 
+/// What a file serves as: its own bytes, or a Markdown note rendered.
+#[derive(Debug, PartialEq, Eq)]
+enum Served {
+    File(Vec<u8>, &'static str),
+    Note(String),
+}
+
 /// Reads `path` when it is a regular file under `root` once links are
-/// resolved, so none leads out of the folder, and is not too large.
-fn read(root: &Path, path: &Path) -> Option<(Vec<u8>, &'static str)> {
+/// resolved, so none leads out of the folder or to a hidden file in it,
+/// and is not too large.
+fn read(root: &Path, path: &Path) -> Option<Served> {
     let root = std::fs::canonicalize(root).ok()?;
     let path = std::fs::canonicalize(path).ok()?;
-    if !path.starts_with(&root) {
+    let inside = path.strip_prefix(&root).ok()?;
+    let plain = inside.components().all(|part| match part {
+        std::path::Component::Normal(name) => name.to_str().is_some_and(plain_component),
+        _ => false,
+    });
+    if !plain {
         return None;
     }
     let metadata = std::fs::metadata(&path).ok()?;
@@ -129,7 +157,14 @@ fn read(root: &Path, path: &Path) -> Option<(Vec<u8>, &'static str)> {
         return None;
     }
     let body = std::fs::read(&path).ok()?;
-    Some((body, content_type(&path)))
+    if markdown::is_markdown(&path) {
+        let name = path.file_name()?.to_string_lossy();
+        return Some(Served::Note(markdown::page(
+            &String::from_utf8_lossy(&body),
+            &name,
+        )));
+    }
+    Some(Served::File(body, content_type(&path)))
 }
 
 fn content_type(path: &Path) -> &'static str {
@@ -157,7 +192,7 @@ fn content_type(path: &Path) -> &'static str {
         Some("mp4") => "video/mp4",
         Some("webm") => "video/webm",
         Some("pdf") => "application/pdf",
-        Some("txt" | "md" | "markdown") => "text/plain; charset=utf-8",
+        Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }

@@ -140,4 +140,19 @@ struct ServedNavigationTests {
         let sent = BrowserTabURL.forwarded(["Origin": "sheprd-tab://tab-37", "Accept": "*/*", "Cookie": "a=b"])
         #expect(sent == ["X-Sheprd-Page-Origin": "sheprd-tab://tab-37", "Accept": "*/*"])
     }
+
+    @Test func onlyTemporaryAndPermanentRedirectsRepeatTheRequest() {
+        #expect(BrowserTabURL.redirectKeepsMethod(307))
+        #expect(BrowserTabURL.redirectKeepsMethod(308))
+        for status in [301, 302, 303] { #expect(!BrowserTabURL.redirectKeepsMethod(status)) }
+    }
+
+    @Test func fragmentsStayInTheTabAddress() throws {
+        let start = try #require(BrowserTabURL.page(tab: "7", start: "/app?x=1#/settings"))
+        #expect(start.fragment() == "/settings")
+        #expect(BrowserTabURL.computerPath(for: start) == "/api/v2/browser/7/page/app?x=1")
+        let asking = try #require(BrowserTabURL.page(tab: "7", start: "/login"))
+        let moved = try #require(BrowserTabURL.redirect("/#/settings", from: asking))
+        #expect(moved.fragment() == "/settings")
+    }
 }

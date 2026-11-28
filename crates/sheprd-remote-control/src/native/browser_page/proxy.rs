@@ -68,17 +68,24 @@ pub(super) async fn forward(tab: u64, page: &TabPage, port: u16, request: Reques
     let Some(stream) = connect(port).await else {
         return (StatusCode::BAD_GATEWAY, "Nothing answers on that port").into_response();
     };
-    let Ok((mut sender, connection)) = http1::handshake(TokioIo::new(stream)).await else {
-        return StatusCode::BAD_GATEWAY.into_response();
+    let request = hyper::Request::from_parts(parts, body);
+    let answer = if url.scheme() == "https" {
+        let tls = super::loopback_tls::connector()
+            .zip(url.host_str().and_then(super::loopback_tls::server_name));
+        let Some((connector, name)) = tls else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        let Ok(Ok(stream)) = tokio::time::timeout(CONNECT, connector.connect(name, stream)).await
+        else {
+            return (StatusCode::BAD_GATEWAY, "The page's server refused TLS").into_response();
+        };
+        exchange(stream, request).await
+    } else {
+        exchange(stream, request).await
     };
-    tokio::spawn(connection);
-    let answer = tokio::time::timeout(
-        ANSWER,
-        sender.send_request(hyper::Request::from_parts(parts, body)),
-    )
-    .await;
-    let Ok(Ok(answer)) = answer else {
-        return StatusCode::GATEWAY_TIMEOUT.into_response();
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(status) => return status.into_response(),
     };
     let (mut parts, body) = answer.into_parts();
     for name in &HOP_BY_HOP {
@@ -94,6 +101,25 @@ pub(super) async fn forward(tab: u64, page: &TabPage, port: u16, request: Reques
         parts.headers.insert(header::LOCATION, value);
     }
     Response::from_parts(parts, Body::new(body))
+}
+
+/// One request over a fresh connection to the page's server.
+async fn exchange<T>(
+    io: T,
+    request: hyper::Request<Body>,
+) -> Result<hyper::Response<hyper::body::Incoming>, StatusCode>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sender, connection) = http1::handshake(TokioIo::new(io))
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    tokio::spawn(connection);
+    match tokio::time::timeout(ANSWER, sender.send_request(request)).await {
+        Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(_)) => Err(StatusCode::BAD_GATEWAY),
+        Err(_) => Err(StatusCode::GATEWAY_TIMEOUT),
+    }
 }
 
 /// The origin WebKit gave the page's request, which the phone sends as
@@ -150,10 +176,7 @@ pub(super) fn same_server(location: &str, page: &url::Url) -> Option<String> {
     let target = url::Url::parse(location).ok()?;
     let same = target.host_str() == page.host_str()
         && target.port_or_known_default() == page.port_or_known_default();
-    same.then(|| match target.query() {
-        Some(query) => format!("{}?{query}", target.path()),
-        None => target.path().to_owned(),
-    })
+    same.then(|| with_query_and_fragment(&target))
 }
 
 /// The port on IPv4 loopback, else IPv6's, as `localhost` names both.
@@ -169,4 +192,19 @@ async fn connect(port: u16) -> Option<tokio::net::TcpStream> {
         }
     }
     None
+}
+
+/// The path of `url`, with its query and fragment: what the phone asks for
+/// under the tab, where the fragment stays in its own address.
+pub(crate) fn with_query_and_fragment(url: &url::Url) -> String {
+    let mut target = url.path().to_owned();
+    if let Some(query) = url.query() {
+        target.push('?');
+        target.push_str(query);
+    }
+    if let Some(fragment) = url.fragment() {
+        target.push('#');
+        target.push_str(fragment);
+    }
+    target
 }

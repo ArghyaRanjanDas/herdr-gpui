@@ -211,10 +211,11 @@ private struct TabSchemeHandler: URLSchemeHandler {
         let headers = BrowserTabURL.forwarded(request.allHTTPHeaderFields ?? [:])
         let method = request.httpMethod ?? "GET"
         let body = request.httpBody ?? request.httpBodyStream.map(Self.read)
-        let redirect: URL? = try await fleet.call(device) { client, token in
+        let redirect: (url: URL, keepsMethod: Bool)? = try await fleet.call(device) { client, token in
             let (bytes, response) = try await client.browserPage(path, method: method, headers: headers, body: body, bearer: token)
             if (300..<400).contains(response.statusCode), let location = response.value(forHTTPHeaderField: "Location") {
-                return BrowserTabURL.redirect(location, from: url) ?? url
+                return (BrowserTabURL.redirect(location, from: url) ?? url,
+                        BrowserTabURL.redirectKeepsMethod(response.statusCode))
             }
             let fields = BrowserTabURL.responseHeaders(response.allHeaderFields.reduce(into: [:]) { fields, field in
                 if let name = field.key as? String, let value = field.value as? String { fields[name] = value }
@@ -235,10 +236,14 @@ private struct TabSchemeHandler: URLSchemeHandler {
             if !buffer.isEmpty { continuation.yield(.data(buffer)) }
             return nil
         }
-        guard let redirect else { return }
-        // A navigation moves to the new address itself, so the page's own
-        // relative links resolve there, and another site opens outside.
-        if (request.value(forHTTPHeaderField: "Accept") ?? "").contains("text/html") {
+        guard let (redirect, keepsMethod) = redirect else { return }
+        // A 307 or 308 repeats the request as it was, a form's body
+        // included, so it is followed here; the answer shows at the asking
+        // address. Any other redirect moves a navigation to the new address
+        // itself, so the page's own relative links resolve there, and
+        // another site opens outside.
+        let repeatsRequest = keepsMethod && method != "GET" && method != "HEAD"
+        if !repeatsRequest, (request.value(forHTTPHeaderField: "Accept") ?? "").contains("text/html") {
             guard let answer = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
                                                headerFields: ["Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"])
             else { throw URLError(.badServerResponse) }
@@ -249,6 +254,10 @@ private struct TabSchemeHandler: URLSchemeHandler {
         guard hops < Self.maxHops, BrowserTabURL.computerPath(for: redirect, in: tab) != nil else { throw URLError(.redirectToNonExistentLocation) }
         var next = URLRequest(url: redirect)
         next.allHTTPHeaderFields = request.allHTTPHeaderFields
+        if keepsMethod {
+            next.httpMethod = method
+            next.httpBody = body
+        }
         try await serve(next, hops: hops + 1, into: continuation)
     }
 
