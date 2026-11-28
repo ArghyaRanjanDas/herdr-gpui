@@ -147,9 +147,9 @@ A folded tool call says what it did: the command, file, search, or sub-agent tas
 
 ### Sub-agents and background shells
 
-When the agent hands work to a sub-agent or leaves a command running in the background, the row says so, such as `Writing… 12s · 2 sub-agents · 1 background shell`. Once the agent is idle it keeps saying what still runs until everything ends. Click it for a table of each one and its state. A sub-agent's call is marked **Sub-agent**, with its steps inside its card.
+When the agent hands work to a sub-agent or leaves a command running in the background, the row says so, such as `Writing… 12s · 2 sub-agents · 1 shell`. Once the agent is idle it keeps saying what still runs until everything ends. Click it for a table of each one and its state. A sub-agent's call is marked **Sub-agent**, with its steps inside its card.
 
-Claude (run directly), Codex, and Claude through its ACP adapter report these, the adapter only for foreground sub-agents.
+All supported agents can report shell calls in the right pane. Antigravity’s steps and Muse’s to-dos appear under **Plan**, and workflow calls under **Tasks**. Jobs with a provider-reported lifecycle can continue showing progress after the turn ends.
 
 ## Messages and controls
 

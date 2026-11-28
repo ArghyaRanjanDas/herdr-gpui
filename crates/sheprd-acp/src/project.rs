@@ -28,12 +28,15 @@ pub(crate) const MAX_STEPS: usize = 64;
 const MAX_SKIPPED: usize = 1024;
 
 pub(crate) mod activity;
+mod call_activity;
 mod claude_code;
+pub(crate) mod kimi;
 pub(crate) mod models;
 pub(crate) mod opencode;
 mod options;
 mod subagents;
 pub(crate) mod todos;
+mod tool_updates;
 pub(crate) use activity::{Report, STOP_METHOD, Tag, kill_all};
 pub(crate) use options::{modes, option_value, options};
 
@@ -57,6 +60,7 @@ struct Open {
 
 #[derive(Debug, Default)]
 pub(crate) struct Projector {
+    calls: call_activity::Calls,
     /// Each child call of an agent speaking ACP directly, with the
     /// sub-agent it went under when it started, if any. That first choice
     /// stands, so a step never moves to another sub-agent when one ends.
@@ -483,15 +487,19 @@ impl Projector {
 
     /// The turn ended: a sub-agent it waited for ended with it, even if the
     /// agent never said so, as on a cancelled turn.
-    pub(crate) fn direct_turn_ended(&mut self, transcript: &Transcript, now: u64) -> Vec<Change> {
+    pub(crate) fn direct_turn_ended(
+        &mut self,
+        transcript: &Transcript,
+        now: u64,
+        completed: bool,
+    ) -> Vec<Change> {
         self.children.clear();
-        self.direct
-            .drain()
-            .filter_map(|call| {
-                let report = Report::new(ActivityKind::Subagent, ActivityState::Killed);
-                activity::record(transcript, &call, &call, report, now)
-            })
-            .collect()
+        let mut ended = self.calls.turn_ended(transcript, now, completed);
+        ended.extend(self.direct.drain().filter_map(|call| {
+            let report = Report::new(ActivityKind::Subagent, ActivityState::Killed);
+            activity::record(transcript, &call, &call, report, now)
+        }));
+        ended
     }
 
     /// The plan in a to-do tool call's `input`, unless the agent sends its
@@ -522,87 +530,8 @@ impl Projector {
             U::UserMessageChunk(chunk) => self.chunk(transcript, Stream::User, chunk),
             U::AgentMessageChunk(chunk) => self.chunk(transcript, Stream::Agent, chunk),
             U::AgentThoughtChunk(chunk) => self.chunk(transcript, Stream::Thought, chunk),
-            U::ToolCall(call) => {
-                let call_id = call.tool_call_id.0.to_string();
-                let tag = Tag::read(call.meta.as_ref())
-                    .or_else(|| claude_code::tag(call.meta.as_ref(), call.raw_input.as_ref(), None))
-                    .or_else(|| {
-                        self.direct_tag(
-                            &call_id,
-                            call.meta.as_ref(),
-                            call.raw_input.as_ref(),
-                            Some(call.status),
-                        )
-                    });
-                if tag == Tag::default()
-                    && self.todos.len() < MAX_SKIPPED
-                    && todos::is_tool(
-                        call.name.as_deref(),
-                        &call.title,
-                        call.kind,
-                        call.raw_input.as_ref(),
-                    )
-                {
-                    self.todos.insert(call_id);
-                    return self.todo_plan(call.raw_input.as_ref());
-                }
-                return self.tagged(transcript, &call_id, &tag, now, |tool| {
-                    apply_call(tool, call);
-                });
-            }
-            U::ToolCallUpdate(update) => {
-                let call_id = update.tool_call_id.0.to_string();
-                let tag = Tag::read(update.meta.as_ref())
-                    .or_else(|| {
-                        claude_code::tag(
-                            update.meta.as_ref(),
-                            update.fields.raw_input.as_ref(),
-                            update.fields.status,
-                        )
-                    })
-                    .or_else(|| {
-                        self.direct_tag(
-                            &call_id,
-                            update.meta.as_ref(),
-                            update.fields.raw_input.as_ref(),
-                            update.fields.status,
-                        )
-                    });
-                if self.todos.contains(&call_id) {
-                    let input = update.fields.raw_input.as_ref();
-                    let stays =
-                        tag == Tag::default() && todos::stays_tool(update.fields.kind, input);
-                    if !stays
-                        || matches!(
-                            update.fields.status,
-                            Some(wire::ToolCallStatus::Completed | wire::ToolCallStatus::Failed)
-                        )
-                    {
-                        self.todos.remove(&call_id);
-                    }
-                    if stays {
-                        return self.todo_plan(input);
-                    }
-                }
-                // A call no longer shown, or never shown, only reports how
-                // its activity ended; it does not come back as a bare card.
-                let shown = self
-                    .tools
-                    .get(&call_id)
-                    .is_some_and(|id| transcript.entry(*id).is_some());
-                if !shown
-                    && let Some(report) = tag.activity.clone()
-                    && let Some(known) = transcript.activity(&call_id)
-                {
-                    let label = known.label.clone();
-                    return activity::record(transcript, &call_id, &label, report, now)
-                        .into_iter()
-                        .collect();
-                }
-                return self.tagged(transcript, &call_id, &tag, now, |tool| {
-                    apply_fields(tool, update.fields);
-                });
-            }
+            U::ToolCall(call) => return self.project_tool(transcript, call.into(), now),
+            U::ToolCallUpdate(update) => return self.project_tool(transcript, update, now),
             U::Plan(plan) => {
                 self.planned = true;
                 Some(plan_change(plan))

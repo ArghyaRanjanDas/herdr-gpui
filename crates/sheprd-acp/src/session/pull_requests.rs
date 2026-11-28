@@ -89,7 +89,11 @@ impl TurnPulls {
 /// The command an input names: a string, or the words of an argument list
 /// such as Codex's `["bash", "-lc", "…"]`, bounded.
 fn command_of(input: &Value) -> Option<String> {
-    let mut command = match input.get("command")? {
+    let mut command = match input
+        .get("command")
+        .or_else(|| input.get("CommandLine"))
+        .or_else(|| input.get("cmd"))?
+    {
         Value::String(command) => command.clone(),
         Value::Array(words) => words
             .iter()

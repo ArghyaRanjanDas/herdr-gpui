@@ -524,7 +524,19 @@ handoff is built by `sheprd_chat_protocol::handoff`.
     which it belongs to, and its words stay out of the conversation. Copilot
     sends none of its sub-agent's steps. Neither can be stopped, as ACP has no
     request for it.
-  - **Gemini** and **Pi** report no sub-agents or background shells.
+  - **All supported agents**: ordinary ACP execution calls populate **Shells**.
+    Tool updates are matched by call ID, including updates carrying only a status.
+    Explicit bridge reports take precedence for background work and stop controls.
+    Antigravity's `invoke_subagent` and workflow tools and Muse's monitor and
+    workflow calls also appear under their activity sections.
+  - **Antigravity**: `update_steps` supplies the plan. Older `run_command`
+    background receipts keep the shell active until a final exit or the held
+    prompt returns. **Muse**: `write_todos` or a native ACP plan supplies the
+    checklist. A managed bash invocation can outlive the prompt and ends with
+    its final ACP status, even when its raw output repeats the launch receipt.
+  - **Kimi**: the adapter streams a title such as `Shell: pwd` and JSON arguments
+    in the tool's text block. Complete arguments supply commands, file locations
+    and checklist entries. A later ACP plan takes precedence.
   - Anything still running when the agent exits is marked as stopped.
 
 ## Limits

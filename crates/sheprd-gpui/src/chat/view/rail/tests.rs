@@ -78,7 +78,7 @@ fn a_kind_from_a_newer_program_is_still_listed() {
         )],
         ..Transcript::default()
     };
-    assert!(!Group::of(&transcript, RailSection::Shells).is_empty());
+    assert!(!Group::of(&transcript, RailSection::Tasks).is_empty());
     assert!(Group::of(&transcript, RailSection::Subagents).is_empty());
 }
 
