@@ -359,15 +359,9 @@ impl Herdr {
         })
     }
 
-    /// Sends raw shell input to `pane` (followed by a newline), e.g. to start
-    /// `sheprd-acp` inside a newly created worktree's shell pane.
-    pub fn send_text(&self, pane: &str, text: &str) -> Result<()> {
-        let line = if text.ends_with('\n') {
-            text.to_owned()
-        } else {
-            format!("{text}\n")
-        };
-        self.call(&["pane", "send-text", pane, &line]).map(drop)
+    /// Runs a command line in `pane` (text + Enter in one call).
+    pub fn run_in_pane(&self, pane: &str, command: &str) -> Result<()> {
+        self.call(&["pane", "run", pane, command]).map(drop)
     }
 
     /// Starts a native `sheprd-acp` chat inside `pane` with a pre-assigned
@@ -386,7 +380,7 @@ impl Herdr {
             sheprd_client::shell_quote(&program),
             sheprd_client::shell_quote(harness),
         );
-        self.send_text(pane, &line)
+        self.run_in_pane(pane, &line)
     }
 
     /// Lists open panes across workspaces along with their cwd, branch, agent

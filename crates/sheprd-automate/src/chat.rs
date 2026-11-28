@@ -1,6 +1,7 @@
 //! Direct client for native `sheprd-acp` chats over their attach socket.
 //! Lets automations inspect whether an opened chat is idle, read the pull
-//! requests it tracks, send follow-up prompts, and wait for a turn to finish.
+//! requests it tracks (with their `OWNER/REPO`), send follow-up prompts, and
+//! wait for a submitted prompt's own turn to finish.
 
 use sheprd_chat_protocol::{
     Change, ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, Rejection,
@@ -19,7 +20,11 @@ use std::{
 use std::os::unix::net::UnixStream;
 
 const POLL: Duration = Duration::from_millis(200);
-const IO_SLICE: Duration = Duration::from_secs(2);
+const POLL_SLICE: Duration = Duration::from_millis(500);
+/// Once bytes are readable on the socket, a single frame must complete within
+/// this bound; a mid-frame timeout closes the stream instead of desynchronizing
+/// frame boundaries.
+const FRAME_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -37,6 +42,8 @@ pub enum Error {
     Expired { endpoint: String },
     #[error("the chat agent failed: {message}")]
     Failed { message: String },
+    #[error("the queued prompt was held after the previous turn stopped")]
+    Held,
     #[error("chat {endpoint} has no attach socket path on this host")]
     NoAddress { endpoint: String },
     #[error("sheprd-acp was not found beside sheprd-automate or on PATH")]
@@ -62,7 +69,8 @@ pub struct ChatState {
     pub status: Status,
     pub blocked: bool,
     pub read_only: bool,
-    pub pull_requests: Vec<u64>,
+    /// `(owner/repo, pr_number)` pairs tracked in the chat's PR rail.
+    pub pull_requests: Vec<(String, u64)>,
 }
 
 impl ChatState {
@@ -125,7 +133,7 @@ pub fn wait_ready(endpoint: &EndpointId, until: Until<'_>) -> Result<ChatState> 
 }
 
 /// Sends a prompt to a native chat, optionally checking `idle_only` and
-/// optionally waiting until the resulting turn finishes.
+/// optionally waiting until the submitted prompt's own turn finishes.
 pub fn send_prompt(
     endpoint: &EndpointId,
     text: &str,
@@ -173,13 +181,12 @@ pub(crate) fn handshake_stream(
     endpoint: &str,
     until: Until<'_>,
 ) -> Result<(UnixStream, ChatState)> {
-    let timeout = until
+    let write_timeout = until
         .deadline
         .saturating_duration_since(Instant::now())
-        .min(IO_SLICE)
+        .min(FRAME_READ_TIMEOUT)
         .max(Duration::from_millis(50));
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(write_timeout));
     write_frame(
         &mut stream,
         &ClientMessage::Hello {
@@ -196,7 +203,7 @@ pub(crate) fn handshake_stream(
                 let pull_requests = transcript
                     .pull_requests
                     .iter()
-                    .map(|pr| pr.number)
+                    .map(|pr| (pr.repo.clone(), pr.number))
                     .collect();
                 let state = ChatState {
                     status: transcript.status.clone(),
@@ -216,37 +223,61 @@ pub(crate) fn handshake_stream(
     }
 }
 
+/// Polls `stream` until bytes are ready (checking `until` on every short slice)
+/// and then reads one complete frame without retrying mid-frame timeouts.
 #[cfg(unix)]
 fn read_server_message(
     stream: &mut UnixStream,
     endpoint: &str,
     until: Until<'_>,
 ) -> Result<ServerMessage> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
     loop {
         check_until(endpoint, until)?;
         let slice = until
             .deadline
             .saturating_duration_since(Instant::now())
-            .min(IO_SLICE)
-            .max(Duration::from_millis(50));
-        let _ = stream.set_read_timeout(Some(slice));
-        match read_frame::<_, ServerMessage>(stream) {
-            Ok(Some(message)) => return Ok(message),
-            Ok(None) => {
-                return Err(Error::Closed {
-                    reason: "end of stream".to_owned(),
-                });
+            .min(POLL_SLICE);
+        let timeout = Timespec {
+            tv_sec: i64::try_from(slice.as_secs()).unwrap_or(1),
+            tv_nsec: i64::from(slice.subsec_nanos()),
+        };
+        let mut fds = [PollFd::new(stream, PollFlags::IN)];
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(0) => continue,
+            Ok(_) => break,
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(errno) => {
+                return Err(Error::Protocol(sheprd_chat_protocol::Error::Io(
+                    io::Error::from(errno),
+                )));
             }
-            Err(sheprd_chat_protocol::Error::Io(ref error))
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(Error::Protocol(error)),
         }
+    }
+    check_until(endpoint, until)?;
+    let frame_timeout = until
+        .deadline
+        .saturating_duration_since(Instant::now())
+        .min(FRAME_READ_TIMEOUT)
+        .max(Duration::from_millis(50));
+    let _ = stream.set_read_timeout(Some(frame_timeout));
+    match read_frame::<_, ServerMessage>(stream) {
+        Ok(Some(message)) => Ok(message),
+        Ok(None) => Err(Error::Closed {
+            reason: "end of stream".to_owned(),
+        }),
+        Err(sheprd_chat_protocol::Error::Io(ref error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) =>
+        {
+            Err(Error::Expired {
+                endpoint: endpoint.to_owned(),
+            })
+        }
+        Err(error) => Err(Error::Protocol(error)),
     }
 }
 
@@ -321,6 +352,24 @@ pub(crate) fn send_prompt_at(
     send_prompt_over(stream, state, endpoint, text, idle_only, wait, until)
 }
 
+/// Phase of a prompt submitted while waiting for its own turn to complete.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitPhase {
+    /// Submitted while the chat was already working; wait for the old turn to
+    /// end or for our prompt to leave the queue before tracking turn completion.
+    WaitingForOurTurn {
+        seen_in_queue: bool,
+        old_turn_ended: bool,
+    },
+    /// Waiting for our prompt's turn to begin (`Status::Working` / `Turn::Some`).
+    StartingOurTurn,
+    /// Our prompt's turn is running; the next `Status::Idle` / `Turn::None` ends it.
+    RunningOurTurn,
+    /// Our prompt's turn finished.
+    Done,
+}
+
 #[cfg(unix)]
 pub(crate) fn send_prompt_over(
     mut stream: UnixStream,
@@ -363,9 +412,15 @@ pub(crate) fn send_prompt_over(
         },
     )?;
     let mut acked = false;
-    let mut saw_working = state.status == Status::Working;
-    let mut turn_ended = false;
-    while !acked || (wait && !turn_ended) {
+    let mut phase = if state.status == Status::Working {
+        WaitPhase::WaitingForOurTurn {
+            seen_in_queue: false,
+            old_turn_ended: false,
+        }
+    } else {
+        WaitPhase::StartingOurTurn
+    };
+    while !acked || (wait && phase != WaitPhase::Done) {
         match read_server_message(&mut stream, endpoint, until)? {
             ServerMessage::Ack {
                 id: ack_id,
@@ -377,23 +432,85 @@ pub(crate) fn send_prompt_over(
                 acked = true;
             }
             ServerMessage::Change {
+                change: Change::Queue { queued },
+                ..
+            } => {
+                let entry = queued.iter().find(|item| item.id == id);
+                match (phase, entry) {
+                    (_, Some(item)) if item.held => return Err(Error::Held),
+                    (WaitPhase::WaitingForOurTurn { .. }, Some(item)) if item.steered => {
+                        phase = WaitPhase::RunningOurTurn;
+                    }
+                    (
+                        WaitPhase::WaitingForOurTurn {
+                            ref mut seen_in_queue,
+                            ..
+                        },
+                        Some(_),
+                    ) => {
+                        *seen_in_queue = true;
+                    }
+                    (
+                        WaitPhase::WaitingForOurTurn {
+                            seen_in_queue: true,
+                            ..
+                        },
+                        None,
+                    ) => {
+                        // Dequeued to run as the active turn.
+                        phase = WaitPhase::RunningOurTurn;
+                    }
+                    _ => {}
+                }
+            }
+            ServerMessage::Change {
                 change: Change::Status { status },
                 ..
             } => match status {
-                Status::Working => saw_working = true,
-                Status::Idle if acked && saw_working => turn_ended = true,
                 Status::Failed { message } => return Err(Error::Failed { message }),
                 Status::Exited { message } => {
                     return Err(Error::Closed { reason: message });
                 }
-                _ => {}
+                Status::Working => match phase {
+                    WaitPhase::StartingOurTurn => phase = WaitPhase::RunningOurTurn,
+                    WaitPhase::WaitingForOurTurn {
+                        old_turn_ended: true,
+                        ..
+                    } => phase = WaitPhase::RunningOurTurn,
+                    _ => {}
+                },
+                Status::Idle => match phase {
+                    WaitPhase::RunningOurTurn if acked => phase = WaitPhase::Done,
+                    WaitPhase::WaitingForOurTurn {
+                        ref mut old_turn_ended,
+                        ..
+                    } => *old_turn_ended = true,
+                    _ => {}
+                },
+                Status::Starting => {}
             },
             ServerMessage::Change {
-                change: Change::Turn { turn: None },
+                change: Change::Turn { turn },
                 ..
-            } if acked && saw_working => {
-                turn_ended = true;
-            }
+            } => match (phase, turn.is_some()) {
+                (WaitPhase::StartingOurTurn, true) => phase = WaitPhase::RunningOurTurn,
+                (
+                    WaitPhase::WaitingForOurTurn {
+                        old_turn_ended: true,
+                        ..
+                    },
+                    true,
+                ) => phase = WaitPhase::RunningOurTurn,
+                (WaitPhase::RunningOurTurn, false) if acked => phase = WaitPhase::Done,
+                (
+                    WaitPhase::WaitingForOurTurn {
+                        ref mut old_turn_ended,
+                        ..
+                    },
+                    false,
+                ) => *old_turn_ended = true,
+                _ => {}
+            },
             ServerMessage::Bye { reason } => {
                 return Err(Error::Closed {
                     reason: format!("{reason:?}"),

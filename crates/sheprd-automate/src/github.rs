@@ -1,7 +1,7 @@
 //! GitHub pull request, Greptile review, CI check, and issue queries for
-//! `pr_agents` and `issue_agents` steps. Uses `gh api graphql` with bounded
-//! output, deadlines, and cancellation so the daemon stays lightweight and
-//! works on remote hosts too.
+//! `pr_agents` and `issue_agents` steps. Uses paginated `gh api graphql`
+//! queries with bounded output, deadlines, and cancellation so the daemon
+//! stays lightweight and works on remote hosts too.
 
 use serde_json::Value;
 use sheprd_automation::{IssueSort, PrCondition};
@@ -17,10 +17,23 @@ use std::{
 
 const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(100);
+/// Bounded GraphQL pagination limits so large repositories still surface older
+/// high-priority issues and open PRs without unbounded API calls.
+const MAX_PR_PAGES: usize = 6;
+const MAX_ISSUE_PAGES: usize = 10;
 
-const OPEN_PRS_QUERY: &str = r#"query($owner: String!, $repo: String!) {
+/// Trusted GitHub bot logins for Greptile reviews/comments.
+const GREPTILE_BOT_LOGINS: &[&str] = &[
+    "greptile",
+    "greptile[bot]",
+    "greptile-apps",
+    "greptile-apps[bot]",
+];
+
+const OPEN_PRS_QUERY: &str = r#"query($owner: String!, $repo: String!, $after: String) {
   repository(owner: $owner, name: $repo) {
-    pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(first: 50, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         number
         title
@@ -36,7 +49,7 @@ const OPEN_PRS_QUERY: &str = r#"query($owner: String!, $repo: String!) {
                 contexts(first: 50) {
                   nodes {
                     __typename
-                    ... on CheckRun { name status conclusion }
+                    ... on CheckRun { name status conclusion checkSuite { app { slug } } }
                     ... on StatusContext { context state }
                   }
                 }
@@ -49,7 +62,7 @@ const OPEN_PRS_QUERY: &str = r#"query($owner: String!, $repo: String!) {
             id
             updatedAt
             body
-            author { login }
+            author { __typename login }
           }
         }
         reviews(last: 20) {
@@ -58,7 +71,7 @@ const OPEN_PRS_QUERY: &str = r#"query($owner: String!, $repo: String!) {
             updatedAt
             state
             body
-            author { login }
+            author { __typename login }
           }
         }
       }
@@ -66,27 +79,70 @@ const OPEN_PRS_QUERY: &str = r#"query($owner: String!, $repo: String!) {
   }
 }"#;
 
-const OPEN_ISSUES_QUERY: &str = r#"query($owner: String!, $repo: String!) {
+const OPEN_PR_LINKS_QUERY: &str = r#"query($owner: String!, $repo: String!, $after: String) {
   repository(owner: $owner, name: $repo) {
-    issues(first: 100, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(first: 50, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         number
-        title
-        body
-        url
-        createdAt
-        updatedAt
+        headRefName
+        closingIssuesReferences(first: 10) { nodes { number } }
+      }
+    }
+  }
+}"#;
+
+const OPEN_ISSUES_BY_UPDATED: &str = r#"query($owner: String!, $repo: String!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    issues(first: 100, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title body url createdAt updatedAt
         labels(first: 20) { nodes { name } }
         comments { totalCount }
         reactions { totalCount }
       }
     }
-    pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+  }
+}"#;
+
+const OPEN_ISSUES_BY_CREATED_ASC: &str = r#"query($owner: String!, $repo: String!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    issues(first: 100, after: $after, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
-        number
-        headRefName
-        body
-        closingIssuesReferences(first: 10) { nodes { number } }
+        number title body url createdAt updatedAt
+        labels(first: 20) { nodes { name } }
+        comments { totalCount }
+        reactions { totalCount }
+      }
+    }
+  }
+}"#;
+
+const OPEN_ISSUES_BY_CREATED_DESC: &str = r#"query($owner: String!, $repo: String!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    issues(first: 100, after: $after, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title body url createdAt updatedAt
+        labels(first: 20) { nodes { name } }
+        comments { totalCount }
+        reactions { totalCount }
+      }
+    }
+  }
+}"#;
+
+const OPEN_ISSUES_BY_COMMENTS_DESC: &str = r#"query($owner: String!, $repo: String!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    issues(first: 100, after: $after, states: OPEN, orderBy: {field: COMMENTS, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title body url createdAt updatedAt
+        labels(first: 20) { nodes { name } }
+        comments { totalCount }
+        reactions { totalCount }
       }
     }
   }
@@ -153,7 +209,7 @@ pub struct OpenIssues {
     pub linked_to_pr: HashSet<u64>,
 }
 
-/// Resolves `owner/repo` from `repo`'s `origin` remote URL.
+/// Resolves `(owner, repo)` from `repo`'s `origin` remote URL.
 pub fn repo_slug(repo: &Path) -> Result<(String, String)> {
     let output = sheprd_client::new_command("git")
         .arg("-C")
@@ -190,19 +246,91 @@ pub fn parse_github_slug(remote: &str) -> Option<(String, String)> {
     Some((owner.to_owned(), name.to_owned()))
 }
 
-pub fn list_open_prs(repo: &Path, until: Until<'_>) -> Result<Vec<PullRequest>> {
+/// Lists open PRs across bounded GraphQL pages, returning `(owner/repo, prs)`.
+pub fn list_open_prs(
+    repo: &Path,
+    gh: Option<&Path>,
+    until: Until<'_>,
+) -> Result<(String, Vec<PullRequest>)> {
     let (owner, name) = repo_slug(repo)?;
-    let data = graphql(repo, OPEN_PRS_QUERY, &owner, &name, until)?;
-    Ok(parse_open_prs(&data))
+    let slug = format!("{owner}/{name}");
+    let mut prs = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_PR_PAGES {
+        let data = graphql(
+            repo,
+            gh,
+            OPEN_PRS_QUERY,
+            &owner,
+            &name,
+            after.as_deref(),
+            until,
+        )?;
+        let (page_prs, next) = parse_open_prs_page(&data);
+        prs.extend(page_prs);
+        match next {
+            Some(cursor) => after = Some(cursor),
+            None => break,
+        }
+    }
+    Ok((slug, prs))
 }
 
-pub fn list_open_issues(repo: &Path, until: Until<'_>) -> Result<OpenIssues> {
+/// Lists open issues (ordered in GraphQL according to `sort`) and linked open PRs
+/// across bounded GraphQL pages.
+pub fn list_open_issues(
+    repo: &Path,
+    gh: Option<&Path>,
+    sort: IssueSort,
+    until: Until<'_>,
+) -> Result<OpenIssues> {
     let (owner, name) = repo_slug(repo)?;
-    let data = graphql(repo, OPEN_ISSUES_QUERY, &owner, &name, until)?;
-    Ok(parse_open_issues(&data))
+    let query = match sort {
+        IssueSort::Importance => OPEN_ISSUES_BY_UPDATED,
+        IssueSort::Oldest => OPEN_ISSUES_BY_CREATED_ASC,
+        IssueSort::Newest => OPEN_ISSUES_BY_CREATED_DESC,
+        IssueSort::MostCommented => OPEN_ISSUES_BY_COMMENTS_DESC,
+    };
+    let mut issues = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_ISSUE_PAGES {
+        let data = graphql(repo, gh, query, &owner, &name, after.as_deref(), until)?;
+        let (page_issues, next) = parse_open_issues_page(&data);
+        issues.extend(page_issues);
+        match next {
+            Some(cursor) => after = Some(cursor),
+            None => break,
+        }
+    }
+    let mut linked_to_pr = HashSet::new();
+    let mut pr_after: Option<String> = None;
+    for _ in 0..MAX_PR_PAGES {
+        let data = graphql(
+            repo,
+            gh,
+            OPEN_PR_LINKS_QUERY,
+            &owner,
+            &name,
+            pr_after.as_deref(),
+            until,
+        )?;
+        let (page_links, next) = parse_pr_links_page(&data);
+        linked_to_pr.extend(page_links);
+        match next {
+            Some(cursor) => pr_after = Some(cursor),
+            None => break,
+        }
+    }
+    Ok(OpenIssues {
+        issues,
+        linked_to_pr,
+    })
 }
 
-fn find_gh() -> PathBuf {
+fn find_gh(explicit: Option<&Path>) -> PathBuf {
+    if let Some(path) = explicit {
+        return path.to_path_buf();
+    }
     if let Some(custom) = std::env::var_os("HERDR_AUTOMATE_GH").filter(|v| !v.is_empty()) {
         return PathBuf::from(custom);
     }
@@ -227,22 +355,35 @@ fn find_gh() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-fn graphql(repo: &Path, query: &str, owner: &str, name: &str, until: Until<'_>) -> Result<Value> {
+fn graphql(
+    repo: &Path,
+    gh: Option<&Path>,
+    query: &str,
+    owner: &str,
+    name: &str,
+    after: Option<&str>,
+    until: Until<'_>,
+) -> Result<Value> {
     check_until(until)?;
-    let program = find_gh();
+    let program = find_gh(gh);
+    let mut args = vec![
+        "api".to_owned(),
+        "graphql".to_owned(),
+        "-f".to_owned(),
+        format!("query={query}"),
+        "-F".to_owned(),
+        format!("owner={owner}"),
+        "-F".to_owned(),
+        format!("repo={name}"),
+    ];
+    if let Some(cursor) = after {
+        args.push("-F".to_owned());
+        args.push(format!("after={cursor}"));
+    }
     let mut command = sheprd_client::new_command(&program);
     command
         .current_dir(repo)
-        .args([
-            "api",
-            "graphql",
-            "-f",
-            &format!("query={query}"),
-            "-F",
-            &format!("owner={owner}"),
-            "-F",
-            &format!("repo={name}"),
-        ])
+        .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -319,14 +460,65 @@ fn drain(stream: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u
     })
 }
 
-pub fn parse_open_prs(body: &Value) -> Vec<PullRequest> {
-    let Some(nodes) = body
+fn next_cursor(body: &Value, connection: &str) -> Option<String> {
+    let has_next = body
+        .pointer(&format!(
+            "/data/repository/{connection}/pageInfo/hasNextPage"
+        ))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !has_next {
+        return None;
+    }
+    body.pointer(&format!("/data/repository/{connection}/pageInfo/endCursor"))
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty())
+        .map(str::to_owned)
+}
+
+pub fn parse_open_prs_page(body: &Value) -> (Vec<PullRequest>, Option<String>) {
+    let prs = body
         .pointer("/data/repository/pullRequests/nodes")
         .and_then(Value::as_array)
-    else {
-        return Vec::new();
+        .map(|nodes| nodes.iter().filter_map(parse_pr_node).collect())
+        .unwrap_or_default();
+    (prs, next_cursor(body, "pullRequests"))
+}
+
+/// Whether `author` is a genuine Greptile GitHub App bot (never a regular user
+/// or arbitrary substring match).
+fn is_trusted_greptile_author(author: Option<&Value>) -> bool {
+    let Some(author) = author else {
+        return false;
     };
-    nodes.iter().filter_map(parse_pr_node).collect()
+    let typename = author
+        .get("__typename")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if typename != "Bot" {
+        return false;
+    }
+    let Some(login) = author.get("login").and_then(Value::as_str) else {
+        return false;
+    };
+    let lower = login.to_ascii_lowercase();
+    GREPTILE_BOT_LOGINS.contains(&lower.as_str())
+}
+
+fn is_trusted_greptile_check(context: &Value, name: &str) -> bool {
+    if let Some(slug) = context
+        .pointer("/checkSuite/app/slug")
+        .and_then(Value::as_str)
+    {
+        return matches!(
+            slug.to_ascii_lowercase().as_str(),
+            "greptile" | "greptile-apps"
+        );
+    }
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "greptile" | "greptile review"
+    )
 }
 
 fn parse_pr_node(node: &Value) -> Option<PullRequest> {
@@ -371,7 +563,7 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
                         if !name.is_empty() {
                             failed_checks.push(name.to_owned());
                         }
-                        if name.to_ascii_lowercase().contains("greptile") {
+                        if is_trusted_greptile_check(context, name) {
                             greptile_check_failed = true;
                         }
                     }
@@ -389,7 +581,7 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
                         if !name.is_empty() {
                             failed_checks.push(name.to_owned());
                         }
-                        if name.to_ascii_lowercase().contains("greptile") {
+                        if is_trusted_greptile_check(context, name) {
                             greptile_check_failed = true;
                         }
                     }
@@ -402,11 +594,7 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
     for path in ["/comments/nodes", "/reviews/nodes"] {
         if let Some(entries) = node.pointer(path).and_then(Value::as_array) {
             for entry in entries {
-                let login = entry
-                    .pointer("/author/login")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !login.to_ascii_lowercase().contains("greptile") {
+                if !is_trusted_greptile_author(entry.get("author")) {
                     continue;
                 }
                 let body = entry
@@ -464,7 +652,6 @@ pub fn parse_greptile_score(body: &str) -> Option<u8> {
         if !digit.is_ascii_digit() || denom != b'5' {
             continue;
         }
-        // Reject multi-digit numbers like 14/5 or 4/50.
         if index >= 2 && bytes[index - 2].is_ascii_digit() {
             continue;
         }
@@ -473,7 +660,6 @@ pub fn parse_greptile_score(body: &str) -> Option<u8> {
         }
         let score = digit - b'0';
         if score <= 5 {
-            // Prefer the last score mentioned on a confidence/score line, else any N/5.
             let line_start = body[..index].rfind('\n').map_or(0, |pos| pos + 1);
             let line_end = body[index..]
                 .find('\n')
@@ -512,8 +698,17 @@ pub fn matches_pr_condition(pr: &PullRequest, condition: PrCondition) -> Option<
     }
 }
 
-pub fn parse_open_issues(body: &Value) -> OpenIssues {
-    let mut linked_to_pr = HashSet::new();
+pub fn parse_open_issues_page(body: &Value) -> (Vec<Issue>, Option<String>) {
+    let issues = body
+        .pointer("/data/repository/issues/nodes")
+        .and_then(Value::as_array)
+        .map(|nodes| nodes.iter().filter_map(parse_issue_node).collect())
+        .unwrap_or_default();
+    (issues, next_cursor(body, "issues"))
+}
+
+pub fn parse_pr_links_page(body: &Value) -> (HashSet<u64>, Option<String>) {
+    let mut linked = HashSet::new();
     if let Some(prs) = body
         .pointer("/data/repository/pullRequests/nodes")
         .and_then(Value::as_array)
@@ -525,26 +720,18 @@ pub fn parse_open_issues(body: &Value) -> OpenIssues {
             {
                 for item in refs {
                     if let Some(number) = item.get("number").and_then(Value::as_u64) {
-                        linked_to_pr.insert(number);
+                        linked.insert(number);
                     }
                 }
             }
             if let Some(branch) = pr.get("headRefName").and_then(Value::as_str)
                 && let Some(number) = issue_number_from_branch(branch)
             {
-                linked_to_pr.insert(number);
+                linked.insert(number);
             }
         }
     }
-    let issues = body
-        .pointer("/data/repository/issues/nodes")
-        .and_then(Value::as_array)
-        .map(|nodes| nodes.iter().filter_map(parse_issue_node).collect())
-        .unwrap_or_default();
-    OpenIssues {
-        issues,
-        linked_to_pr,
-    }
+    (linked, next_cursor(body, "pullRequests"))
 }
 
 fn parse_issue_node(node: &Value) -> Option<Issue> {

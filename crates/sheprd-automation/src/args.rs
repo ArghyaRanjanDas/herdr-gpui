@@ -156,7 +156,7 @@ impl Site {
             }
             count += 1;
         }
-        let len = usize::try_from(list.raw_len()).unwrap_or(usize::MAX);
+        let len = list.raw_len();
         if count == 0 || count != len || count > max_items {
             return Err(self.refuse(Problem::Range {
                 field: rule.field,

@@ -19,7 +19,7 @@ fn parses_github_remote_urls() {
 }
 
 #[test]
-fn parses_greptile_scores_and_picks_latest_review() {
+fn parses_greptile_scores_and_rejects_impersonators() {
     assert_eq!(
         parse_greptile_score("<h3>Confidence Score: 4/5</h3>\nSome notes."),
         Some(4)
@@ -34,6 +34,7 @@ fn parses_greptile_scores_and_picks_latest_review() {
         "data": {
             "repository": {
                 "pullRequests": {
+                    "pageInfo": { "hasNextPage": true, "endCursor": "cursor-2" },
                     "nodes": [
                         {
                             "number": 10,
@@ -47,7 +48,11 @@ fn parses_greptile_scores_and_picks_latest_review() {
                                 { "__typename": "CheckRun", "name": "ci / test", "status": "COMPLETED", "conclusion": "FAILURE" }
                             ] } } } }] },
                             "comments": { "nodes": [
-                                { "id": "c1", "updatedAt": "2026-10-01T10:00:00Z", "body": "Confidence Score: 3/5", "author": { "login": "greptile-apps" } }
+                                { "id": "c1", "updatedAt": "2026-10-01T10:00:00Z", "body": "Confidence Score: 3/5", "author": { "__typename": "Bot", "login": "greptile-apps" } },
+                                // Regular users cannot spoof Greptile to suppress a real 3/5 review.
+                                { "id": "c_spoof_1", "updatedAt": "2026-10-01T12:00:00Z", "body": "Confidence Score: 5/5", "author": { "__typename": "User", "login": "greptile-fan" } },
+                                { "id": "c_spoof_2", "updatedAt": "2026-10-01T13:00:00Z", "body": "Confidence Score: 5/5", "author": { "__typename": "User", "login": "greptile-apps" } },
+                                { "id": "c_spoof_3", "updatedAt": "2026-10-01T14:00:00Z", "body": "Confidence Score: 5/5", "author": { "__typename": "Bot", "login": "greptile-helper" } }
                             ] },
                             "reviews": { "nodes": [] }
                         },
@@ -61,8 +66,8 @@ fn parses_greptile_scores_and_picks_latest_review() {
                             "mergeStateStatus": "CLEAN",
                             "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": [] } } } }] },
                             "comments": { "nodes": [
-                                { "id": "c2", "updatedAt": "2026-10-01T10:00:00Z", "body": "Confidence Score: 3/5", "author": { "login": "greptile-apps" } },
-                                { "id": "c3", "updatedAt": "2026-10-01T11:00:00Z", "body": "Confidence Score: 5/5", "author": { "login": "greptile-apps" } }
+                                { "id": "c2", "updatedAt": "2026-10-01T10:00:00Z", "body": "Confidence Score: 3/5", "author": { "__typename": "Bot", "login": "greptile-apps" } },
+                                { "id": "c3", "updatedAt": "2026-10-01T11:00:00Z", "body": "Confidence Score: 5/5", "author": { "__typename": "Bot", "login": "greptile-apps" } }
                             ] },
                             "reviews": { "nodes": [] }
                         }
@@ -71,7 +76,8 @@ fn parses_greptile_scores_and_picks_latest_review() {
             }
         }
     });
-    let prs = parse_open_prs(&payload);
+    let (prs, cursor) = parse_open_prs_page(&payload);
+    assert_eq!(cursor.as_deref(), Some("cursor-2"));
     assert_eq!(prs.len(), 2);
     assert_eq!(prs[0].greptile.as_ref().map(|g| g.score), Some(3));
     assert!(matches_pr_condition(&prs[0], PrCondition::GreptileBelow5).is_some());

@@ -6,13 +6,58 @@
 use super::{Action, HostState, Machine};
 use crate::{SheprdWindow, config::corners, i18n::fl};
 use gpui::{prelude::*, *};
-use sheprd_automation::samples::{self, Sample};
+use sheprd_automation::{
+    report::{ScriptState, ScriptStatus},
+    samples::{self, Sample},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RepoTarget {
     machine: Machine,
     host_label: String,
     repo: String,
+}
+
+struct LocalizedSample {
+    name: String,
+    category: String,
+    schedule: String,
+    description: String,
+}
+
+fn localized(sample: &Sample) -> LocalizedSample {
+    match sample.id {
+        "pr-greptile-five" => LocalizedSample {
+            name: fl!("automations-sample-pr-greptile-five-name"),
+            category: fl!("automations-sample-pr-greptile-five-category"),
+            schedule: fl!("automations-sample-pr-greptile-five-schedule"),
+            description: fl!("automations-sample-pr-greptile-five-description"),
+        },
+        "pr-fix-ci" => LocalizedSample {
+            name: fl!("automations-sample-pr-fix-ci-name"),
+            category: fl!("automations-sample-pr-fix-ci-category"),
+            schedule: fl!("automations-sample-pr-fix-ci-schedule"),
+            description: fl!("automations-sample-pr-fix-ci-description"),
+        },
+        "triage-issues" => LocalizedSample {
+            name: fl!("automations-sample-triage-issues-name"),
+            category: fl!("automations-sample-triage-issues-category"),
+            schedule: fl!("automations-sample-triage-issues-schedule"),
+            description: fl!("automations-sample-triage-issues-description"),
+        },
+        "nightly-ci" => LocalizedSample {
+            name: fl!("automations-sample-nightly-ci-name"),
+            category: fl!("automations-sample-nightly-ci-category"),
+            schedule: fl!("automations-sample-nightly-ci-schedule"),
+            description: fl!("automations-sample-nightly-ci-description"),
+        },
+        _ => LocalizedSample {
+            name: sample.name.to_owned(),
+            category: sample.category.to_owned(),
+            schedule: sample.schedule.to_owned(),
+            description: sample.description.to_owned(),
+        },
+    }
 }
 
 impl SheprdWindow {
@@ -123,9 +168,10 @@ impl SheprdWindow {
     ) -> Div {
         let theme = &self.theme;
         let small = self.automation_small();
+        let copy = localized(sample);
         let expanded = self.automations.sample_expanded == Some(sample.id);
         let installed =
-            selected.is_some_and(|target| self.sample_already_installed(target, sample.filename));
+            selected.and_then(|target| self.installed_sample_script(target, sample.filename));
         let host = selected.and_then(|target| self.automations.host(&target.machine));
         let action = selected.map(|target| Action::InstallSample {
             id: sample.id.to_owned(),
@@ -137,13 +183,13 @@ impl SheprdWindow {
             .items_center()
             .gap_2()
             .min_w_0()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(sample.name))
-            .child(self.automation_chip(sample.category, theme.subtext()))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(copy.name))
+            .child(self.automation_chip(copy.category, theme.subtext()))
             .child(
                 div()
                     .text_size(small)
                     .text_color(rgb(theme.muted))
-                    .child(sample.schedule),
+                    .child(copy.schedule),
             )
             .child(div().flex_1())
             .child(
@@ -166,11 +212,31 @@ impl SheprdWindow {
                 })),
             );
 
-        if installed {
-            header = header.child(
-                self.automation_chip(fl!("automations-sample-added"), theme.ink(theme.palette[2]))
+        if let Some(script) = installed {
+            if script.state == ScriptState::AwaitingApproval
+                && let Some(target) = selected
+            {
+                let machine = target.machine.clone();
+                let path = script.path.clone();
+                header = header.child(
+                    self.automation_button(
+                        format!("automations-sample-review-{index}"),
+                        "icons/check.svg",
+                        fl!("automations-review-approve"),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.review_automation(&machine, &path, window, cx);
+                    })),
+                );
+            } else {
+                header = header.child(
+                    self.automation_chip(
+                        fl!("automations-sample-added"),
+                        theme.ink(theme.palette[2]),
+                    )
                     .debug_selector(move || format!("automations-sample-added-{index}")),
-            );
+                );
+            }
         } else if let (Some(host), Some(action)) = (host, action) {
             header = header.child(self.automation_action_button(
                 format!("automations-sample-add-{index}"),
@@ -196,7 +262,7 @@ impl SheprdWindow {
                 div()
                     .text_size(small)
                     .text_color(rgb(theme.subtext()))
-                    .child(sample.description),
+                    .child(copy.description),
             );
 
         if expanded {
@@ -267,15 +333,16 @@ impl SheprdWindow {
         targets
     }
 
-    fn sample_already_installed(&self, target: &RepoTarget, filename: &str) -> bool {
-        let Some(status) = self
+    fn installed_sample_script<'a>(
+        &'a self,
+        target: &RepoTarget,
+        filename: &str,
+    ) -> Option<&'a ScriptStatus> {
+        let status = self
             .automations
             .host(&target.machine)
-            .and_then(HostState::status)
-        else {
-            return false;
-        };
-        status.scripts.iter().any(|script| {
+            .and_then(HostState::status)?;
+        status.scripts.iter().find(|script| {
             script.repo.as_deref() == Some(target.repo.as_str())
                 && std::path::Path::new(&script.path)
                     .file_name()

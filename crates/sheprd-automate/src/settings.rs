@@ -31,6 +31,8 @@ pub struct Settings {
     /// The `herdr-core` binary started when no core runs; found on the
     /// usual paths when `None`.
     pub herdr_core: Option<std::path::PathBuf>,
+    /// The `gh` binary used for GitHub PR/issue queries; found on `PATH` when `None`.
+    pub gh: Option<std::path::PathBuf>,
     /// Which Herdr runs the agents; see `Drive::new` for the default.
     pub terminals: Option<Terminals>,
 }
@@ -43,6 +45,7 @@ struct File {
     herdr_session: Option<String>,
     herdr: Option<std::path::PathBuf>,
     herdr_core: Option<std::path::PathBuf>,
+    gh: Option<std::path::PathBuf>,
     terminals: Option<Terminals>,
 }
 
@@ -74,6 +77,7 @@ impl Settings {
             herdr_session: file.herdr_session.filter(|session| !session.is_empty()),
             herdr: file.herdr,
             herdr_core: file.herdr_core,
+            gh: file.gh,
             terminals: file.terminals,
         })
     }

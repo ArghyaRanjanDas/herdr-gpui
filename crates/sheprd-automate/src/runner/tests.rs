@@ -1,5 +1,6 @@
 use super::*;
 
+mod pr_and_issues;
 mod prompt;
 use crate::{
     store::{AgentRow, NewRun},

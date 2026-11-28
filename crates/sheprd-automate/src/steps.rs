@@ -28,8 +28,12 @@ use std::{
 pub enum Error {
     #[error("agent in pane {pane} is busy; skipped because idle_only is set")]
     AgentBusy { pane: String },
+    #[error("budget cap reached: {0}")]
+    Budget(String),
     #[error(transparent)]
     Chat(#[from] crate::chat::Error),
+    #[error("prompt delivery thread panicked for issue #{issue}")]
+    DeliveryPanicked { issue: u64 },
     #[error("the checkout has uncommitted changes; the step does not stash or reset")]
     Dirty,
     #[error("git {command}: {stderr}")]
@@ -66,6 +70,8 @@ pub struct StepContext<'a> {
     pub paths: &'a Paths,
     pub store: &'a Store,
     pub drive: &'a Drive,
+    /// Optional explicit `gh` binary path (from host settings or tests).
+    pub gh: Option<&'a Path>,
     pub run: i64,
     pub script_path: &'a str,
     pub script_name: &'a str,
@@ -111,6 +117,7 @@ pub fn execute(
         paths: context.paths,
         store: context.store,
         drive: &drive,
+        gh: context.gh,
         run: context.run,
         script_path: context.script_path,
         script_name: context.script_name,
@@ -161,6 +168,7 @@ pub fn execute(
         } => agents::execute_prompt_agent(
             context,
             &log,
+            position,
             target,
             prompt,
             *idle_only,
@@ -178,6 +186,7 @@ pub fn execute(
             context,
             &log,
             &PrAgentsStep {
+                position,
                 when: *when,
                 prompt,
                 limit: *limit,

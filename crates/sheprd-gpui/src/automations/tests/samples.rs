@@ -62,6 +62,9 @@ fn already_installed_sample_shows_added_chip(cx: &mut gpui::TestAppContext) {
     installed
         .scripts
         .push(script("pr-greptile-five", ScriptState::AwaitingApproval));
+    installed
+        .scripts
+        .push(script("pr-fix-ci", ScriptState::Active));
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.automations.install_for_test(
@@ -74,7 +77,10 @@ fn already_installed_sample_shows_added_chip(cx: &mut gpui::TestAppContext) {
     });
     section::draw(cx);
 
-    assert!(cx.debug_bounds("automations-sample-added-0").is_some());
+    // Unapproved installed sample offers direct Review & approve; active one shows Added.
+    assert!(cx.debug_bounds("automations-sample-review-0").is_some());
     assert!(cx.debug_bounds("automations-sample-add-0").is_none());
-    assert!(cx.debug_bounds("automations-sample-add-1").is_some());
+    assert!(cx.debug_bounds("automations-sample-added-1").is_some());
+    assert!(cx.debug_bounds("automations-sample-add-1").is_none());
+    assert!(cx.debug_bounds("automations-sample-add-2").is_some());
 }

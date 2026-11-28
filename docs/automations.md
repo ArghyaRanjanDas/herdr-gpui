@@ -224,6 +224,7 @@ max_tokens_per_day = 10000000 # every script together
 # herdr = "/path/to/herdr"    # when not on PATH
 # herdr_session = "work"      # a Herdr session other than the default
 # herdr_core = "/path/to/herdr-core" # started when no core runs, if not on PATH
+# gh = "/path/to/gh"          # GitHub CLI for pr_agents/issue_agents, if not on PATH
 ```
 
 ### Herdr 1 or Herdr 2

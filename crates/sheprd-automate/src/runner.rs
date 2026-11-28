@@ -122,6 +122,7 @@ pub fn execute(
         paths,
         store: &store,
         drive,
+        gh: settings.gh.as_deref(),
         run: job.run,
         script_path: &job.path,
         script_name: &job.source.name,
