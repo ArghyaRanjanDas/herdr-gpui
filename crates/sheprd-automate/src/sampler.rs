@@ -141,7 +141,9 @@ impl Sampler {
                 agent.done_at = Some(now);
                 self.forget(key);
             }
-            store.sample_agent(&agent, day)?;
+            if !store.sample_agent(&agent, day)? {
+                self.forget(key);
+            }
         }
         Ok(())
     }

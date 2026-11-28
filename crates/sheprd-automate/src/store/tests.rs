@@ -221,6 +221,72 @@ fn a_day_counts_what_an_agent_started_the_day_before_spends_in_it() {
 }
 
 #[test]
+fn stale_sample_does_not_reopen_a_closed_agent_row() {
+    let (_dir, store) = store();
+    const DAY: i64 = 0;
+    let first = AgentRow {
+        run: 1,
+        position: 1,
+        path: "/a.luau".to_owned(),
+        harness: "claude".to_owned(),
+        pane: "w1p1".to_owned(),
+        cwd: "/work".to_owned(),
+        started_at: 100,
+        existing: true,
+        base_tokens: Tokens {
+            input: 500,
+            ..Tokens::default()
+        },
+        ..AgentRow::default()
+    };
+    store.add_agent(&first).unwrap();
+
+    // Sampler reads live rows before checking panes.
+    let mut stale = store.agents(true).unwrap().pop().unwrap();
+    assert!(stale.done_at.is_none());
+
+    // Meanwhile, a second prompt hands off the pane, closing row 1 at 300 new tokens.
+    let second = AgentRow {
+        position: 2,
+        started_at: 110,
+        base_tokens: Tokens {
+            input: 800,
+            ..Tokens::default()
+        },
+        ..first.clone()
+    };
+    store
+        .track_existing_agent(
+            &second,
+            Some(Tokens {
+                input: 800,
+                ..Tokens::default()
+            }),
+            DAY,
+        )
+        .unwrap();
+
+    // The stale sampler write arrives with done_at = None and must be rejected.
+    stale.tokens = Some(Tokens {
+        input: 900,
+        ..Tokens::default()
+    });
+    stale.sampled_at = Some(120);
+    stale.done_at = None;
+    assert!(!store.sample_agent(&stale, DAY).unwrap());
+    assert!(!store.update_agent(&stale).unwrap());
+
+    // Row 1 remains closed with its exact 300 handoff tokens; only row 2 is live.
+    let live = store.agents(true).unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].position, 2);
+    let all = store.run_agents(1).unwrap();
+    assert_eq!(all[0].done_at, Some(110));
+    assert_eq!(all[0].tokens.unwrap().total(), 300);
+    assert_eq!(store.tokens_on(None, DAY).unwrap().unwrap().total(), 300);
+}
+
+#[test]
 fn failures_in_a_row_stop_at_a_success() {
     let (_dir, store) = store();
     let states = [

@@ -553,7 +553,7 @@ impl Store {
                 }
                 prior.sampled_at = Some(agent.started_at);
                 prior.done_at = Some(agent.started_at);
-                self.sample_agent(&prior, day)?;
+                self.sample_agent_in_tx(&prior, day)?;
             }
             self.add_agent(agent)
         })();
@@ -587,13 +587,15 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn update_agent(&self, agent: &AgentRow) -> Result<()> {
+    /// Updates a still-live agent row. Returns `false` if the row was already
+    /// closed (e.g. by a concurrent pane handoff) so stale reads never reopen it.
+    pub fn update_agent(&self, agent: &AgentRow) -> Result<bool> {
         let tokens = agent.tokens;
         let count = |value: Option<u64>| value.and_then(|value| i64::try_from(value).ok());
-        self.connection.execute(
+        let updated = self.connection.execute(
             "UPDATE agents SET input = ?3, output = ?4, cache_read = ?5, cache_write = ?6,
                  cpu_ms = ?7, peak_memory = ?8, sampled_at = ?9, done_at = ?10
-             WHERE run = ?1 AND position = ?2",
+             WHERE run = ?1 AND position = ?2 AND done_at IS NULL",
             params![
                 agent.run,
                 agent.position,
@@ -607,23 +609,39 @@ impl Store {
                 agent.done_at
             ],
         )?;
-        Ok(())
+        Ok(updated > 0)
     }
 
-    /// Records a sample of an agent taken on the day starting at `day`.
-    /// The first sample of each day first keeps what the agent had used
-    /// before it, so a day's spending counts an agent started the day
-    /// before too.
-    pub fn sample_agent(&self, agent: &AgentRow, day: i64) -> Result<()> {
+    fn sample_agent_in_tx(&self, agent: &AgentRow, day: i64) -> Result<bool> {
         self.connection.execute(
             "INSERT OR IGNORE INTO agent_days
                  (run, position, day, input, output, cache_read, cache_write)
              SELECT run, position, ?3, COALESCE(input, 0), COALESCE(output, 0),
                  COALESCE(cache_read, 0), COALESCE(cache_write, 0)
-             FROM agents WHERE run = ?1 AND position = ?2",
+             FROM agents WHERE run = ?1 AND position = ?2 AND done_at IS NULL",
             params![agent.run, agent.position, day],
         )?;
         self.update_agent(agent)
+    }
+
+    /// Records a sample of a still-live agent taken on the day starting at
+    /// `day`. Returns `false` without modifying state if another writer closed
+    /// the row since it was read. The first sample of each day keeps what the
+    /// agent had used before it, so a day's spending counts an agent started
+    /// the day before too.
+    pub fn sample_agent(&self, agent: &AgentRow, day: i64) -> Result<bool> {
+        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
+        let outcome = self.sample_agent_in_tx(agent, day);
+        match outcome {
+            Ok(updated) => {
+                self.connection.execute_batch("COMMIT;")?;
+                Ok(updated)
+            }
+            Err(error) => {
+                let _ = self.connection.execute_batch("ROLLBACK;");
+                Err(error)
+            }
+        }
     }
 
     /// Tokens agents used since `day` started, whenever they started, for
