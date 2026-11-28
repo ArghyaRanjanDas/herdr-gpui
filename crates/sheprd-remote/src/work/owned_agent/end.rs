@@ -58,7 +58,7 @@ pub fn end(
         listed,
         &tree.path,
         owner,
-        &command(agent),
+        &command(host, agent, cancelled, Step::List)?,
         expected,
         Purpose::End,
         agent.kind,

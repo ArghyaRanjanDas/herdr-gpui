@@ -531,14 +531,28 @@ exec "$herdr_core" "$@"
         local::search_path(home.as_deref(), path.as_deref())
     }
 
-    /// Set the host script's PATH to the search path used for agent discovery.
-    pub(crate) fn agent_search_path(&self) -> String {
-        if self.is_local()
-            && let Ok(path) = std::env::join_paths(self.local_search_path())
-        {
-            return format!("PATH={}\n", shell_quote(&path.to_string_lossy()));
-        }
-        LOGIN_SEARCH_PATH.to_owned()
+    /// Resolve a program where installation discovery looked, on the host
+    /// that will run it. A daemon may have additional tools on its own PATH.
+    pub(crate) fn agent_program(
+        &self,
+        program: &str,
+        cancelled: &AtomicBool,
+    ) -> sheprd_client::Result<String> {
+        let path = if self.is_local() {
+            self.local_program(program)
+                .and_then(|path| path.into_os_string().into_string().ok())
+        } else {
+            let lookup = format!(
+                "{LOGIN_SEARCH_PATH}command -v {} || :\n",
+                shell_quote(program)
+            );
+            let output = self.capture(&lookup, cancelled)?;
+            String::from_utf8(output)
+                .ok()
+                .and_then(|output| output.strip_suffix('\n').map(str::to_owned))
+                .filter(|path| path.starts_with('/'))
+        };
+        Ok(path.unwrap_or_else(|| program.to_owned()))
     }
 
     /// The script line running `herdr_cli` with `args`, each quoted.

@@ -150,3 +150,17 @@ fn cleanup_can_end_the_kept_shell_a_finished_agent_left() {
         );
     }
 }
+
+#[test]
+fn recovery_accepts_the_resolved_agent_and_legacy_name_with_the_same_arguments() {
+    let expected = ["/home/me/.local/bin/claude", "--model", "opus"].map(String::from);
+    for (program, model, accepted) in [
+        ("/home/me/.local/bin/claude", "opus", true),
+        ("claude", "opus", true),
+        ("/other/claude", "opus", false),
+        ("/home/me/.local/bin/claude", "other", false),
+    ] {
+        let recorded = [program, "--model", model].map(String::from);
+        assert_eq!(matches_launch(&recorded, &expected, "claude"), accepted);
+    }
+}

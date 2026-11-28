@@ -72,18 +72,16 @@ pub fn start(
             cancelled,
         )?);
     }
-    let argv = command(agent);
+    let argv = command(host, agent, cancelled, Step::StartAgent)?;
     let program = argv
         .iter()
         .map(|arg| shell_quote(arg))
         .collect::<Vec<_>>()
         .join(" ");
-    // The core spawns from its own environment. env execs the agent with
-    // the discovery PATH, including for scripts with env-based shebangs.
+    // The daemon has its own PATH. Pass the executable found on the lane's
+    // host, keeping the agent itself as argv[0] for core status reporting.
     let line = format!(
-        r#"{}core_cli run --bg --json --no-parent --keep --cwd {} --label {} -- /usr/bin/env "PATH=$PATH" {program}
-"#,
-        host.agent_search_path(),
+        "core_cli run --bg --json --no-parent --keep --cwd {} --label {} -- {program}\n",
         shell_quote(&tree.path),
         shell_quote(&format!("{}={}", owner.key, owner.value)),
     );
@@ -143,7 +141,7 @@ pub fn inspect(
             step: Step::List,
             source,
         })?;
-    let argv = command(agent);
+    let argv = command(host, agent, cancelled, Step::List)?;
     select(
         list, &tree.path, owner, &argv, expected, purpose, agent.kind,
     )
@@ -169,7 +167,7 @@ fn select(
         || !(terminal.state == TerminalState::Live
             || (purpose == Purpose::End && terminal.state == TerminalState::Finished))
         || terminal.cwd != path
-        || agent_argv(&terminal.argv) != argv
+        || !matches_launch(&terminal.argv, argv, kind.binary())
         // Messaging types into the agent, so it must still be in front.
         // Ending may also find the shell `--keep` left at its prompt once
         // the agent exited; a program started there since is the user's.
@@ -177,7 +175,7 @@ fn select(
             && !terminal.foreground.as_ref().is_some_and(|foreground| {
                 crate::teleport::AgentKind::identify(None, &foreground.name, &foreground.argv)
                     == Some(kind)
-                    || foreground.argv == argv
+                    || foreground.argv == terminal.argv
                     || (purpose == Purpose::End && at_prompt(&foreground.name, &foreground.argv))
             }))
         || expected.is_some_and(|expected| terminal.address != expected)
@@ -189,12 +187,14 @@ fn select(
     })
 }
 
-/// Earlier releases recorded the bare agent command. New runs prefix it
-/// with exactly one PATH assignment for env to apply before exec.
-fn agent_argv(argv: &[String]) -> &[String] {
-    match argv {
-        [env, path, agent @ ..] if env == "/usr/bin/env" && path.starts_with("PATH=") => agent,
-        _ => argv,
+/// Accept the discovered executable and the bare name used by older
+/// releases. The agent arguments must match in either case.
+fn matches_launch(recorded: &[String], expected: &[String], binary: &str) -> bool {
+    match (recorded.split_first(), expected.split_first()) {
+        (Some((program, args)), Some((resolved, expected_args))) => {
+            (program == resolved || program == binary) && args == expected_args
+        }
+        _ => false,
     }
 }
 
@@ -211,12 +211,20 @@ fn at_prompt(name: &str, argv: &[String]) -> bool {
     }
 }
 
-fn command(agent: &Agent<'_>) -> Vec<String> {
-    let mut argv = agent.kind.start_argv(None);
+fn command(
+    host: &Host,
+    agent: &Agent<'_>,
+    cancelled: &AtomicBool,
+    step: Step,
+) -> Result<Vec<String>> {
+    let program = host
+        .agent_program(agent.kind.binary(), cancelled)
+        .map_err(script(step))?;
+    let mut argv = vec![program];
     if let Some(model) = agent.model.filter(|model| super::valid_model(model)) {
         argv.extend(["--model".into(), model.into()]);
     }
-    argv
+    Ok(argv)
 }
 
 #[cfg(test)]

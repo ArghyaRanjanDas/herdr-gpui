@@ -85,6 +85,8 @@ fn checkout(dir: &Path) -> PathBuf {
 fn a_herdr_2_dispatch_types_the_agent_into_a_core_shell_and_records_its_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(dir.path(), "");
+    let claude = dir.path().join("home/.local/bin/claude");
+    test_executable::write(&claude, "#!/bin/sh\nexit 0", 0o755).unwrap();
     fake_core(dir.path(), "idle");
     let request = Action::Dispatch(Box::new(herdr2_request()));
     let done = perform(&site, &request, &AtomicBool::new(false)).unwrap();
@@ -98,8 +100,7 @@ fn a_herdr_2_dispatch_types_the_agent_into_a_core_shell_and_records_its_terminal
         "run --bg --json --no-parent --keep --cwd {} --label sheprd.orchestrator.run=",
         checkout.display()
     )));
-    assert!(core[0].contains(" -- /usr/bin/env PATH="));
-    assert!(core[0].ends_with(" claude --model opus"));
+    assert!(core[0].ends_with(&format!(" -- {} --model opus", claude.display())));
     assert_eq!(
         &core[1..],
         [
