@@ -3,30 +3,40 @@
 //! requests it tracks (with their `OWNER/REPO`), send follow-up prompts, and
 //! wait for a submitted prompt's own turn to finish.
 
-use sheprd_chat_protocol::{
-    Change, ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, Rejection,
-    ServerMessage, Status, VERSION, endpoint_address, read_frame, write_frame,
-};
+use sheprd_chat_protocol::{EndpointId, Rejection, Status, endpoint_address};
 use sheprd_client::login_env;
-use sheprd_core_client::agent::{READY_TIMEOUT, Until};
+use sheprd_core_client::agent::Until;
 use std::{
     io,
     path::{Path, PathBuf},
+};
+
+#[cfg(unix)]
+use sheprd_chat_protocol::{
+    Change, ClientKind, ClientMessage, Command, CommandId, REVISION, ServerMessage, VERSION,
+    read_frame, write_frame,
+};
+#[cfg(unix)]
+use sheprd_core_client::agent::READY_TIMEOUT;
+#[cfg(unix)]
+use std::{
+    os::unix::net::UnixStream,
     thread,
     time::{Duration, Instant},
 };
 
 #[cfg(unix)]
-use std::os::unix::net::UnixStream;
-
 const POLL: Duration = Duration::from_millis(200);
+#[cfg(unix)]
 const POLL_SLICE: Duration = Duration::from_millis(500);
 /// Once bytes are readable on the socket, a single frame must complete within
 /// this bound; a mid-frame timeout closes the stream instead of desynchronizing
 /// frame boundaries.
+#[cfg(unix)]
 const FRAME_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
+#[cfg_attr(not(unix), allow(dead_code))]
 pub enum Error {
     #[error("the chat agent is busy; skipped because idle_only is set")]
     Busy,
@@ -151,6 +161,7 @@ fn address_for(endpoint: &EndpointId) -> Result<PathBuf> {
     })
 }
 
+#[cfg(unix)]
 fn check_until(endpoint: &str, until: Until<'_>) -> Result<()> {
     match until.check() {
         Ok(()) => Ok(()),

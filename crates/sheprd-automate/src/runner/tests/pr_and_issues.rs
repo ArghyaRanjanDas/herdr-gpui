@@ -1,20 +1,9 @@
-use super::*;
 use crate::{
     agents::{OpenAgent, find_agent_for_pr},
-    drive::Drive,
     github::PullRequest,
-    herdr::Herdr,
-    settings::Settings,
     testing::git,
 };
-use std::{fs, os::unix::fs::PermissionsExt};
-
-fn write_executable(path: &std::path::Path, body: &str) {
-    fs::write(path, body).unwrap();
-    let mut perms = fs::metadata(path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(path, perms).unwrap();
-}
+use std::fs;
 
 #[test]
 fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
@@ -82,70 +71,83 @@ fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
     assert_eq!(matched.pane, "p_right");
 }
 
-fn run_with_settings(
-    fixture: &Fixture,
-    settings: &Settings,
-    drive: &Drive,
-    script: &std::path::Path,
-    repo: &std::path::Path,
-) -> (i64, Ended) {
-    let store = fixture.store();
-    let source = Source::read(script).unwrap();
-    let path = script.to_string_lossy().into_owned();
-    let run = store
-        .start_run(&NewRun {
-            path: path.clone(),
-            name: source.name.clone(),
+#[cfg(unix)]
+mod unix_runner {
+    use super::super::*;
+    use crate::{drive::Drive, herdr::Herdr, settings::Settings, testing::git};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    fn write_executable(path: &std::path::Path, body: &str) {
+        fs::write(path, body).unwrap();
+        let mut perms = fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).unwrap();
+    }
+
+    fn run_with_settings(
+        fixture: &Fixture,
+        settings: &Settings,
+        drive: &Drive,
+        script: &std::path::Path,
+        repo: &std::path::Path,
+    ) -> (i64, Ended) {
+        let store = fixture.store();
+        let source = Source::read(script).unwrap();
+        let path = script.to_string_lossy().into_owned();
+        let run = store
+            .start_run(&NewRun {
+                path: path.clone(),
+                name: source.name.clone(),
+                trigger: 0,
+                trigger_name: None,
+                reason: Reason::Manual,
+                scheduled: None,
+                hash: source.hash.clone(),
+                started_at: now(),
+            })
+            .unwrap()
+            .unwrap();
+        let job = Job {
+            run,
+            path,
+            repo: Some(repo.to_path_buf()),
+            source,
+            worktree: None,
             trigger: 0,
-            trigger_name: None,
-            reason: Reason::Manual,
-            scheduled: None,
-            hash: source.hash.clone(),
-            started_at: now(),
-        })
-        .unwrap()
-        .unwrap();
-    let job = Job {
-        run,
-        path,
-        repo: Some(repo.to_path_buf()),
-        source,
-        worktree: None,
-        trigger: 0,
-        date: "2026-10-22".to_owned(),
-        time: "09:00".to_owned(),
-        stop: Arc::new(AtomicBool::new(false)),
-    };
-    let slots = Arc::default();
-    let ended = execute(&fixture.paths, settings, drive, &slots, &job).unwrap();
-    (run, ended)
-}
+            date: "2026-10-22".to_owned(),
+            time: "09:00".to_owned(),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        let slots = Arc::default();
+        let ended = execute(&fixture.paths, settings, drive, &slots, &job).unwrap();
+        (run, ended)
+    }
 
-#[test]
-fn pr_agents_prompts_matching_idle_agent_dedupes_per_step_and_enforces_budget() {
-    let fixture = Fixture::new();
-    let repo = fixture.repo();
-    git(
-        &repo,
-        &["remote", "add", "origin", "https://github.com/org/app.git"],
-    );
-    let wt_pr = fixture.root().join("wt-pr10");
-    git(
-        &repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "feat/pr10",
-            wt_pr.to_str().unwrap(),
-        ],
-    );
+    #[test]
+    fn pr_agents_prompts_matching_idle_agent_dedupes_per_step_and_enforces_budget() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        git(
+            &repo,
+            &["remote", "add", "origin", "https://github.com/org/app.git"],
+        );
+        let wt_pr = fixture.root().join("wt-pr10");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feat/pr10",
+                wt_pr.to_str().unwrap(),
+            ],
+        );
 
-    let calls = fixture.root().join("pr-herdr-calls.txt");
-    let fake_herdr = fixture.root().join("pr-fake-herdr");
-    let herdr_script = format!(
-        r#"#!/bin/sh
+        let calls = fixture.root().join("pr-herdr-calls.txt");
+        let fake_herdr = fixture.root().join("pr-fake-herdr");
+        let herdr_script = format!(
+            r#"#!/bin/sh
 echo "$*" >> '{calls}'
 case "$*" in
   *"status server"*) echo '{{"status":"running","running":true}}' ;;
@@ -155,13 +157,13 @@ case "$*" in
   *) echo '{{"id":"1","error":{{"code":"unknown","message":"not faked"}}}}' >&2; exit 1 ;;
 esac
 "#,
-        calls = calls.display(),
-        wt = wt_pr.display(),
-    );
-    write_executable(&fake_herdr, &herdr_script);
+            calls = calls.display(),
+            wt = wt_pr.display(),
+        );
+        write_executable(&fake_herdr, &herdr_script);
 
-    let fake_gh = fixture.root().join("fake-gh");
-    let gh_script = r#"#!/bin/sh
+        let fake_gh = fixture.root().join("fake-gh");
+        let gh_script = r#"#!/bin/sh
 cat <<'JSON'
 {
   "data": {
@@ -190,72 +192,72 @@ cat <<'JSON'
 }
 JSON
 "#;
-    write_executable(&fake_gh, gh_script);
+        write_executable(&fake_gh, gh_script);
 
-    let drive = Drive::Herdr(Herdr::new(Some(fake_herdr.clone()), None));
-    let mut settings = fixture.settings();
-    settings.herdr = Some(fake_herdr);
-    settings.gh = Some(fake_gh);
+        let drive = Drive::Herdr(Herdr::new(Some(fake_herdr.clone()), None));
+        let mut settings = fixture.settings();
+        settings.herdr = Some(fake_herdr);
+        settings.gh = Some(fake_gh);
 
-    // Two distinct pr_agents steps in the same script must BOTH fire on run 1,
-    // and BOTH dedupe on run 2.
-    let script = repo.join(".herdr/automations/pr-both.luau");
-    fs::write(
-        &script,
-        r#"
+        // Two distinct pr_agents steps in the same script must BOTH fire on run 1,
+        // and BOTH dedupe on run 2.
+        let script = repo.join(".herdr/automations/pr-both.luau");
+        fs::write(
+            &script,
+            r#"
 herdr.caps { agents_per_run = 4, tokens_per_day = 1_000_000, wall_time = "1h" }
 herdr.manual(function()
   pr_agents { when = "greptile_below_5", prompt = "Make greptile 5/5", once_per = "review" }
   pr_agents { when = "ci_failed", prompt = "Fix CI: {failed_checks}", once_per = "commit" }
 end)
 "#,
-    )
-    .unwrap();
+        )
+        .unwrap();
 
-    let (run1, ended1) = run_with_settings(&fixture, &settings, &drive, &script, &repo);
-    assert_eq!(ended1.state, RunState::Completed, "{:?}", ended1.detail);
-    let logged = fs::read_to_string(&calls).unwrap();
-    assert!(logged.contains("Make greptile 5/5"), "{logged}");
-    assert!(logged.contains("Fix CI: ci / unit"), "{logged}");
-    assert_eq!(fixture.store().run_agents(run1).unwrap().len(), 2);
+        let (run1, ended1) = run_with_settings(&fixture, &settings, &drive, &script, &repo);
+        assert_eq!(ended1.state, RunState::Completed, "{:?}", ended1.detail);
+        let logged = fs::read_to_string(&calls).unwrap();
+        assert!(logged.contains("Make greptile 5/5"), "{logged}");
+        assert!(logged.contains("Fix CI: ci / unit"), "{logged}");
+        assert_eq!(fixture.store().run_agents(run1).unwrap().len(), 2);
 
-    // Run 2: same review + same commit => 0 new prompts.
-    fs::write(&calls, "").unwrap();
-    let (_run2, ended2) = run_with_settings(&fixture, &settings, &drive, &script, &repo);
-    assert_eq!(ended2.state, RunState::Completed, "{:?}", ended2.detail);
-    let logged2 = fs::read_to_string(&calls).unwrap();
-    assert!(!logged2.contains("agent prompt"), "{logged2}");
+        // Run 2: same review + same commit => 0 new prompts.
+        fs::write(&calls, "").unwrap();
+        let (_run2, ended2) = run_with_settings(&fixture, &settings, &drive, &script, &repo);
+        assert_eq!(ended2.state, RunState::Completed, "{:?}", ended2.detail);
+        let logged2 = fs::read_to_string(&calls).unwrap();
+        assert!(!logged2.contains("agent prompt"), "{logged2}");
 
-    // Budget enforcement: agents_per_run = 0 must refuse prompting existing agents.
-    let zero_cap = repo.join(".herdr/automations/zero-cap.luau");
-    fs::write(
-        &zero_cap,
-        r#"
+        // Budget enforcement: agents_per_run = 0 must refuse prompting existing agents.
+        let zero_cap = repo.join(".herdr/automations/zero-cap.luau");
+        fs::write(
+            &zero_cap,
+            r#"
 herdr.caps { agents_per_run = 0, tokens_per_day = 1_000_000, wall_time = "1h" }
 herdr.manual(function()
   pr_agents { when = "ci_failed", prompt = "Fix CI", once_per = "none" }
 end)
 "#,
-    )
-    .unwrap();
-    let (_run3, ended3) = run_with_settings(&fixture, &settings, &drive, &zero_cap, &repo);
-    assert_eq!(ended3.state, RunState::Stopped, "{:?}", ended3.detail);
-}
+        )
+        .unwrap();
+        let (_run3, ended3) = run_with_settings(&fixture, &settings, &drive, &zero_cap, &repo);
+        assert_eq!(ended3.state, RunState::Stopped, "{:?}", ended3.detail);
+    }
 
-#[test]
-fn issue_agents_ranks_issues_delivers_multi_turn_and_does_not_mark_failed_dispatches() {
-    let fixture = Fixture::new();
-    let repo = fixture.repo();
-    git(
-        &repo,
-        &["remote", "add", "origin", "https://github.com/org/app.git"],
-    );
+    #[test]
+    fn issue_agents_ranks_issues_delivers_multi_turn_and_does_not_mark_failed_dispatches() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        git(
+            &repo,
+            &["remote", "add", "origin", "https://github.com/org/app.git"],
+        );
 
-    let calls = fixture.root().join("issue-herdr-calls.txt");
-    let fake_herdr = fixture.root().join("issue-fake-herdr");
-    let wt_root = fixture.root().join("issue-wt");
-    let herdr_script = format!(
-        r#"#!/bin/sh
+        let calls = fixture.root().join("issue-herdr-calls.txt");
+        let fake_herdr = fixture.root().join("issue-fake-herdr");
+        let wt_root = fixture.root().join("issue-wt");
+        let herdr_script = format!(
+            r#"#!/bin/sh
 echo "$*" >> '{calls}'
 case "$*" in
   *"status server"*) echo '{{"status":"running","running":true}}' ;;
@@ -273,13 +275,13 @@ case "$*" in
   *) echo '{{"id":"1","error":{{"code":"unknown","message":"not faked"}}}}' >&2; exit 1 ;;
 esac
 "#,
-        calls = calls.display(),
-        wt = wt_root.display(),
-    );
-    write_executable(&fake_herdr, &herdr_script);
+            calls = calls.display(),
+            wt = wt_root.display(),
+        );
+        write_executable(&fake_herdr, &herdr_script);
 
-    let fake_gh = fixture.root().join("issue-fake-gh");
-    let gh_script = r#"#!/bin/sh
+        let fake_gh = fixture.root().join("issue-fake-gh");
+        let gh_script = r#"#!/bin/sh
 case "$*" in
   *"closingIssuesReferences"*)
     echo '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":99,"headRefName":"agent/gh-3-already","closingIssuesReferences":{"nodes":[{"number":3}]}}]}}}}' ;;
@@ -303,18 +305,18 @@ JSON
     ;;
 esac
 "#;
-    write_executable(&fake_gh, gh_script);
+        write_executable(&fake_gh, gh_script);
 
-    let drive = Drive::Herdr(Herdr::new(Some(fake_herdr.clone()), None));
-    let mut settings = fixture.settings();
-    settings.herdr = Some(fake_herdr);
-    settings.gh = Some(fake_gh);
+        let drive = Drive::Herdr(Herdr::new(Some(fake_herdr.clone()), None));
+        let mut settings = fixture.settings();
+        settings.herdr = Some(fake_herdr);
+        settings.gh = Some(fake_gh);
 
-    // Launches top 1 issue (#2, skipping #3 which has an open PR) and delivers both turns.
-    let script = repo.join(".herdr/automations/triage.luau");
-    fs::write(
-        &script,
-        r#"
+        // Launches top 1 issue (#2, skipping #3 which has an open PR) and delivers both turns.
+        let script = repo.join(".herdr/automations/triage.luau");
+        fs::write(
+            &script,
+            r#"
 herdr.caps { agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = "1h" }
 herdr.manual(function()
   issue_agents {
@@ -329,26 +331,26 @@ herdr.manual(function()
   }
 end)
 "#,
-    )
-    .unwrap();
-    let (_run, ended) = run_with_settings(&fixture, &settings, &drive, &script, &repo);
-    assert_eq!(ended.state, RunState::Completed, "{:?}", ended.detail);
-    let logged = fs::read_to_string(&calls).unwrap();
-    assert!(
-        logged.contains("Plan fix for #2: Critical crash"),
-        "{logged}"
-    );
-    assert!(logged.contains("Implement and open PR for #2"), "{logged}");
-    assert!(
-        !logged.contains("#3"),
-        "issue #3 has an open PR and must be skipped: {logged}"
-    );
+        )
+        .unwrap();
+        let (_run, ended) = run_with_settings(&fixture, &settings, &drive, &script, &repo);
+        assert_eq!(ended.state, RunState::Completed, "{:?}", ended.detail);
+        let logged = fs::read_to_string(&calls).unwrap();
+        assert!(
+            logged.contains("Plan fix for #2: Critical crash"),
+            "{logged}"
+        );
+        assert!(logged.contains("Implement and open PR for #2"), "{logged}");
+        assert!(
+            !logged.contains("#3"),
+            "issue #3 has an open PR and must be skipped: {logged}"
+        );
 
-    // Failed prompt delivery must NOT mark the issue dispatched, so it stays retryable.
-    let failing = repo.join(".herdr/automations/triage-fail.luau");
-    fs::write(
-        &failing,
-        r#"
+        // Failed prompt delivery must NOT mark the issue dispatched, so it stays retryable.
+        let failing = repo.join(".herdr/automations/triage-fail.luau");
+        fs::write(
+            &failing,
+            r#"
 herdr.caps { agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = "1h" }
 herdr.manual(function()
   issue_agents {
@@ -360,24 +362,26 @@ herdr.manual(function()
   }
 end)
 "#,
-    )
-    .unwrap();
-    let (_run_fail, ended_fail) = run_with_settings(&fixture, &settings, &drive, &failing, &repo);
-    assert_eq!(
-        ended_fail.state,
-        RunState::Stopped,
-        "{:?}",
-        ended_fail.detail
-    );
-    let store = fixture.store();
-    let dispatched: i64 = rusqlite::Connection::open(fixture.paths.database())
-        .unwrap()
-        .query_row(
-            "SELECT COUNT(*) FROM dispatches WHERE script = ?1",
-            rusqlite::params![failing.to_string_lossy().as_ref()],
-            |row| row.get(0),
         )
         .unwrap();
-    drop(store);
-    assert_eq!(dispatched, 0, "failed delivery must not record a dispatch");
+        let (_run_fail, ended_fail) =
+            run_with_settings(&fixture, &settings, &drive, &failing, &repo);
+        assert_eq!(
+            ended_fail.state,
+            RunState::Stopped,
+            "{:?}",
+            ended_fail.detail
+        );
+        let store = fixture.store();
+        let dispatched: i64 = rusqlite::Connection::open(fixture.paths.database())
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM dispatches WHERE script = ?1",
+                rusqlite::params![failing.to_string_lossy().as_ref()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        drop(store);
+        assert_eq!(dispatched, 0, "failed delivery must not record a dispatch");
+    }
 }
