@@ -106,6 +106,13 @@ public enum BrowserTabURL {
         return prefix(tab: tab) + path
     }
 
+    /// The computer's path for a request a viewer bound to `tab` serves:
+    /// `nil` for another tab's address, so no page loads another's files.
+    public static func computerPath(for url: URL, in tab: String) -> String? {
+        guard let host = url.host(), self.tab(ofHost: host) == tab else { return nil }
+        return computerPath(for: url)
+    }
+
     /// Where a redirect from the computer leads, read against the page that
     /// asked: a path in the same tab, or another site's address. A
     /// `Location` naming the computer's own prefix maps back into the tab.

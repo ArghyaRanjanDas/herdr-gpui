@@ -122,7 +122,7 @@ private struct ServedPage: View {
               let scheme = URLScheme(BrowserTabURL.scheme) else { return }
         var configuration = WebPage.Configuration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.urlSchemeHandlers[scheme] = TabSchemeHandler(device: key.device, fleet: model.fleet)
+        configuration.urlSchemeHandlers[scheme] = TabSchemeHandler(device: key.device, fleet: model.fleet, tab: key.tab)
         let host = BrowserTabURL.host(of: key.tab)
         let proxied = listed.kind == .web ? listed.url.flatMap(URL.init(string:)) : nil
         let made = WebPage(configuration: configuration, navigationDecider: ServedDecider(opener: opener, host: host, proxied: proxied))
@@ -181,9 +181,12 @@ private struct ServedDecider: WebPage.NavigationDeciding {
 /// to `/api/v2/browser/{tab}/page…` with the phone's bearer, over the
 /// pinned session its link uses (a relay's too), and the answer streams
 /// back. Only content headers go along (`BrowserTabURL.forwardedHeaders`).
+/// Bound to one tab: a page can never load another tab's files, which
+/// would carry them into its own origin.
 private struct TabSchemeHandler: URLSchemeHandler {
     let device: String
     let fleet: Fleet
+    let tab: String
 
     /// Redirects followed for a subresource before giving up.
     private static let maxHops = 5
@@ -204,7 +207,7 @@ private struct TabSchemeHandler: URLSchemeHandler {
     }
 
     private func serve(_ request: URLRequest, hops: Int, into continuation: AsyncThrowingStream<URLSchemeTaskResult, any Error>.Continuation) async throws {
-        guard let url = request.url, let path = BrowserTabURL.computerPath(for: url) else { throw URLError(.unsupportedURL) }
+        guard let url = request.url, let path = BrowserTabURL.computerPath(for: url, in: tab) else { throw URLError(.unsupportedURL) }
         let headers = (request.allHTTPHeaderFields ?? [:]).filter { BrowserTabURL.forwardedHeaders.contains($0.key.lowercased()) }
         let method = request.httpMethod ?? "GET"
         let body = request.httpBody ?? request.httpBodyStream.map(Self.read)
@@ -243,7 +246,7 @@ private struct TabSchemeHandler: URLSchemeHandler {
             continuation.yield(.data(BrowserTabURL.redirectPage(to: redirect)))
             return
         }
-        guard hops < Self.maxHops, BrowserTabURL.computerPath(for: redirect) != nil else { throw URLError(.redirectToNonExistentLocation) }
+        guard hops < Self.maxHops, BrowserTabURL.computerPath(for: redirect, in: tab) != nil else { throw URLError(.redirectToNonExistentLocation) }
         var next = URLRequest(url: redirect)
         next.allHTTPHeaderFields = request.allHTTPHeaderFields
         try await serve(next, hops: hops + 1, into: continuation)

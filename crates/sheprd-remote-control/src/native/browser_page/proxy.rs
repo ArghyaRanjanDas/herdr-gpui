@@ -6,7 +6,7 @@ use crate::control::browser_tabs::TabPage;
 use axum::{
     body::Body,
     extract::Request,
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
 use hyper::client::conn::http1;
@@ -60,6 +60,14 @@ pub(super) async fn forward(page: &TabPage, port: u16, request: Request) -> Resp
         None => url.host_str().unwrap_or("localhost").to_owned(),
     };
     outgoing_headers(&mut parts.headers, &host);
+    // Only this tab's own pages reach here (the phone binds each viewer to
+    // its tab), so a write carries the page's own origin, as servers that
+    // check it for cross-site requests expect.
+    if !matches!(parts.method, Method::GET | Method::HEAD)
+        && let Ok(origin) = HeaderValue::from_str(&url.origin().ascii_serialization())
+    {
+        parts.headers.insert(header::ORIGIN, origin);
+    }
     let Some(stream) = connect(port).await else {
         return (StatusCode::BAD_GATEWAY, "Nothing answers on that port").into_response();
     };

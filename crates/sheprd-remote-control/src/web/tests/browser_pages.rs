@@ -133,10 +133,19 @@ async fn a_loopback_tab_passes_requests_to_its_port_without_the_token() {
         },
     );
     let (_, token) = signed_in(&state, 5);
-    let (status, _, body) = send(&state, signed("/api/v2/browser/9/page/app?x=1", &token)).await;
+    let request = HttpRequest::post("/api/v2/browser/9/page/app?x=1")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, body) = send(&state, request).await;
     assert_eq!((status, body.as_str()), (StatusCode::OK, "hello"));
     let seen = server.await.unwrap();
-    assert!(seen.starts_with("GET /app?x=1 HTTP/1.1\r\n"), "{seen}");
+    assert!(seen.starts_with("POST /app?x=1 HTTP/1.1\r\n"), "{seen}");
+    // A write carries the page's own origin, never the phone's.
+    assert!(
+        seen.to_ascii_lowercase()
+            .contains(&format!("origin: http://localhost:{port}"))
+    );
     assert!(
         seen.to_ascii_lowercase()
             .contains(&format!("host: localhost:{port}"))

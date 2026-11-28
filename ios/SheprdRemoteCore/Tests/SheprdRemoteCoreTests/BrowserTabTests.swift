@@ -128,4 +128,11 @@ struct ServedNavigationTests {
         }
         #expect(ServedNavigation.decide(nil, host: host, proxied: nil, mainFrame: true, newWindow: false) == .refuse)
     }
+
+    @Test func aViewerServesOnlyItsOwnTab() throws {
+        let own = try #require(BrowserTabURL.page(tab: "7", start: "/app.js"))
+        let other = try #require(BrowserTabURL.page(tab: "8", start: "/secret.js"))
+        #expect(BrowserTabURL.computerPath(for: own, in: "7") == "/api/v2/browser/7/page/app.js")
+        #expect(BrowserTabURL.computerPath(for: other, in: "7") == nil)
+    }
 }
