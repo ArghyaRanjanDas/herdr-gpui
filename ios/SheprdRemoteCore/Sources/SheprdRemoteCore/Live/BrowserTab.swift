@@ -138,6 +138,21 @@ public enum BrowserTabURL {
         "if-none-match", "if-modified-since", "cache-control",
     ]
 
+    /// The header the page's own `Origin` goes to the computer in: the
+    /// computer's API refuses origins it does not serve, and turns the
+    /// tab's own into its server's, leaving any other for it to refuse.
+    public static let pageOriginHeader = "X-Sheprd-Page-Origin"
+
+    /// What goes to the computer with a page's request: content headers
+    /// only, and its origin under `pageOriginHeader`.
+    public static func forwarded(_ headers: [String: String]) -> [String: String] {
+        var sent = headers.filter { forwardedHeaders.contains($0.key.lowercased()) }
+        if let origin = headers.first(where: { $0.key.lowercased() == "origin" })?.value {
+            sent[pageOriginHeader] = origin
+        }
+        return sent
+    }
+
     /// The response headers worth handing WebKit: the body arrives decoded
     /// and in full, so its encoding and length go, and cookies stay out of
     /// a page the phone does not keep.

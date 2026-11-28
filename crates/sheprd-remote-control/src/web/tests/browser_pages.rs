@@ -133,8 +133,10 @@ async fn a_loopback_tab_passes_requests_to_its_port_without_the_token() {
         },
     );
     let (_, token) = signed_in(&state, 5);
+    // "9" is 0x39: the tab's own page writes.
     let request = HttpRequest::post("/api/v2/browser/9/page/app?x=1")
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("x-sheprd-page-origin", "sheprd-tab://tab-39")
         .body(Body::empty())
         .unwrap();
     let (status, _, body) = send(&state, request).await;

@@ -1,4 +1,4 @@
-use super::proxy::{outgoing_headers, same_server};
+use super::proxy::{origin_for_server, outgoing_headers, same_server};
 use super::*;
 use axum::http::HeaderMap;
 
@@ -83,4 +83,23 @@ fn redirects_to_the_same_server_stay_in_the_tab() {
     assert_eq!(same_server("https://example.com/", &page), None);
     assert_eq!(same_server("http://localhost:3000/", &page), None);
     assert_eq!(same_server("/relative", &page), None);
+}
+
+#[test]
+fn only_the_tab_itself_speaks_with_the_page_origin() {
+    let page = url::Url::parse("http://localhost:5173/app").unwrap();
+    // "7" is 0x37.
+    assert_eq!(
+        origin_for_server(Some("sheprd-tab://tab-37"), 7, &page).unwrap(),
+        "http://localhost:5173"
+    );
+    assert_eq!(
+        origin_for_server(Some("sheprd-tab://tab-38"), 7, &page).unwrap(),
+        "sheprd-tab://tab-38"
+    );
+    assert_eq!(
+        origin_for_server(Some("https://evil.example"), 7, &page).unwrap(),
+        "https://evil.example"
+    );
+    assert!(origin_for_server(None, 7, &page).is_none());
 }

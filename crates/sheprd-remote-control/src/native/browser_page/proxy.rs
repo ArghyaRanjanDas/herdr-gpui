@@ -6,7 +6,7 @@ use crate::control::browser_tabs::TabPage;
 use axum::{
     body::Body,
     extract::Request,
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
 use hyper::client::conn::http1;
@@ -32,7 +32,7 @@ const HOP_BY_HOP: [HeaderName; 8] = [
     header::UPGRADE,
 ];
 
-pub(super) async fn forward(page: &TabPage, port: u16, request: Request) -> Response {
+pub(super) async fn forward(tab: u64, page: &TabPage, port: u16, request: Request) -> Response {
     let TabPage::Web { url } = page else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -60,12 +60,9 @@ pub(super) async fn forward(page: &TabPage, port: u16, request: Request) -> Resp
         None => url.host_str().unwrap_or("localhost").to_owned(),
     };
     outgoing_headers(&mut parts.headers, &host);
-    // Only this tab's own pages reach here (the phone binds each viewer to
-    // its tab), so a write carries the page's own origin, as servers that
-    // check it for cross-site requests expect.
-    if !matches!(parts.method, Method::GET | Method::HEAD)
-        && let Ok(origin) = HeaderValue::from_str(&url.origin().ascii_serialization())
-    {
+    let sent = parts.headers.remove(PAGE_ORIGIN);
+    let sent = sent.as_ref().and_then(|value| value.to_str().ok());
+    if let Some(origin) = origin_for_server(sent, tab, &url) {
         parts.headers.insert(header::ORIGIN, origin);
     }
     let Some(stream) = connect(port).await else {
@@ -97,6 +94,34 @@ pub(super) async fn forward(page: &TabPage, port: u16, request: Request) -> Resp
         parts.headers.insert(header::LOCATION, value);
     }
     Response::from_parts(parts, Body::new(body))
+}
+
+/// The origin WebKit gave the page's request, which the phone sends as
+/// this header: its own `Origin` would name no origin of this daemon's.
+pub(super) const PAGE_ORIGIN: &str = "x-sheprd-page-origin";
+
+/// The `Origin` the page's server sees: its own page's for a request from
+/// the tab itself (`sheprd-tab://tab-<hex of the id>`), anything else as
+/// sent so the server can refuse a cross-site write, and none when none
+/// was sent.
+pub(super) fn origin_for_server(
+    sent: Option<&str>,
+    tab: u64,
+    page: &url::Url,
+) -> Option<HeaderValue> {
+    let sent = sent?;
+    let own = format!(
+        "sheprd-tab://tab-{}",
+        tab.to_string()
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    if sent.eq_ignore_ascii_case(&own) {
+        HeaderValue::from_str(&page.origin().ascii_serialization()).ok()
+    } else {
+        HeaderValue::from_str(sent).ok()
+    }
 }
 
 /// Takes out what belongs to the phone's connection to this daemon, and

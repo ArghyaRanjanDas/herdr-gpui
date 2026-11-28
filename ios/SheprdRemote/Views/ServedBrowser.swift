@@ -208,7 +208,7 @@ private struct TabSchemeHandler: URLSchemeHandler {
 
     private func serve(_ request: URLRequest, hops: Int, into continuation: AsyncThrowingStream<URLSchemeTaskResult, any Error>.Continuation) async throws {
         guard let url = request.url, let path = BrowserTabURL.computerPath(for: url, in: tab) else { throw URLError(.unsupportedURL) }
-        let headers = (request.allHTTPHeaderFields ?? [:]).filter { BrowserTabURL.forwardedHeaders.contains($0.key.lowercased()) }
+        let headers = BrowserTabURL.forwarded(request.allHTTPHeaderFields ?? [:])
         let method = request.httpMethod ?? "GET"
         let body = request.httpBody ?? request.httpBodyStream.map(Self.read)
         let redirect: URL? = try await fleet.call(device) { client, token in

@@ -135,4 +135,9 @@ struct ServedNavigationTests {
         #expect(BrowserTabURL.computerPath(for: own, in: "7") == "/api/v2/browser/7/page/app.js")
         #expect(BrowserTabURL.computerPath(for: other, in: "7") == nil)
     }
+
+    @Test func thePageOriginGoesUnderItsOwnHeader() {
+        let sent = BrowserTabURL.forwarded(["Origin": "sheprd-tab://tab-37", "Accept": "*/*", "Cookie": "a=b"])
+        #expect(sent == ["X-Sheprd-Page-Origin": "sheprd-tab://tab-37", "Accept": "*/*"])
+    }
 }

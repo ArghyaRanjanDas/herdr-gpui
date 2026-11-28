@@ -58,7 +58,7 @@ pub(crate) async fn page(
             file(PathBuf::from(root), path, theme).await
         }
         page @ TabPage::Web { .. } => match page.loopback_port() {
-            Some(port) => proxy::forward(&page, port, request).await,
+            Some(port) => proxy::forward(tab, &page, port, request).await,
             None => StatusCode::NOT_FOUND.into_response(),
         },
     };
