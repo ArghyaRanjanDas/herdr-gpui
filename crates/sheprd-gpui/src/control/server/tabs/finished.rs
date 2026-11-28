@@ -205,8 +205,32 @@ fn lookup_info<'a>(
     view.core_terminals.reported(host, terminal)
 }
 
-/// Reads the live panes and observer flag of `tab`, preferring the window's
-/// in-memory layout over the saved store layout so unsaved splits are never missed.
+/// Collects the authoritative pane set and mirror flag of `tab` across both
+/// this window's live layout and `Store`'s saved `tab.location`. Merging both
+/// guarantees that neither an unsaved local split nor a newer split saved into
+/// `Store` by another window before this window refreshes can be hidden.
+fn tab_core_pane_ids(view: &SheprdWindow, tab: &Tab) -> (bool, Vec<TerminalId>) {
+    let live = view.core_terminals.tab_layout(tab.id);
+    let saved = match &tab.location {
+        Some(Location::CoreTerminal { panes, observe, .. }) => Some((panes, *observe)),
+        _ => None,
+    };
+    let mirror =
+        live.is_some_and(|(_, observe)| observe) || saved.is_some_and(|(_, observe)| observe);
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    for (panes, _) in live.into_iter().chain(saved) {
+        for terminal in panes.terminals() {
+            if seen.insert(terminal.clone()) {
+                ids.push(terminal.clone());
+            }
+        }
+    }
+    (mirror, ids)
+}
+
+/// Reads the live panes and observer flag of `tab` across both this window's
+/// in-memory layout and `Store`'s saved layout.
 fn tab_core_panes(
     view: &SheprdWindow,
     tab: &Tab,
@@ -214,37 +238,18 @@ fn tab_core_panes(
     caller_terminal: Option<&TerminalId>,
 ) -> (bool, Vec<TabPaneInfo>) {
     let host = Host::of(&tab.scope);
-    if let Some((panes, observe)) = view.core_terminals.tab_layout(tab.id) {
-        let list = panes
-            .terminals()
-            .into_iter()
-            .map(|terminal| {
-                pane_info(
-                    terminal,
-                    lookup_info(view, &host, terminal, fresh),
-                    caller_terminal,
-                )
-            })
-            .collect();
-        return (observe, list);
-    }
-    match &tab.location {
-        Some(Location::CoreTerminal { panes, observe, .. }) => {
-            let list = panes
-                .terminals()
-                .into_iter()
-                .map(|terminal| {
-                    pane_info(
-                        terminal,
-                        lookup_info(view, &host, terminal, fresh),
-                        caller_terminal,
-                    )
-                })
-                .collect();
-            (*observe, list)
-        }
-        _ => (false, Vec::new()),
-    }
+    let (mirror, ids) = tab_core_pane_ids(view, tab);
+    let list = ids
+        .iter()
+        .map(|terminal| {
+            pane_info(
+                terminal,
+                lookup_info(view, &host, terminal, fresh),
+                caller_terminal,
+            )
+        })
+        .collect();
+    (mirror, list)
 }
 
 /// Builds an enriched [`TabInfo`] for `tab` within a caller's space.
@@ -363,8 +368,10 @@ fn bound_summary(mut summary: CloseFinishedSummary, budget: usize) -> CloseFinis
     summary
 }
 
-/// Revalidates every candidate tab immediately before closing and closes only
-/// tabs in `space` proven definitively finished by authoritative lifecycle state.
+/// Revalidates every candidate tab immediately before closing against a freshly
+/// fetched `fresh` snapshot — never cached core or tmux status — and closes
+/// only tabs in `space` proven definitively finished by authoritative lifecycle
+/// state.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn close_finished_in_space(
     view: &mut SheprdWindow,
@@ -372,7 +379,7 @@ pub(crate) fn close_finished_in_space(
     ids: Option<Vec<u64>>,
     dry_run: bool,
     budget: usize,
-    fresh: Option<&HashMap<TerminalId, TerminalInfo>>,
+    fresh: &HashMap<TerminalId, TerminalInfo>,
     window: &mut Window,
     cx: &mut Context<SheprdWindow>,
 ) -> Response {
@@ -423,7 +430,7 @@ pub(crate) fn close_finished_in_space(
             });
             continue;
         };
-        let (mirror, panes) = tab_core_panes(view, &tab, fresh, space.caller_terminal);
+        let (mirror, panes) = tab_core_panes(view, &tab, Some(fresh), space.caller_terminal);
         match evaluate_close_finished(
             &tab,
             mirror,
@@ -476,7 +483,7 @@ pub(crate) fn close_finished_in_space(
 
 /// Resolves a local control socket caller's authoritative `(scope, workspace,
 /// caller_tab, caller_terminal)` inside `view`.
-fn resolve_local_space(
+pub(super) fn resolve_local_space(
     view: &SheprdWindow,
     caller: &Caller,
     cx: &App,
@@ -509,24 +516,13 @@ fn resolve_local_space(
     let caller_terminal = caller
         .terminal_id
         .as_deref()
-        .filter(|_| caller.workspace_id.is_none())
         .and_then(|id| TerminalId::new(id).ok());
     let caller_tab = caller_terminal.as_ref().and_then(|terminal| {
         cx.try_global::<Store>()?
             .in_workspace(&scope, &workspace)
             .find_map(|tab| {
-                let driven = view
-                    .core_terminals
-                    .tab_layout(tab.id)
-                    .map(|(panes, observe)| !observe && panes.contains(terminal))
-                    .unwrap_or_else(|| {
-                        matches!(
-                            &tab.location,
-                            Some(Location::CoreTerminal { panes, observe: false, .. })
-                                if panes.contains(terminal)
-                        )
-                    });
-                driven.then_some(tab.id)
+                let (mirror, panes) = tab_core_pane_ids(view, tab);
+                (!mirror && panes.iter().any(|id| id == terminal)).then_some(tab.id)
             })
     });
     Ok((scope, workspace, caller_tab, caller_terminal))
@@ -607,8 +603,9 @@ pub(in crate::control::server) fn close_finished_local(
         }
     };
     let Some(backend) = backend else {
-        // Core is not connected: run synchronously with no live snapshot so
-        // every terminal pane reports `status_unknown` and nothing is closed.
+        // Core is not connected: pass an empty live snapshot so neither cached
+        // core nor cached tmux status can ever permit closing any terminal tab.
+        let empty = HashMap::new();
         let response = handle
             .update(cx, |view, window, cx| {
                 close_finished_in_space(
@@ -622,7 +619,7 @@ pub(in crate::control::server) fn close_finished_local(
                     ids,
                     dry_run,
                     LOCAL_BUDGET,
-                    None,
+                    &empty,
                     window,
                     cx,
                 )
@@ -699,7 +696,7 @@ pub(in crate::control::server) fn close_finished_local(
                             ids,
                             dry_run,
                             LOCAL_BUDGET,
-                            Some(&map),
+                            &map,
                             window,
                             cx,
                         )

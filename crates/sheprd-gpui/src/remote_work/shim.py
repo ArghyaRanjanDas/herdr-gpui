@@ -98,9 +98,13 @@ def parse(arguments):
         operation = {"op": "fan_out", "prompt": " ".join(words), "agents": agents}
         args = []
     elif family == "tab":
-        verb = args.pop(0) if args else "list"
-        if verb == "list":
+        has_workspace = "--workspace" in args
+        if has_workspace:
             args = [arg for arg in args if arg != "--workspace"]
+        verb = args.pop(0) if args else "list"
+        if has_workspace and verb != "list":
+            raise ValueError("Unknown option: --workspace")
+        if verb == "list":
             operation = {"op": "tabs"}
         elif verb == "close-finished":
             ids, dry_run = [], False

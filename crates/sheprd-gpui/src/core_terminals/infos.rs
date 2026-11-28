@@ -135,6 +135,12 @@ impl Infos {
         self.lists += 1;
     }
 
+    /// Marks tmux as available or unavailable on this host for tests.
+    #[cfg(test)]
+    pub(super) fn set_tmux_available_for_test(&mut self, available: bool) {
+        self.tmux_available = available;
+    }
+
     /// Records a terminal just started, until the next list replaces it,
     /// and hands it back.
     pub(super) fn insert(&mut self, info: TerminalInfo) -> TerminalInfo {

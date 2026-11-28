@@ -175,13 +175,19 @@ fn id(args: &mut Args) -> Result<u64, CliError> {
 }
 
 pub(super) fn tab(args: &mut Args) -> Result<TabCommand, CliError> {
+    // Take --workspace before the verb so `tab --workspace` works as `tab list --workspace`.
+    let workspace = args.flag("--workspace");
     let Some(verb) = args.verb() else {
-        return Ok(TabCommand::List { workspace: false });
+        return Ok(TabCommand::List { workspace });
     };
+    if workspace && verb != "list" {
+        return Err(CliError::Unexpected {
+            command: "tab",
+            argument: "--workspace".into(),
+        });
+    }
     Ok(match verb.to_str() {
-        Some("list") => TabCommand::List {
-            workspace: args.flag("--workspace"),
-        },
+        Some("list") => TabCommand::List { workspace },
         Some("focus") => TabCommand::Focus { id: id(args)? },
         Some("close") => TabCommand::Close { id: id(args)? },
         Some("close-finished") => {

@@ -168,14 +168,18 @@ class RemoteWork(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
     def test_remote_tab_list_and_close_finished_roundtrip_and_refusals(self):
-        result = self.run_work("tab", "list", "--json")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
-        self.assertEqual(len(payload["tabs"]), 2)
-        self.assertTrue(payload["tabs"][0]["caller"])
-        self.assertTrue(payload["tabs"][1]["close_finished"]["eligible"])
-        request = self.assert_once_and_cleaned()
-        self.assertEqual(request["operation"], {"op": "tabs"})
+        for list_args in [("tab", "list", "--json"), ("tab", "--workspace", "--json"),
+                          ("tab", "--workspace", "list", "--json")]:
+            with self.subTest(args=list_args):
+                self.state.unlink(missing_ok=True)
+                result = self.run_work(*list_args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(len(payload["tabs"]), 2)
+                self.assertTrue(payload["tabs"][0]["caller"])
+                self.assertTrue(payload["tabs"][1]["close_finished"]["eligible"])
+                request = self.assert_once_and_cleaned()
+                self.assertEqual(request["operation"], {"op": "tabs"})
 
         self.state.unlink(missing_ok=True)
         result = self.run_work("tab", "close-finished", "4", "3", "--dry-run", "--json")
@@ -193,8 +197,10 @@ class RemoteWork(unittest.TestCase):
             self.assertEqual(result.returncode, 8, result.stderr)
             self.assertEqual(json.loads(result.stdout)["error"]["code"], "unsupported")
         for invalid in [("tab", "close-finished", "--force"), ("tab", "close-finished", "--yes"),
-                        ("tab", "close-finished", "--host", "other"), ("tab", "close-finished", "abc"),
-                        ("tab", "close-finished", "-1"), ("tab", "list", "extra")]:
+                        ("tab", "close-finished", "--host", "other"), ("tab", "close-finished", "--workspace"),
+                        ("tab", "close", "--workspace", "4"), ("tab", "focus", "--workspace", "4"),
+                        ("tab", "close-finished", "abc"), ("tab", "close-finished", "-1"),
+                        ("tab", "list", "extra")]:
             result = self.run_work(*invalid, "--json")
             self.assertEqual(result.returncode, 2, result.stderr)
         self.assertFalse(self.state.exists())

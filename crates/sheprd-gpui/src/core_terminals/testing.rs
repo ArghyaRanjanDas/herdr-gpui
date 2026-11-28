@@ -50,4 +50,11 @@ impl CoreTerminals {
             shown.workspace = Some((scope, workspace.to_owned()));
         }
     }
+
+    /// Marks tmux as available or unavailable on `host` for tests.
+    pub(crate) fn set_tmux_available_for_test(&mut self, host: &Host, available: bool) {
+        if let Some(infos) = self.infos_of_mut(host) {
+            infos.set_tmux_available_for_test(available);
+        }
+    }
 }

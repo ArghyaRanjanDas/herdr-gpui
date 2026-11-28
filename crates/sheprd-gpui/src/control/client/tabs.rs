@@ -140,27 +140,41 @@ pub(super) fn list(pages: bool, context: &Context) -> crate::Result<Output> {
     list_tabs(pages, false, context)
 }
 
+fn format_list_reply(
+    pages: bool,
+    workspace: bool,
+    tabs: Vec<TabInfo>,
+    omitted: usize,
+) -> crate::Result<Output> {
+    let mut text = if tabs.is_empty() {
+        if pages {
+            "No page tabs are open".to_owned()
+        } else if workspace {
+            "No tabs are open in this workspace".to_owned()
+        } else {
+            "No app tabs are open".to_owned()
+        }
+    } else {
+        describe(&tabs)
+    };
+    if omitted > 0 {
+        let _ = write!(text, "\n({omitted} more tabs omitted)");
+    }
+    if workspace || omitted > 0 {
+        Output::data(
+            text,
+            &serde_json::json!({ "tabs": tabs, "omitted": omitted }),
+        )
+    } else {
+        Output::data(text, &tabs)
+    }
+}
+
 fn list_tabs(pages: bool, workspace: bool, context: &Context) -> crate::Result<Output> {
     match context.call(Request::Tab, TabOp::List { pages, workspace })? {
         Response::Tab {
             reply: Reply::Tabs { tabs, omitted },
-        } => {
-            let mut text = if tabs.is_empty() {
-                if pages {
-                    "No page tabs are open".to_owned()
-                } else if workspace {
-                    "No tabs are open in this workspace".to_owned()
-                } else {
-                    "No app tabs are open".to_owned()
-                }
-            } else {
-                describe(&tabs)
-            };
-            if omitted > 0 {
-                let _ = write!(text, "\n({omitted} more tabs omitted)");
-            }
-            Output::data(text, &tabs)
-        }
+        } => format_list_reply(pages, workspace, tabs, omitted),
         response => Err(unexpected(response)),
     }
 }

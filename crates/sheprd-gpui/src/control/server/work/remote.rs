@@ -95,6 +95,7 @@ impl SheprdWindow {
                 );
             }
             WorkOp::CloseFinishedTabs { ids, dry_run } => {
+                let empty = HashMap::new();
                 return close_finished_in_space(
                     self,
                     SpaceCaller {
@@ -106,7 +107,7 @@ impl SheprdWindow {
                     ids,
                     dry_run,
                     REMOTE_BUDGET,
-                    fresh,
+                    fresh.unwrap_or(&empty),
                     window,
                     cx,
                 );

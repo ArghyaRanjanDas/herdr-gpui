@@ -26,6 +26,14 @@ fn tab_list_and_close_finished_options_parse() {
         TabCommand::List { workspace: true }
     );
     assert_eq!(
+        tab_command(&["tab", "--workspace"]).unwrap(),
+        TabCommand::List { workspace: true }
+    );
+    assert_eq!(
+        tab_command(&["tab", "--workspace", "list"]).unwrap(),
+        TabCommand::List { workspace: true }
+    );
+    assert_eq!(
         tab_command(&["tab", "close-finished"]).unwrap(),
         TabCommand::CloseFinished {
             ids: None,
@@ -49,6 +57,9 @@ fn tab_close_finished_rejects_invalid_ids_and_unknown_flags() {
         &["tab", "close-finished", "--force"][..],
         &["tab", "close-finished", "--yes"][..],
         &["tab", "close-finished", "--host", "box"][..],
+        &["tab", "close-finished", "--workspace"][..],
+        &["tab", "close", "--workspace", "4"][..],
+        &["tab", "focus", "--workspace", "4"][..],
     ] {
         assert!(tab_command(invalid).is_err(), "{invalid:?}");
     }

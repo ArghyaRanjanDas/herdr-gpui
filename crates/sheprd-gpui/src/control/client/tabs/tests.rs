@@ -160,4 +160,13 @@ fn close_finished_summary_and_enriched_tab_list_format_cleanly() {
     assert!(text.contains("closed\t5\tAgent\t[t2]"));
     assert!(text.contains("skipped\t4\tCaller\tcaller_tab"));
     assert!(text.contains("skipped\t99\tnot_in_workspace"));
+
+    let unscoped = format_list_reply(false, false, tabs.to_vec(), 0).unwrap();
+    assert!(unscoped.json.is_array());
+    assert_eq!(unscoped.json.as_array().unwrap().len(), 1);
+
+    let scoped = format_list_reply(false, true, tabs.to_vec(), 3).unwrap();
+    assert!(scoped.text.contains("(3 more tabs omitted)"));
+    assert_eq!(scoped.json["omitted"], 3);
+    assert_eq!(scoped.json["tabs"].as_array().unwrap().len(), 1);
 }
