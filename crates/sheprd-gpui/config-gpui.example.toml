@@ -96,6 +96,11 @@ show_repository_icons = true
 # it; Herdr's `ui.status_indicators` stays the terminal client's. Working always
 # moves. Also under Settings > Appearance > Indicators.
 # status_icons = "dots"
+
+# The right-hand panel of changed files, always beside the terminals. It lists
+# the focused local checkout's uncommitted files and follows its Git status;
+# toggle it with `sheprd config set show_changes_panel true`.
+# show_changes_panel = false
 # Draw a bar on the leading edge of each working, done, or blocked row, with
 # any set. Also under Settings > Appearance > Indicators.
 # edge_rail = false
@@ -565,6 +570,9 @@ size = 12
 [chat]
 # Play bubble and screen effects in agent replies. Settings > Chat edits this.
 message_effects = true
+# Opt in to auto-accept permission requests when writable chats attach (default off).
+# Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
+# auto_accept = false
 # layout = "timeline"
 # Maximum reading-column width in logical pixels: 320–4000, or 0 for full width.
 # Settings > General offers a width slider and Full-width chat switch.

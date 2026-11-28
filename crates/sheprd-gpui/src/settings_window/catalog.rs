@@ -165,6 +165,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-show-changes-panel",
+        "settings-sidebar-show-changes-panel",
+        "settings-sidebar-show-changes-panel-description",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-show-agents",
         "settings-sidebar-show-agents",
         "settings-sidebar-show-agents-description",
@@ -546,6 +552,24 @@ pub(super) const CATALOG: &[Entry] = &[
         "chat-message-effects",
         "settings-chat-message-effects",
         "settings-chat-message-effects-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-agent-modals",
+        "settings-chat-agent-modals",
+        "settings-chat-agent-modals-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-global-modals",
+        "settings-chat-global-modals",
+        "settings-chat-global-modals-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-progress-pill",
+        "settings-chat-progress-pill",
+        "settings-chat-progress-pill-description",
     ),
     entry(
         Section::Chat,

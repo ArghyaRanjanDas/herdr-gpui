@@ -16,6 +16,7 @@ use super::{
     prepared::Prepared,
     session::Session,
 };
+use crate::i18n::Localize;
 use crate::multiline_input::MultilineInput;
 use crate::search_input::SearchInput;
 use gpui::{App, Entity, FocusHandle, ListAlignment, ListState, Window, px};
@@ -626,6 +627,9 @@ pub(crate) struct Chats {
     pub(crate) active_visual_jobs: usize,
     /// The agents installed on each host new chats may start on.
     pub(crate) agents: super::harnesses::Harnesses,
+    /// Stream epochs already offered the opt-in policy. Kept across detach
+    /// and reconnect so a later manual toggle wins for that session.
+    auto_accepted: HashSet<uuid::Uuid>,
     /// New terminal agents `[chat] auto_convert` moves into chats.
     pub(crate) auto_convert: super::auto_convert::Tracker,
     /// The brief of the chat being started by the call in progress; set
@@ -881,6 +885,33 @@ impl Chats {
             let on_screen = shown(&pane.target.pane_id);
             pane.poll(now, on_screen) | changed
         })
+    }
+
+    /// Applies the opt-in policy once the first live transcript arrives.
+    /// The wire epoch identifies a session even before ACP supplies its ID,
+    /// and changes on reload, but not on reconnect or ordinary updates.
+    pub(crate) fn auto_accept(&mut self, enabled: bool) -> bool {
+        if !enabled {
+            return false;
+        }
+        let mut changed = false;
+        for pane in &mut self.panes {
+            if !pane.attached() || pane.session.transcript().read_only {
+                continue;
+            }
+            let Some(cursor) = pane.session.since() else {
+                continue;
+            };
+            if !self.auto_accepted.insert(cursor.epoch) || pane.session.transcript().auto_accept {
+                continue;
+            }
+            pane.error = pane
+                .send(Command::SetAutoAccept { on: true })
+                .err()
+                .map(|error| error.localize());
+            changed = true;
+        }
+        changed
     }
 
     /// Chat pages whose panes went away.
