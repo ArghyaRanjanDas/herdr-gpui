@@ -166,7 +166,7 @@ public enum BrowserTabURL {
     public static func withBase(_ html: Data, base: URL) -> Data {
         let html = Data(html)
         // ASCII-only lowering keeps every byte where it was.
-        let lower = Data(html.prefix(baseWindow).map { (65...90).contains($0) ? $0 + 32 : $0 })
+        let lower = markup(Data(html.prefix(baseWindow).map { (65...90).contains($0) ? $0 + 32 : $0 }))
         if let own = ownBase(lower) {
             let value = String(decoding: html[own], as: UTF8.self)
             guard let resolved = URL(string: value, relativeTo: base)?.absoluteURL else { return html }
@@ -184,6 +184,29 @@ public enum BrowserTabURL {
         }
         var out = html
         out.insert(contentsOf: tag, at: close + 1)
+        return out
+    }
+
+    /// `lower` with comments and the text of scripts and styles blanked,
+    /// byte for byte, so only real tags are found in it.
+    private static func markup(_ lower: Data) -> Data {
+        var out = lower
+        let blocks = [("<!--", "-->"), ("<script", "</script"), ("<style", "</style")]
+        var at = out.startIndex
+        while at < out.endIndex {
+            let next = blocks.compactMap { open, close -> (Range<Int>, Data)? in
+                out[at...].range(of: Data(open.utf8)).map { ($0, Data(close.utf8)) }
+            }.min { $0.0.lowerBound < $1.0.lowerBound }
+            guard let (opening, close) = next else { break }
+            // A script's or style's own tag stays; its text goes.
+            let textStart = close.first == UInt8(ascii: "-")
+                ? opening.lowerBound
+                : (out[opening.upperBound...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? out.endIndex)
+            let end = out[textStart...].range(of: close)
+            let textEnd = end.map { close.first == UInt8(ascii: "-") ? $0.upperBound : $0.lowerBound } ?? out.endIndex
+            out.replaceSubrange(textStart..<textEnd, with: Data(repeating: UInt8(ascii: " "), count: textEnd - textStart))
+            at = max(textEnd, opening.upperBound)
+        }
         return out
     }
 

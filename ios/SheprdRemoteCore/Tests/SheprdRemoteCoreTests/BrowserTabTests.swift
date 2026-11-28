@@ -176,4 +176,12 @@ struct ServedNavigationTests {
         let kept = String(decoding: BrowserTabURL.withBase(rooted, base: base), as: UTF8.self)
         #expect(kept == "<head><base href=\"sheprd-tab://tab-37/assets/\"></head>")
     }
+
+    @Test func aBaseInACommentOrScriptIsNotThePages() throws {
+        let base = try #require(BrowserTabURL.page(tab: "7", start: "/result/index.html"))
+        let page = Data("<html><head><!-- <base href=\"/assets/\"> --><script>let t = '<base href=\"/x/\">'</script></head></html>".utf8)
+        let based = String(decoding: BrowserTabURL.withBase(page, base: base), as: UTF8.self)
+        #expect(based.hasPrefix("<html><head><base href=\"sheprd-tab://tab-37/result/index.html\"><!-- <base href=\"/assets/\">"))
+        #expect(based.contains("'<base href=\"/x/\">'"))
+    }
 }
