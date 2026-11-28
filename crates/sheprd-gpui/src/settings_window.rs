@@ -715,34 +715,52 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.section != section {
-            self.nav_back.push(self.section);
+        let previous = self.section;
+        if self.switch_section(section, window, cx) && previous != section {
+            self.nav_back.push(previous);
             self.nav_forward.clear();
         }
-        self.switch_section(section, window, cx);
     }
 
     pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = if let Some(prev) = self.nav_back.pop() {
+        let from_history = self.nav_back.last().copied();
+        let target = if let Some(prev) = from_history {
             prev
         } else if !self.section.is_pane_root() {
             self.section.pane().root()
         } else {
             return;
         };
-        self.nav_forward.push(self.section);
-        self.switch_section(target, window, cx);
+        let previous = self.section;
+        if self.switch_section(target, window, cx) {
+            if from_history.is_some() {
+                self.nav_back.pop();
+            }
+            if previous != target {
+                self.nav_forward.push(previous);
+            }
+        }
     }
 
     pub(super) fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(next) = self.nav_forward.pop() else {
+        let Some(&next) = self.nav_forward.last() else {
             return;
         };
-        self.nav_back.push(self.section);
-        self.switch_section(next, window, cx);
+        let previous = self.section;
+        if self.switch_section(next, window, cx) {
+            self.nav_forward.pop();
+            if previous != next {
+                self.nav_back.push(previous);
+            }
+        }
     }
 
-    fn switch_section(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+    fn switch_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.hover_theme(None, cx);
         self.drop_number_preview(cx);
         if !self.finish_number_edit(true, cx) {
@@ -750,7 +768,7 @@ impl SettingsWindow {
         }
         if !self.finish_hex_edit(true, cx) {
             if self.busy() {
-                return;
+                return false;
             }
             self.finish_hex_edit(false, cx);
         }
@@ -808,6 +826,7 @@ impl SettingsWindow {
             self.open_cloud_devices(cx);
         }
         cx.notify();
+        true
     }
 }
 

@@ -116,3 +116,68 @@ fn scope_filter_pills_and_inline_search_toggle_work_without_leaving_results(
         );
     });
 }
+
+#[gpui::test]
+fn modified_reports_individual_padding_sides_and_changed_shared_settings(cx: &mut TestAppContext) {
+    use crate::config::Sides;
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    view.update(cx, |view, _| {
+        let default_x = Config::default().terminal_padding.x;
+        view.config.terminal_padding.x =
+            Sides::new(default_x.start() + 4., default_x.end()).unwrap();
+        assert!(view.is_modified("theme-padding-left"));
+        assert!(!view.is_modified("theme-padding-right"));
+        assert!(!view.is_modified("theme-padding-top"));
+        assert!(!view.is_modified("theme-padding-bottom"));
+
+        let shared = herdr_settings::Settings::parse_text(
+            "[ui]\ncopy_on_select = false\ntab_bar_position = \"bottom\"\nhide_tab_bar_when_single_tab = true\n[ui.sound]\nenabled = false\n[ui.toast]\ndelivery = \"system\"\n[experimental]\npane_history = true\n",
+        )
+        .unwrap();
+        view.shared = Some(shared);
+        for id in [
+            "general-copy-on-select",
+            "tabs-position",
+            "tabs-hide-single",
+            "tabs-pane-history",
+            "notif-delivery",
+            "notif-sound",
+        ] {
+            assert!(view.is_modified(id), "{id} should be marked modified");
+        }
+    });
+}
+
+#[gpui::test]
+fn blocked_navigation_leaves_back_and_forward_history_unchanged(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select_section(Section::Sidebar, window, cx);
+            view.select_section(Section::Tabs, window, cx);
+            view.go_back(window, cx);
+            assert_eq!(view.section, Section::Sidebar);
+            assert_eq!(view.nav_back, vec![Section::General]);
+            assert_eq!(view.nav_forward, vec![Section::Tabs]);
+
+            // An open hex edit while busy blocks navigation; history must not mutate.
+            view.begin_hex_edit("local", window, cx);
+            view.saving = true;
+
+            view.go_back(window, cx);
+            assert_eq!(view.section, Section::Sidebar);
+            assert_eq!(view.nav_back, vec![Section::General]);
+            assert_eq!(view.nav_forward, vec![Section::Tabs]);
+
+            view.go_forward(window, cx);
+            assert_eq!(view.section, Section::Sidebar);
+            assert_eq!(view.nav_back, vec![Section::General]);
+            assert_eq!(view.nav_forward, vec![Section::Tabs]);
+
+            view.select_section(Section::Fonts, window, cx);
+            assert_eq!(view.section, Section::Sidebar);
+            assert_eq!(view.nav_back, vec![Section::General]);
+            assert_eq!(view.nav_forward, vec![Section::Tabs]);
+        });
+    });
+}

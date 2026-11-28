@@ -3,8 +3,11 @@
 //! to rows whose current value differs from [`Config::default`].
 // i18n: migrated
 use super::{SettingsWindow, ui};
-use crate::config::{Config, Feature, preferences::Preference, remote::Edit as RemoteEdit};
+use crate::config::{
+    Axis, Config, Feature, Side, preferences::Preference, remote::Edit as RemoteEdit,
+};
 use crate::contrast::Contrast;
+use crate::herdr_settings::{TabBarPosition, ToastDelivery};
 use gpui::{prelude::*, *};
 
 impl SettingsWindow {
@@ -12,6 +15,7 @@ impl SettingsWindow {
     pub(super) fn is_modified(&self, id: &str) -> bool {
         let d = Config::default();
         let c = &self.config;
+        let shared = self.shared.as_ref();
         if let Some(&feature) = Feature::ALL.iter().find(|f| f.setting_id() == id) {
             return c.features.enabled(feature) != d.features.enabled(feature);
         }
@@ -20,10 +24,22 @@ impl SettingsWindow {
             "theme-follow" => c.theme == super::themes::FOLLOW,
             "theme-contrast" => c.contrast != d.contrast,
             "theme-backdrop" => c.backdrop != d.backdrop,
-            "theme-padding-left"
-            | "theme-padding-right"
-            | "theme-padding-top"
-            | "theme-padding-bottom" => c.terminal_padding != d.terminal_padding,
+            "theme-padding-left" => {
+                c.terminal_padding.axis(Axis::X).side(Side::Start)
+                    != d.terminal_padding.axis(Axis::X).side(Side::Start)
+            }
+            "theme-padding-right" => {
+                c.terminal_padding.axis(Axis::X).side(Side::End)
+                    != d.terminal_padding.axis(Axis::X).side(Side::End)
+            }
+            "theme-padding-top" => {
+                c.terminal_padding.axis(Axis::Y).side(Side::Start)
+                    != d.terminal_padding.axis(Axis::Y).side(Side::Start)
+            }
+            "theme-padding-bottom" => {
+                c.terminal_padding.axis(Axis::Y).side(Side::End)
+                    != d.terminal_padding.axis(Axis::Y).side(Side::End)
+            }
             "sidebar-layout" => c.layout.mode != d.layout.mode,
             "sidebar-select" => c.sidebar_style.select != d.sidebar_style.select,
             "sidebar-device-footer" => {
@@ -77,18 +93,24 @@ impl SettingsWindow {
             "general-ports" => c.show_listening_ports != d.show_listening_ports,
             "general-checkpoints" => c.agent_checkpoints != d.agent_checkpoints,
             "general-smooth-scroll" => c.smooth_scroll != d.smooth_scroll,
+            "general-copy-on-select" => shared.is_some_and(|s| !s.copy_on_select),
             "general-copied-toast" => c.clipboard_overrides.enabled().is_some(),
             "general-clipboard-position" => c.clipboard_overrides.position().is_some(),
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
             "general-update-beta" => c.updates.channel != d.updates.channel,
             "tabs-layout" => c.tab_layout != d.tab_layout,
+            "tabs-position" => {
+                shared.is_some_and(|s| s.tab_bar_position != TabBarPosition::default())
+            }
             "tabs-agent-title" => c.tab_labels.agent_title != d.tab_labels.agent_title,
+            "tabs-hide-single" => shared.is_some_and(|s| s.hide_tab_bar_when_single_tab),
             "tabs-confirm-tab" => c.confirm_close_tab != d.confirm_close_tab,
             "tabs-confirm-pane" => c.confirm_close_pane != d.confirm_close_pane,
             "tabs-confirm-workspace" => c.confirm_close_workspace != d.confirm_close_workspace,
             "tabs-undo-close" => c.undo_close_tab.enabled != d.undo_close_tab.enabled,
             "tabs-focus-follows-mouse" => c.focus_follows_mouse != d.focus_follows_mouse,
             "tabs-herdr-2-scrollback" => c.herdr_2_scrollback != d.herdr_2_scrollback,
+            "tabs-pane-history" => shared.is_some_and(|s| s.pane_history),
             "chat-layout" => c.chat.layout != d.chat.layout,
             "chat-full-width" | "chat-width" => c.chat.max_width != d.chat.max_width,
             "chat-launcher" => c.chat.launcher != d.chat.launcher,
@@ -103,17 +125,23 @@ impl SettingsWindow {
             "chat-code-stripes" => c.chat.code_stripes != d.chat.code_stripes,
             "chat-render-html" => c.chat.render_html != d.chat.render_html,
             "code-mode" => c.code.mode != d.code.mode || c.code.url != d.code.url,
+            "notif-delivery" => {
+                shared.is_some_and(|s| s.toast_delivery != ToastDelivery::default())
+            }
             "notif-finished" => c.notifications.finished != d.notifications.finished,
             "notif-quiet-hours" => c.notifications.quiet_hours != d.notifications.quiet_hours,
             "notif-show" => c.notification_overrides.enabled().is_some(),
             "notif-delay" => c.notification_overrides.delay_seconds().is_some(),
             "notif-position" => c.notification_overrides.position().is_some(),
+            "notif-sound" => shared.is_some_and(|s| !s.sound_enabled),
             "notif-volume" => c.sound.volume != d.sound.volume,
             "remote-enabled" => c.remote.enabled != d.remote.enabled,
             "remote-keep-running" => c.remote.keep_running != d.remote.keep_running,
             "remote-port" => c.remote.port != d.remote.port,
             "remote-bind" => c.remote.bind != d.remote.bind,
+            "remote-certificate" => c.remote.certificate != d.remote.certificate,
             "remote-notifications" => c.remote.notifications != d.remote.notifications,
+            "remote-push-relay" => c.remote.push_relay != d.remote.push_relay,
             "remote-idle" => c.remote.device_idle_days != d.remote.device_idle_days,
             _ => false,
         }

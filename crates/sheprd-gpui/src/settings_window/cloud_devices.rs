@@ -325,7 +325,6 @@ impl SettingsWindow {
     }
 
     pub(super) fn render_cloud_devices(&self, cx: &mut Context<Self>) -> Div {
-        let theme = &self.theme;
         let mut section = div()
             .relative()
             .debug_selector(|| "cloud-accounts".into())
@@ -369,6 +368,7 @@ impl SettingsWindow {
         }
         #[cfg(target_os = "macos")]
         {
+            let theme = &self.theme;
             section = section.child(
                 div()
                     .flex()
