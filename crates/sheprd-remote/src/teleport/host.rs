@@ -531,6 +531,16 @@ exec "$herdr_core" "$@"
         local::search_path(home.as_deref(), path.as_deref())
     }
 
+    /// Set the host script's PATH to the search path used for agent discovery.
+    pub(crate) fn agent_search_path(&self) -> String {
+        if self.is_local()
+            && let Ok(path) = std::env::join_paths(self.local_search_path())
+        {
+            return format!("PATH={}\n", shell_quote(&path.to_string_lossy()));
+        }
+        LOGIN_SEARCH_PATH.to_owned()
+    }
+
     /// The script line running `herdr_cli` with `args`, each quoted.
     pub fn herdr_line(args: &[&str]) -> String {
         let command = args
@@ -622,6 +632,11 @@ exec "$herdr_core" "$@"
     }
 }
 
+// The prelude covers common installs, the login shell adds version managers.
+const LOGIN_SEARCH_PATH: &str = r#"login=$("${SHELL:-/bin/sh}" -lc 'printf %s "$PATH"' </dev/null 2>/dev/null || :)
+PATH="$PATH:$login"
+"#;
+
 /// A script printing each of `programs` the user's login shell can find on
 /// its host, one per line, for [`Host::installed_programs`] or a caller that
 /// reads it as part of a larger script. It changes `PATH`, so a caller that
@@ -635,9 +650,7 @@ pub fn installed_programs_script(programs: &[&str]) -> String {
     // The login shell sees version managers configured in the user's
     // profile; the prelude PATH covers the common install locations.
     format!(
-        r#"login=$("${{SHELL:-/bin/sh}}" -lc 'printf %s "$PATH"' </dev/null 2>/dev/null || :)
-PATH="$PATH:$login"
-for program in {names}; do
+        r#"{LOGIN_SEARCH_PATH}for program in {names}; do
     if command -v "$program" >/dev/null 2>&1; then printf '%s\n' "$program"; fi
 done
 "#

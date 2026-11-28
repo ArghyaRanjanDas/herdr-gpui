@@ -78,10 +78,12 @@ pub fn start(
         .map(|arg| shell_quote(arg))
         .collect::<Vec<_>>()
         .join(" ");
-    // Run the agent itself so a recovered live terminal cannot be a shell
-    // into which a different occupant was typed. `keep` never replays it.
+    // The core spawns from its own environment. env execs the agent with
+    // the discovery PATH, including for scripts with env-based shebangs.
     let line = format!(
-        "core_cli run --bg --json --no-parent --keep --cwd {} --label {} -- {program}\n",
+        r#"{}core_cli run --bg --json --no-parent --keep --cwd {} --label {} -- /usr/bin/env "PATH=$PATH" {program}
+"#,
+        host.agent_search_path(),
         shell_quote(&tree.path),
         shell_quote(&format!("{}={}", owner.key, owner.value)),
     );
@@ -167,7 +169,7 @@ fn select(
         || !(terminal.state == TerminalState::Live
             || (purpose == Purpose::End && terminal.state == TerminalState::Finished))
         || terminal.cwd != path
-        || terminal.argv != argv
+        || agent_argv(&terminal.argv) != argv
         // Messaging types into the agent, so it must still be in front.
         // Ending may also find the shell `--keep` left at its prompt once
         // the agent exited; a program started there since is the user's.
@@ -185,6 +187,15 @@ fn select(
     Ok(Started::Herdr2 {
         terminal: terminal.address,
     })
+}
+
+/// Earlier releases recorded the bare agent command. New runs prefix it
+/// with exactly one PATH assignment for env to apply before exec.
+fn agent_argv(argv: &[String]) -> &[String] {
+    match argv {
+        [env, path, agent @ ..] if env == "/usr/bin/env" && path.starts_with("PATH=") => agent,
+        _ => argv,
+    }
 }
 
 /// Whether a foreground process is a bare shell waiting at its prompt:

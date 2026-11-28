@@ -57,7 +57,13 @@ fn interrupted_creation_without_receipt_never_claims_a_matching_branch() {
 #[test]
 fn atomic_agent_run_labels_ownership_and_never_types_a_second_start() {
     let fixture = Fixture::new();
-    fixture.program("herdr-core", "echo '{\"address\":\"t9\"}'");
+    fixture.program("claude", "printf '%s' '{\"address\":\"t9\"}'");
+    fixture.program(
+        "herdr-core",
+        r#"while [ "$1" != -- ]; do shift; done
+shift
+PATH=/usr/bin:/bin exec "$@""#,
+    );
     let tree = Worktree {
         path: "/work/lane".into(),
         opened: Opened::Herdr2,
@@ -80,7 +86,7 @@ fn atomic_agent_run_labels_ownership_and_never_types_a_second_start() {
     )
     .unwrap();
     let calls = fixture.calls();
-    assert_eq!(calls.len(), 1);
+    assert_eq!(calls.len(), 2);
     assert!(calls[0].contains("--label sheprd.fanout.lane=lane-a"));
     assert!(calls[0].starts_with("run --bg --json --no-parent --keep"));
     assert!(!calls.iter().any(|call| call.starts_with("send ")));

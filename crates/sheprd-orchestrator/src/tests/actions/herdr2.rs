@@ -98,7 +98,8 @@ fn a_herdr_2_dispatch_types_the_agent_into_a_core_shell_and_records_its_terminal
         "run --bg --json --no-parent --keep --cwd {} --label sheprd.orchestrator.run=",
         checkout.display()
     )));
-    assert!(core[0].ends_with(" -- claude --model opus"));
+    assert!(core[0].contains(" -- /usr/bin/env PATH="));
+    assert!(core[0].ends_with(" claude --model opus"));
     assert_eq!(
         &core[1..],
         [
