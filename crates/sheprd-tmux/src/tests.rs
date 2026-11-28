@@ -177,7 +177,11 @@ fn joined_capture_preserves_wraps_distinct_from_newlines() {
 fn full_input_queue_waits_and_drains_output_without_disconnecting() {
     use sheprd_backend::{ClientPaneInputEvent, History, HistoryAnswer, Terminal};
     let (cmd_tx, cmd_rx) = mpsc::sync_channel(1);
-    let (out_tx, out_rx) = mpsc::sync_channel(1);
+    // Room for the output and the exit: when the reader keeps up with the
+    // input, nothing drains the output before `join`, and a 1-slot channel
+    // would leave the reader blocked sending the exit while this thread
+    // waits for it.
+    let (out_tx, out_rx) = mpsc::sync_channel(2);
     let mut terminal = TmuxTerminal::for_test(cmd_tx, out_rx, Size::new(40, 4).unwrap());
     let reader = std::thread::spawn(move || {
         // Send output first so the sender must drain output while waiting on
