@@ -55,12 +55,20 @@ impl SettingsWindow {
         let mode_row = self.theme_mode_row(cx);
         let side_row = self.theme_side_row(cx);
         let follow_row = self.theme_follow_row(cx);
-        let contrast_row = self.theme_contrast_row(cx);
-        let source_row = self.theme_source_row(cx);
+        let contrast_row = self.theme_contrast_row(cx).last();
+        let source_row = self.theme_source_row(cx).last();
         let search = self.render_theme_search(cx);
         let open_file = self.theme_open_file(cx);
         let results = self.render_theme_results(window, cx);
         let window_rows = self.render_window_rows(cx);
+        let fonts_drill = self.drill_row(
+            "appearance-drill-fonts",
+            super::super::Section::Fonts,
+            None,
+            true,
+            cx,
+        );
+        let preview = self.render_mini_preview();
         let theme = &self.theme;
         div()
             .debug_selector(|| "settings-appearance".into())
@@ -68,31 +76,40 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .min_w_0()
+            .child(preview)
             .child(ui::section(
                 theme,
                 &fl!("settings-theme-section-mode"),
                 None,
             ))
-            .child(mode_row)
-            .children(side_row)
-            .child(follow_row)
-            .child(contrast_row)
+            .child(
+                ui::card(theme)
+                    .child(mode_row)
+                    .children(side_row)
+                    .child(follow_row)
+                    .child(contrast_row),
+            )
+            .child(ui::section(theme, &fl!("settings-drill-typography"), None))
+            .child(ui::card(theme).child(fonts_drill))
             .child(ui::section(
                 theme,
                 &fl!("settings-theme-section-themes"),
                 None,
             ))
-            .child(source_row)
-            .child(div().mt(px(8.)).child(search))
-            .children(open_file)
             .child(
-                div()
-                    .debug_selector(|| "settings-theme-grid".into())
-                    .mt(px(8.))
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .child(results),
+                ui::card(theme)
+                    .child(source_row)
+                    .child(div().mt(px(8.)).child(search))
+                    .children(open_file)
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-theme-grid".into())
+                            .mt(px(8.))
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .child(results),
+                    ),
             )
             .child(window_rows)
     }

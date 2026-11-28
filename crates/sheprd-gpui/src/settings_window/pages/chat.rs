@@ -13,12 +13,33 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let page = div().flex().flex_col();
+        let voice_drill = self.drill_row(
+            "chat-drill-voice",
+            super::super::Section::Voice,
+            None,
+            false,
+            cx,
+        );
+        let shortcuts_drill = self.drill_row(
+            "chat-drill-text-shortcuts",
+            super::super::Section::TextShortcuts,
+            None,
+            true,
+            cx,
+        );
+        let drill_section = div()
+            .flex()
+            .flex_col()
+            .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
+            .child(ui::card(theme).child(voice_drill).child(shortcuts_drill));
         if !self.config.features.acp_chats {
-            return page.child(
-                div()
-                    .debug_selector(|| "chat-off".into())
-                    .child(self.control_note(fl!("settings-chat-off"))),
-            );
+            return page
+                .child(
+                    div()
+                        .debug_selector(|| "chat-off".into())
+                        .child(self.control_note(fl!("settings-chat-off"))),
+                )
+                .child(drill_section);
         }
         let enabled = !self.quitting && self.closing.is_none();
         let chat = &self.config.chat;
@@ -34,7 +55,7 @@ impl SettingsWindow {
             .iter()
             .map(|&mode| (mode, mode.label()))
             .collect();
-        page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
+        let view_card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-layout", fl!("settings-chat-layout"))
                     .description(fl!("settings-chat-layout-description"))
@@ -137,14 +158,16 @@ impl SettingsWindow {
                     fl!("settings-chat-progress-pill"),
                 )
                 .description(fl!("settings-chat-progress-pill-description"))
+                .last()
                 .switch(self.preference_toggle(
                     "chat-progress-pill-toggle",
                     chat.progress_pill,
                     Preference::ChatProgressPill(!chat.progress_pill),
                     cx,
                 )),
-            )
-            .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
+            );
+
+        let code_card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-wrap-code", fl!("settings-chat-wrap-code"))
                     .description(fl!("settings-chat-wrap-code-description"))
@@ -186,6 +209,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-render-html", fl!("settings-chat-render-html"))
                     .description(fl!("settings-chat-render-html-description"))
+                    .last()
                     .control(ui::segmented(
                         theme,
                         "chat-render-html-control",
@@ -196,7 +220,14 @@ impl SettingsWindow {
                             this.save_preference(Preference::ChatRenderHtml(mode), cx)
                         }),
                     )),
-            )
+            );
+
+        page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
+            .child(view_card)
+            .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
+            .child(code_card)
+            .child(drill_section)
+            .children(self.render_chat_env_controls(cx))
     }
 
     fn chat_width_controls(&self, cx: &mut Context<Self>) -> Div {

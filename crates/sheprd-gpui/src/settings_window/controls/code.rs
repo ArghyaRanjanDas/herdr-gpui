@@ -347,6 +347,26 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let mode = self.code_mode(cx);
+        let theme = &self.theme;
+        let ecosystem = div()
+            .flex()
+            .flex_col()
+            .child(crate::settings_window::ui::section(
+                theme,
+                &fl!("settings-drill-ecosystem"),
+                None,
+            ))
+            .child(
+                crate::settings_window::ui::card(theme)
+                    .child(self.drill_row(
+                        "code-drill-integrations",
+                        Section::Integrations,
+                        None,
+                        false,
+                        cx,
+                    ))
+                    .child(self.drill_row("code-drill-plugins", Section::Plugins, None, true, cx)),
+            );
         div()
             .flex()
             .flex_col()
@@ -358,6 +378,7 @@ impl SettingsWindow {
                 None => page,
             })
             .child(self.render_px0_controls(cx))
+            .child(ecosystem)
     }
 
     /// The address of the user's own server, and its check.

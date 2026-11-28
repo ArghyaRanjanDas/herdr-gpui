@@ -16,11 +16,27 @@ fn every_feature_has_a_switch_that_saves_the_opposite(cx: &mut TestAppContext) {
             }),
             load: Arc::new(skill_load),
         });
-        view.section = Section::General;
+        view.section = Section::Labs;
         cx.notify();
     });
     cx.simulate_resize(size(px(960.), px(3200.)));
     for &feature in Feature::ALL {
+        let section = if feature.is_cloud() {
+            #[cfg(feature = "cloud")]
+            {
+                Section::CloudDevices
+            }
+            #[cfg(not(feature = "cloud"))]
+            {
+                Section::Labs
+            }
+        } else {
+            Section::Labs
+        };
+        view.update(cx, |view, cx| {
+            view.section = section;
+            cx.notify();
+        });
         cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
         // Debug selectors are looked up by static name.
         let selector = format!("{}-toggle", feature.setting_id()).leak();
@@ -36,6 +52,7 @@ fn every_feature_has_a_switch_that_saves_the_opposite(cx: &mut TestAppContext) {
         );
     }
     view.update(cx, |view, cx| {
+        view.section = Section::Labs;
         view.config.features.sidebar_hover_menu = true;
         cx.notify();
     });

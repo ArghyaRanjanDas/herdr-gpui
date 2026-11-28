@@ -140,7 +140,7 @@ impl SettingsWindow {
         cx: &App,
     ) -> Option<impl IntoElement> {
         let target = guide?.read(cx).target?;
-        if self.search_results.is_some()
+        if self.showing_search()
             || !catalog::CATALOG.iter().any(|entry| {
                 entry.id == target
                     && entry.section == self.section

@@ -170,5 +170,6 @@ pages! {
     #[cfg(feature = "cloud")]
     cloud_devices: CloudDevices, cloud_devices_data;
     remote_control: RemoteControl, none;
+    labs: Labs, none;
     configuration: Configuration, configuration_data;
 }

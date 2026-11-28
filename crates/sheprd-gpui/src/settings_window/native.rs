@@ -12,10 +12,10 @@ use fonts::verify_fonts;
 use themes::verify_themes;
 pub(crate) use window_close::verify_native_close;
 
-/// Where the Sidebar page painted, after the section rows.
-pub(super) const SIDEBAR_PAGE: usize = Section::ALL.len();
+/// Where the Sidebar page painted, after the sidebar pane rows.
+pub(super) const SIDEBAR_PAGE: usize = Pane::ALL.len();
 
-/// The section rows, by index in `Section::ALL`, then the Sidebar page.
+/// The sidebar pane rows, by index in `Pane::ALL`, then the Sidebar page.
 #[derive(Default)]
 struct Layout([Option<Bounds<Pixels>>; SIDEBAR_PAGE + 1]);
 impl Global for Layout {}
@@ -159,12 +159,13 @@ pub(crate) async fn verify_native(
                 .timer(Duration::from_millis(10))
                 .await;
         }
-        for (index, section) in Section::ALL.iter().copied().enumerate() {
+        for (index, pane) in Pane::ALL.iter().copied().enumerate() {
+            let section = pane.root();
             // A short window scrolls the category list; bring this one into view.
             AnyWindowHandle::from(settings)
                 .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
             settings.update(cx, |view, _, cx| {
-                view.navigation_scroll.scroll_to_item(section.nav_item());
+                view.navigation_scroll.scroll_to_item(pane.nav_item());
                 cx.notify();
             })?;
             let (target, bounds) =
@@ -225,7 +226,7 @@ pub(crate) async fn verify_native(
                     "Settings category list escapes the window: {list:?}"
                 );
                 let mut bottom = None;
-                for (index, bounds) in cx.global::<Layout>().0[..Section::ALL.len()]
+                for (index, bounds) in cx.global::<Layout>().0[..Pane::ALL.len()]
                     .iter()
                     .enumerate()
                 {
@@ -242,11 +243,17 @@ pub(crate) async fn verify_native(
                 ensure!(!view.saving, "navigation started a settings write");
                 Ok(())
             })??;
-            if section == Section::Fonts {
+            if pane == Pane::Appearance {
+                settings.update(cx, |view, window, cx| {
+                    view.select_section(Section::Fonts, window, cx)
+                })?;
                 verify_fonts(settings, source, expected, cx).await?;
             }
             #[cfg(feature = "mockup")]
-            if section == Section::Plugins {
+            if pane == Pane::Code {
+                settings.update(cx, |view, window, cx| {
+                    view.select_section(Section::Plugins, window, cx)
+                })?;
                 let extension = if expected.width == px(960.) {
                     "plugins.png"
                 } else {

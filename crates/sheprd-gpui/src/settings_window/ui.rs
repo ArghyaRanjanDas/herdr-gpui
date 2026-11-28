@@ -57,15 +57,169 @@ pub(in crate::settings_window) fn section(
         .row()
         .items_center()
         .gap(px(6.))
-        .mt(px(22.))
-        .pb(px(6.))
-        .border_b_1()
-        .border_color(rgb(theme.active))
+        .mt(px(18.))
+        .mb(px(6.))
+        .px(px(4.))
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme.subtext()))
         .child(title.to_uppercase())
         .children(tag_source.map(|source| tag(theme, source)))
+}
+
+/// An inset macOS-style grouped card holding related settings rows.
+/// Deliberately omits `overflow_hidden` so dropdown popovers inside rows are
+/// never clipped.
+pub(in crate::settings_window) fn card(theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(rgb(theme.active))
+        .bg(rgb(theme.surface))
+        .px(px(14.))
+        .py(px(2.))
+}
+
+/// A macOS-style color-coded rounded squircle icon badge (`size` px square).
+pub(in crate::settings_window) fn squircle(icon_path: &'static str, fill: u32, size: f32) -> Div {
+    let radius = if size >= 34. { 10. } else { 6. };
+    let glyph = (size * 0.58).round();
+    div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .bg(rgb(fill))
+        .child(
+            svg()
+                .path(icon_path)
+                .size(px(glyph))
+                .flex_none()
+                .text_color(rgb(0xffffff)),
+        )
+}
+
+/// Top hero header card for a top-level Settings pane: squircle badge, title,
+/// and short description.
+pub(in crate::settings_window) fn hero(
+    theme: &Theme,
+    icon_path: &'static str,
+    fill: u32,
+    title: impl Into<SharedString>,
+    lead: Option<String>,
+) -> Div {
+    div()
+        .debug_selector(|| "settings-pane-hero".into())
+        .row()
+        .items_center()
+        .gap(px(14.))
+        .p(px(14.))
+        .mb(px(14.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(rgb(theme.active))
+        .bg(rgb(theme.surface))
+        .child(squircle(icon_path, fill, 40.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .line_height(px(21.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.foreground))
+                        .child(title.into()),
+                )
+                .children(lead.map(|lead| {
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(rgb(theme.subtext()))
+                        .child(lead)
+                })),
+        )
+}
+
+/// A clickable macOS drill-down row (`›`) inside a grouped card.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::settings_window) fn nav_row(
+    theme: &Theme,
+    id: impl Into<SharedString>,
+    icon_path: &'static str,
+    fill: u32,
+    title: impl Into<SharedString>,
+    description: Option<String>,
+    summary: Option<String>,
+    last: bool,
+) -> Stateful<Div> {
+    let id = id.into();
+    let title = title.into();
+    let selector = id.clone();
+    div()
+        .id(ElementId::Name(id))
+        .debug_selector(move || selector.to_string())
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .row()
+        .items_center()
+        .gap(px(12.))
+        .min_h(px(44.))
+        .py(px(8.))
+        .when(!last, |row| {
+            row.border_b_1().border_color(rgb(theme.active))
+        })
+        .cursor_pointer()
+        .hover(|row| row.bg(rgb(theme.active)))
+        .child(squircle(icon_path, fill, 24.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(theme.foreground))
+                        .child(title),
+                )
+                .children(description.map(|text| {
+                    div()
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .text_color(rgb(theme.subtext()))
+                        .child(text)
+                })),
+        )
+        .child(
+            div()
+                .row()
+                .items_center()
+                .gap(px(6.))
+                .flex_none()
+                .children(summary.map(|text| {
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(theme.subtext()))
+                        .child(text)
+                }))
+                .child(
+                    svg()
+                        .path("icons/chevron-right.svg")
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(rgb(theme.muted)),
+                ),
+        )
 }
 
 pub(in crate::settings_window) struct Row {
@@ -78,6 +232,8 @@ pub(in crate::settings_window) struct Row {
     controls: Vec<AnyElement>,
     /// The color of a status dot before the title.
     dot: Option<u32>,
+    /// Omits the bottom divider when this row is the last item in a card.
+    last: bool,
 }
 
 pub(in crate::settings_window) fn row(
@@ -94,6 +250,7 @@ pub(in crate::settings_window) fn row(
         disabled: None,
         controls: Vec::new(),
         dot: None,
+        last: false,
     }
 }
 
@@ -120,6 +277,11 @@ impl Row {
     }
     pub(in crate::settings_window) fn control(mut self, control: impl IntoElement) -> Self {
         self.controls.push(control.into_any_element());
+        self
+    }
+    /// Omits the trailing divider for the final row inside a grouped card.
+    pub(in crate::settings_window) fn last(mut self) -> Self {
+        self.last = true;
         self
     }
     /// A switch, named for a screen reader by the row's title.
@@ -171,8 +333,9 @@ impl Row {
             .gap(px(16.))
             .min_h(px(ROW_HEIGHT))
             .py(px(6.))
-            .border_b_1()
-            .border_color(rgb(theme.active))
+            .when(!self.last, |row| {
+                row.border_b_1().border_color(rgb(theme.active))
+            })
             .child(super::search::track_bounds(tracked))
             .child(
                 // Only the text dims: a control a disabled row cannot use is
