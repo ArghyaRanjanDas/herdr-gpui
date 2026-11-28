@@ -220,6 +220,9 @@ end)
         assert!(logged.contains("Make greptile 5/5"), "{logged}");
         assert!(logged.contains("Fix CI: ci / unit"), "{logged}");
         assert_eq!(fixture.store().run_agents(run1).unwrap().len(), 2);
+        // Overlapping prompts to the same pane hand off cleanly so only one live
+        // row remains active for sampler/budget accounting.
+        assert_eq!(fixture.store().agents(true).unwrap().len(), 1);
 
         // Run 2: same review + same commit => 0 new prompts.
         fs::write(&calls, "").unwrap();

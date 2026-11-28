@@ -12,14 +12,16 @@ use crate::{
     github::{self, Issue},
     herdr_core::AgentStart,
     process,
+    runner::start_of_day,
     steps::{Error, Outcome, StepContext, StepResult, note},
     store::AgentRow,
+    usage,
 };
 use discovery::{
     active_issue_branches, git_common_dir, is_herdr_idle, prompt_open_agent, unique_issue_branch,
 };
 use sha2::{Digest, Sha256};
-use sheprd_automation::{AgentMode, Dedupe, IssueSort, PrCondition};
+use sheprd_automation::{AgentMode, Dedupe, IssueSort, PrCondition, report::Tokens};
 use sheprd_chat_protocol::EndpointId;
 use sheprd_core_client::agent::Until;
 use std::{
@@ -169,19 +171,22 @@ pub fn execute_prompt_agent(
 
     let agents = discover_open_agents(context.drive, until)?;
     let found = agents.into_iter().find(|agent| agent.pane == target);
-    let (pane, harness, cwd) = match found {
+    let prompt_at = (context.now)();
+    let (pane, harness, cwd, baseline) = match found {
         Some(agent) => {
-            prompt_open_agent(context.drive, &agent, prompt, idle_only, wait, until)?;
             let cwd = agent
                 .cwd
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let harness = agent.agent.unwrap_or_else(|| "agent".to_owned());
-            (agent.pane, harness, cwd)
+            let harness = agent.agent.clone().unwrap_or_else(|| "agent".to_owned());
+            let baseline =
+                snapshot_pane_tokens(context.drive, &harness, &agent.pane, &cwd, prompt_at);
+            prompt_open_agent(context.drive, &agent, prompt, idle_only, wait, until)?;
+            (agent.pane, harness, cwd, baseline)
         }
         None => {
-            let harness = match context.drive {
+            let (harness, baseline) = match context.drive {
                 Drive::Herdr(herdr) => {
                     herdr.ensure_server()?;
                     let info = herdr.pane_agent(target)?;
@@ -190,18 +195,28 @@ pub fn execute_prompt_agent(
                             pane: target.to_owned(),
                         });
                     }
+                    let harness = info.agent.unwrap_or_else(|| "agent".to_owned());
+                    let baseline = usage::tokens(
+                        &harness,
+                        "",
+                        usage::existing_window(prompt_at),
+                        info.agent_session.as_ref(),
+                        &usage::home_dir(),
+                    );
                     herdr.prompt(target, prompt, wait)?;
-                    info.agent.unwrap_or_else(|| "agent".to_owned())
+                    (harness, baseline)
                 }
                 Drive::HerdrCore(core) => {
                     core.prompt_existing(target, prompt, idle_only, wait.is_some(), until)?;
-                    "agent".to_owned()
+                    ("agent".to_owned(), None)
                 }
             };
-            (target.to_owned(), harness, String::new())
+            (target.to_owned(), harness, String::new(), baseline)
         }
     };
-    record_tracked_agent(context, position, &harness, &pane, &cwd)?;
+    record_existing_agent(
+        context, position, &harness, &pane, &cwd, prompt_at, baseline,
+    )?;
     let line = format!("prompted opened agent {pane}");
     note(log, &line);
     Ok(StepResult {
@@ -286,6 +301,14 @@ pub fn execute_pr_agents(
         context.reserved.set(Some(reservation));
 
         let rendered = expand_pr_prompt(step.prompt, pr);
+        let harness = agent.agent.as_deref().unwrap_or("agent");
+        let cwd = agent
+            .cwd
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let prompt_at = (context.now)();
+        let baseline = snapshot_pane_tokens(context.drive, harness, &agent.pane, &cwd, prompt_at);
         match prompt_open_agent(
             context.drive,
             agent,
@@ -296,13 +319,15 @@ pub fn execute_pr_agents(
         ) {
             Ok(()) => {
                 let agent_pos = synthetic_position(step.position, prompted);
-                let harness = agent.agent.as_deref().unwrap_or("agent");
-                let cwd = agent
-                    .cwd
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                record_tracked_agent(context, agent_pos, harness, &agent.pane, &cwd)?;
+                record_existing_agent(
+                    context,
+                    agent_pos,
+                    harness,
+                    &agent.pane,
+                    &cwd,
+                    prompt_at,
+                    baseline,
+                )?;
                 prompted += 1;
                 last_pane = Some(agent.pane.clone());
                 if let Some(fp) = dedupe_fp.as_deref() {
@@ -574,6 +599,26 @@ fn prompt_tag(prompt: &str) -> String {
     hex
 }
 
+fn snapshot_pane_tokens(
+    drive: &Drive,
+    harness: &str,
+    pane: &str,
+    cwd: &str,
+    now: i64,
+) -> Option<Tokens> {
+    let session = match drive {
+        Drive::Herdr(herdr) => herdr.pane_agent(pane).ok().and_then(|a| a.agent_session),
+        Drive::HerdrCore(_) => None,
+    };
+    usage::tokens(
+        harness,
+        cwd,
+        usage::existing_window(now),
+        session.as_ref(),
+        &usage::home_dir(),
+    )
+}
+
 fn record_tracked_agent(
     context: &StepContext<'_>,
     agent_position: u32,
@@ -593,6 +638,36 @@ fn record_tracked_agent(
         ..AgentRow::default()
     };
     context.store.add_agent(&row)?;
+    drop(context.reserved.take());
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_existing_agent(
+    context: &StepContext<'_>,
+    agent_position: u32,
+    harness: &str,
+    pane: &str,
+    cwd: &str,
+    started_at: i64,
+    baseline: Option<Tokens>,
+) -> Result<(), Error> {
+    let row = AgentRow {
+        run: context.run,
+        position: agent_position,
+        path: context.script_path.to_owned(),
+        harness: harness.to_owned(),
+        pane: pane.to_owned(),
+        cwd: cwd.to_owned(),
+        started_at,
+        terminals: context.drive.terminals(),
+        existing: true,
+        base_tokens: baseline.unwrap_or_default(),
+        ..AgentRow::default()
+    };
+    context
+        .store
+        .track_existing_agent(&row, baseline, start_of_day())?;
     drop(context.reserved.take());
     Ok(())
 }

@@ -24,7 +24,12 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (
         2,
-        "CREATE TABLE IF NOT EXISTS dispatches (
+        "ALTER TABLE agents ADD COLUMN existing INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_input INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_output INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_cache_read INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_cache_write INTEGER NOT NULL DEFAULT 0;
+         CREATE TABLE IF NOT EXISTS dispatches (
              script TEXT NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL,
              fingerprint TEXT NOT NULL, pane TEXT, dispatched_at INTEGER NOT NULL,
              PRIMARY KEY (script, kind, item_key, fingerprint));",
@@ -64,7 +69,11 @@ CREATE TABLE IF NOT EXISTS agents (
     pane TEXT NOT NULL, cwd TEXT NOT NULL, started_at INTEGER NOT NULL, done_at INTEGER,
     input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER,
     cpu_ms INTEGER, peak_memory INTEGER, sampled_at INTEGER,
-    terminals TEXT NOT NULL DEFAULT 'herdr', PRIMARY KEY (run, position));
+    terminals TEXT NOT NULL DEFAULT 'herdr',
+    existing INTEGER NOT NULL DEFAULT 0,
+    base_input INTEGER NOT NULL DEFAULT 0, base_output INTEGER NOT NULL DEFAULT 0,
+    base_cache_read INTEGER NOT NULL DEFAULT 0, base_cache_write INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (run, position));
 CREATE TABLE IF NOT EXISTS agent_days (
     run INTEGER NOT NULL, position INTEGER NOT NULL, day INTEGER NOT NULL,
     input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL,
@@ -485,10 +494,12 @@ impl Store {
     // Agents and their usage
 
     pub fn add_agent(&self, agent: &AgentRow) -> Result<()> {
+        let count = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
         self.connection.execute(
             "INSERT OR REPLACE INTO agents
-                 (run, position, path, harness, pane, cwd, started_at, terminals)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (run, position, path, harness, pane, cwd, started_at, terminals,
+                  existing, base_input, base_output, base_cache_read, base_cache_write)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 agent.run,
                 agent.position,
@@ -497,10 +508,65 @@ impl Store {
                 agent.pane,
                 agent.cwd,
                 agent.started_at,
-                agent.terminals.name()
+                agent.terminals.name(),
+                agent.existing,
+                count(agent.base_tokens.input),
+                count(agent.base_tokens.output),
+                count(agent.base_tokens.cache_read),
+                count(agent.base_tokens.cache_write)
             ],
         )?;
         Ok(())
+    }
+
+    /// Hands off ownership of an already-opened pane to a new agent row inside
+    /// one transaction so pre-existing tokens are excluded and overlapping
+    /// steps targeting the same pane never count the same session twice.
+    pub fn track_existing_agent(
+        &self,
+        agent: &AgentRow,
+        raw_before: Option<Tokens>,
+        day: i64,
+    ) -> Result<()> {
+        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
+        let outcome = (|| -> Result<()> {
+            let mut statement = self.connection.prepare(&format!(
+                "SELECT {} FROM agents WHERE done_at IS NULL AND pane = ?1 AND terminals = ?2",
+                rows::AGENT_COLUMNS
+            ))?;
+            let live: Vec<AgentRow> = statement
+                .query_map(params![agent.pane, agent.terminals.name()], AgentRow::read)?
+                .collect::<rusqlite::Result<_>>()?;
+            drop(statement);
+            for mut prior in live {
+                if let Some(raw) = raw_before {
+                    let delta = crate::usage::subtract_tokens(raw, prior.base_tokens);
+                    prior.tokens = Some(match prior.tokens {
+                        Some(prev) => Tokens {
+                            input: prev.input.max(delta.input),
+                            output: prev.output.max(delta.output),
+                            cache_read: prev.cache_read.max(delta.cache_read),
+                            cache_write: prev.cache_write.max(delta.cache_write),
+                        },
+                        None => delta,
+                    });
+                }
+                prior.sampled_at = Some(agent.started_at);
+                prior.done_at = Some(agent.started_at);
+                self.sample_agent(&prior, day)?;
+            }
+            self.add_agent(agent)
+        })();
+        match outcome {
+            Ok(()) => {
+                self.connection.execute_batch("COMMIT;")?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.connection.execute_batch("ROLLBACK;");
+                Err(error)
+            }
+        }
     }
 
     pub fn agents(&self, live_only: bool) -> Result<Vec<AgentRow>> {
