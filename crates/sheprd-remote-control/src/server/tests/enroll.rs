@@ -3,10 +3,14 @@
 //! socket.
 
 use super::*;
-use crate::control::{
-    DeviceId, Request, Response,
-    hosts::{Enroll, HostRevoke},
+use crate::{
+    control::{
+        DeviceId, Request, Response,
+        hosts::{Enroll, HostRevoke, MAX_ORIGINS},
+    },
+    tls::Names,
 };
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 #[test]
 fn enroll_and_revoke_take_an_optional_state_directory() {
@@ -99,7 +103,7 @@ fn the_daemon_enrolls_a_phone_and_says_where_it_answers() {
     };
     assert_eq!(enrolled.computer, state.computer);
     assert_eq!(enrolled.fingerprint, state.fingerprint);
-    assert_eq!(enrolled.origins, state.origins());
+    assert_eq!(enrolled.origins, ranked(&state));
     let Response::Devices { devices } = control::answer(&state, &stop, Request::Devices) else {
         panic!("no devices");
     };
@@ -120,6 +124,48 @@ fn the_daemon_enrolls_a_phone_and_says_where_it_answers() {
         ),
         Response::Error { .. }
     ));
+}
+
+#[test]
+fn an_enrolment_answer_stays_within_the_origins_sheprd_accepts() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = web::tests::state(dir.path());
+    // A Docker host: dozens of bridge addresses beside its Tailscale one.
+    let tailscale = IpAddr::V6(Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 1));
+    let bridges = (0..40).map(|n| IpAddr::V4(Ipv4Addr::new(172, 18, n, 1)));
+    *state.names.write().unwrap() = Names::new(bridges.chain([tailscale]), Some("studio"));
+    assert!(state.origins().len() > MAX_ORIGINS);
+    let (stop, _) = watch::channel(false);
+    let key = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
+    let public_key = crate::auth::encode(key.verifying_key().to_sec1_point(false).as_bytes());
+    let response = control::answer(
+        &state,
+        &stop,
+        Request::Enroll(Enroll {
+            name: "iPhone".into(),
+            public_key,
+            via: "MacBook Pro".into(),
+            replace: None,
+        }),
+    );
+    let Response::Enrolled(enrolled) = response else {
+        panic!("not enrolled: {response:?}");
+    };
+    assert!(enrolled.valid(), "{} origins", enrolled.origins.len());
+    assert_eq!(enrolled.origins.len(), MAX_ORIGINS);
+    // The best-ranked origin is kept.
+    assert_eq!(
+        enrolled.origins[0],
+        format!("https://[{tailscale}]:{}", state.port)
+    );
+    assert_eq!(enrolled.origins, ranked(&state)[..MAX_ORIGINS]);
+}
+
+/// Every origin `state` serves, best first, as a QR offers them.
+fn ranked(state: &State) -> Vec<String> {
+    let mut origins = state.origins();
+    addresses::current(&mut origins);
+    origins
 }
 
 #[test]

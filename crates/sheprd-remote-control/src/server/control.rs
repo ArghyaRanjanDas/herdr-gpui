@@ -301,11 +301,19 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         }),
         Request::HostRevoked(revoke) => state.auth().host_revoked(&revoke).map(|()| Response::Done),
         Request::Enroll(enroll) => state.auth().enroll(&enroll, now).map(|device| {
+            // Sheprd refuses an answer naming more than `MAX_ORIGINS`
+            // (`Enrolled::valid`), which a host with many Docker bridges
+            // exceeds. Ranked as for a QR (Tailscale, the LAN, then
+            // bridges), so the origins left out are the ones a phone is
+            // least likely to reach.
+            let mut origins = state.origins();
+            super::addresses::current(&mut origins);
+            origins.truncate(control::hosts::MAX_ORIGINS);
             Response::Enrolled(control::hosts::Enrolled {
                 device,
                 computer: state.computer.clone(),
                 fingerprint: state.fingerprint.clone(),
-                origins: state.origins(),
+                origins,
             })
         }),
         Request::HostRelays => Ok(Response::HostRelays {
