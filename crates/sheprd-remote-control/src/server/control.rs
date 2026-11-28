@@ -444,6 +444,24 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             stop.send_replace(true);
             return Response::Done;
         }
+        Request::BrowserTabs { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid browser tabs".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            if state.browser_tabs.borrow().as_ref() != &snapshot {
+                state.browser_tabs.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
         Request::PullRequests { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {

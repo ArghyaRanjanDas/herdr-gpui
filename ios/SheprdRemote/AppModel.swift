@@ -17,6 +17,8 @@ enum Route: Codable, Hashable {
     case term(PaneKey, title: String)
     case workspace(WorkspaceKey)
     case changes(WorkspaceKey)
+    /// A browser tab the computer serves (`ServedBrowserScreen`).
+    case browser(BrowserKey, title: String)
 
     /// Whether this opens the same tab as `other`, whatever either's title:
     /// a renamed chat, or a tab opened before its name arrived, is still it.
@@ -24,6 +26,7 @@ enum Route: Codable, Hashable {
         switch (self, other) {
         case let (.chat(one, _), .chat(two, _)), let (.term(one, _), .term(two, _)): one == two
         case let (.workspace(one), .workspace(two)), let (.changes(one), .changes(two)): one == two
+        case let (.browser(one, _), .browser(two, _)): one == two
         default: false
         }
     }

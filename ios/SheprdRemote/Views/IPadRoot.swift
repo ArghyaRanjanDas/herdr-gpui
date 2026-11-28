@@ -153,6 +153,8 @@ struct IPadRoot: View {
             NavigationStack { WorkspaceScreen(key: key).withRoutes() }.id(key)
         case let .changes(key)?:
             NavigationStack { ChangesScreen(key: key).withRoutes() }.id(key)
+        case let .browser(key, title)?:
+            NavigationStack { ServedBrowserScreen(key: key, title: title) }.id(key)
         case nil:
             ContentUnavailableView("Pick a chat", systemImage: "bubble.left.and.text.bubble.right",
                                    description: Text("What needs you is at the top of the list."))

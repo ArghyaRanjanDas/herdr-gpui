@@ -1,0 +1,155 @@
+import Foundation
+
+extension Home {
+    /// A browser tab the desktop has open in a workspace
+    /// (`crates/sheprd-remote-control/src/native/model.rs`).
+    public struct Browser: Codable, Hashable, Sendable, Identifiable {
+        public var tab: String
+        public var title: String
+        public var kind: Kind
+        /// The desktop's address for a web page, shown, or opened as is
+        /// when the computer does not serve it; files leave it out.
+        public var url: String?
+        /// Where the computer serves the tab, a path and query beginning
+        /// with `/`: always for a file, for a web page only when the
+        /// computer proxies it (a localhost dev server).
+        public var start: String?
+
+        public var id: String { tab }
+
+        public init(tab: String, title: String, kind: Kind, url: String? = nil, start: String? = nil) {
+            self.tab = tab
+            self.title = title
+            self.kind = kind
+            self.url = url
+            self.start = start
+        }
+
+        public enum Kind: String, Codable, Hashable, Sendable {
+            case file, web, other
+
+            public init(from decoder: Decoder) throws {
+                self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+            }
+        }
+
+        /// The computer serves it, so the phone shows it through the computer.
+        public var served: Bool { start != nil }
+
+        /// A public page the phone opens itself.
+        public var publicURL: URL? {
+            guard start == nil, let url, let parsed = URL(string: url),
+                  BrowserNavigation.webSchemes.contains(parsed.scheme?.lowercased() ?? "") else { return nil }
+            return parsed
+        }
+
+        /// What a row says under the title: the page's host, or the file's name.
+        public var subtitle: String? {
+            if kind == .file, let start {
+                let path = start.split(separator: "?", maxSplits: 1).first.map(String.init) ?? start
+                let name = path.split(separator: "/").last.map(String.init) ?? path
+                return name.removingPercentEncoding ?? name
+            }
+            guard let url, let parsed = URL(string: url) else { return url }
+            guard let host = parsed.host() else { return url }
+            return parsed.port.map { "\(host):\($0)" } ?? host
+        }
+    }
+}
+
+/// How the phone addresses a tab the computer serves: each tab is its own
+/// origin, `sheprd-tab://<host>/…`, so pages of two tabs share nothing and
+/// a page's relative links stay in its tab. The computer serves the same
+/// paths under `/api/v2/browser/{tab}/page`.
+public enum BrowserTabURL {
+    public static let scheme = "sheprd-tab"
+
+    /// The host naming `tab`: its bytes in hex, as a tab id need not be a
+    /// valid host name.
+    public static func host(of tab: String) -> String {
+        "tab-" + tab.utf8.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The tab a host names, if it names one.
+    public static func tab(ofHost host: String) -> String? {
+        let lower = host.lowercased()
+        guard lower.hasPrefix("tab-") else { return nil }
+        let hex = Array(lower.dropFirst(4))
+        guard !hex.isEmpty, hex.count.isMultiple(of: 2) else { return nil }
+        var bytes: [UInt8] = []
+        for index in stride(from: 0, to: hex.count, by: 2) {
+            guard let byte = UInt8(String(hex[index...index + 1]), radix: 16) else { return nil }
+            bytes.append(byte)
+        }
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
+    /// The page `start` of `tab`, as the viewer loads it.
+    public static func page(tab: String, start: String) -> URL? {
+        let path = start.hasPrefix("/") ? start : "/" + start
+        return URL(string: "\(scheme)://\(host(of: tab))\(path)")
+    }
+
+    /// The prefix the computer serves `tab` under.
+    public static func prefix(tab: String) -> String {
+        let segment = tab.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? tab
+        return "/api/v2/browser/\(segment)/page"
+    }
+
+    /// The computer's path for a page's request: `nil` for anything but
+    /// this scheme.
+    public static func computerPath(for url: URL) -> String? {
+        guard url.scheme?.lowercased() == scheme, let host = url.host(), let tab = tab(ofHost: host) else { return nil }
+        var path = url.path(percentEncoded: true)
+        if path.isEmpty { path = "/" }
+        if let query = url.query(percentEncoded: true) { path += "?" + query }
+        return prefix(tab: tab) + path
+    }
+
+    /// Where a redirect from the computer leads, read against the page that
+    /// asked: a path in the same tab, or another site's address. A
+    /// `Location` naming the computer's own prefix maps back into the tab.
+    public static func redirect(_ location: String, from asking: URL) -> URL? {
+        guard let resolved = URL(string: location, relativeTo: asking)?.absoluteURL else { return nil }
+        guard resolved.scheme?.lowercased() == scheme, let host = resolved.host(), let tab = tab(ofHost: host) else {
+            return resolved
+        }
+        let prefix = prefix(tab: tab)
+        let path = resolved.path(percentEncoded: true)
+        guard path.hasPrefix(prefix) else { return resolved }
+        var rest = String(path.dropFirst(prefix.count))
+        if !rest.hasPrefix("/") { rest = "/" + rest }
+        if let query = resolved.query(percentEncoded: true) { rest += "?" + query }
+        return page(tab: tab, start: rest)
+    }
+
+    /// The request headers a page may send on to the computer. Everything
+    /// else stays behind: the computer authenticates by the phone's bearer
+    /// alone, and its CORS check refuses an `Origin` it does not know.
+    public static let forwardedHeaders: Set<String> = [
+        "accept", "accept-language", "content-type", "range", "if-range",
+        "if-none-match", "if-modified-since", "cache-control",
+    ]
+
+    /// The response headers worth handing WebKit: the body arrives decoded
+    /// and in full, so its encoding and length go, and cookies stay out of
+    /// a page the phone does not keep.
+    public static func responseHeaders(_ headers: [String: String]) -> [String: String] {
+        let dropped: Set<String> = ["content-encoding", "content-length", "transfer-encoding", "set-cookie", "connection", "location"]
+        return headers.filter { !dropped.contains($0.key.lowercased()) }
+    }
+
+    /// A page that moves its frame to `target`, which WebKit then asks for
+    /// as a navigation: a scheme handler's own redirects do not move the
+    /// page, so its relative links would resolve against the old address.
+    public static func redirectPage(to target: URL) -> Data {
+        let quoted = (try? JSONEncoder().encode(target.absoluteString)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        let attribute = target.absoluteString
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+        // `</` cannot end the script: JSON escapes `/` only optionally.
+        let script = quoted.replacingOccurrences(of: "</", with: "<\\/")
+        return Data("<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=\(attribute)\"><script>location.replace(\(script))</script>".utf8)
+    }
+}

@@ -2,6 +2,7 @@ use super::*;
 use serde_json::json;
 
 mod addresses;
+mod browser_tabs;
 mod changes;
 mod fleet;
 mod github;

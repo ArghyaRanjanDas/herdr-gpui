@@ -30,6 +30,7 @@ server = [
     "dep:mdns-sd",
     "dep:sheprd-backend",
     "dep:sheprd-session",
+    "dep:percent-encoding",
     "dep:pulldown-cmark",
     "dep:quinn",
     "dep:rcgen",
@@ -105,6 +106,8 @@ if-addrs       = { optional = true, workspace = true }
 maud           = { optional = true, workspace = true }
 # Advertises the daemon over Bonjour so phones nearby find it to pair.
 mdns-sd        = { optional = true, workspace = true }
+# Paths of the files a phone asks a browser tab for.
+percent-encoding = { optional = true, workspace = true }
 pulldown-cmark = { optional = true, workspace = true }
 # The relay connection a desktop's claim and `relay-connect` dial over.
 quinn          = { optional = true, workspace = true }
