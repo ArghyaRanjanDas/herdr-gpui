@@ -168,6 +168,7 @@ chat-rail-changed = 更改
 chat-rail-pull-requests = 拉取请求
 chat-rail-subagents = 子智能体
 chat-rail-shells = Shell
+chat-rail-tasks = 任务
 chat-rail-monitors = 监视器
 chat-rail-running = { $count } 项运行中
 chat-rail-ended = { $count } 项已结束
@@ -176,7 +177,7 @@ chat-rail-files = { $count } 个文件
 chat-plan-progress = 计划 { $done }/{ $total }
 
 chat-running-subagents = { $count } 个子智能体
-chat-running-shells = { $count } 个后台 Shell
+chat-running-shells = { $count } 个 Shell
 chat-running-monitors = { $count } 个监视器
 chat-running-tasks = { $count } 项任务
 chat-running-still = 仍在运行：{ $summary }

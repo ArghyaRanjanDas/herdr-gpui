@@ -120,19 +120,21 @@ fn switching_agents_keeps_the_listed_pull_requests() {
 
 #[test]
 fn a_command_of_several_lines_is_read_from_the_calls_input() {
-    let mut harness = ready();
-    let command = "cd repo\ngit status\ngh pr merge 7 --repo o/r";
-    harness.update(json!({
-        "sessionUpdate": "tool_call", "toolCallId": "merge",
-        "title": crate::harness::out::command_title(command), "kind": "execute",
-        "status": "in_progress", "rawInput": {"command": command},
-    }));
-    harness.update(json!({
-        "sessionUpdate": "tool_call_update", "toolCallId": "merge", "status": "completed",
-    }));
-    let pulls = &harness.transcript().pull_requests;
-    assert_eq!(pulls.len(), 1, "the title shows only `cd repo`");
-    assert_eq!(pulls[0].actions, [PullRequestAction::Merged]);
+    for field in ["command", "CommandLine", "cmd"] {
+        let mut harness = ready();
+        let command = "cd repo\ngit status\ngh pr merge 7 --repo o/r";
+        harness.update(json!({
+            "sessionUpdate": "tool_call", "toolCallId": "merge",
+            "title": crate::harness::out::command_title(command), "kind": "execute",
+            "status": "in_progress", "rawInput": {(field): command},
+        }));
+        harness.update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "merge", "status": "completed",
+        }));
+        let pulls = &harness.transcript().pull_requests;
+        assert_eq!(pulls.len(), 1, "the title shows only `cd repo`");
+        assert_eq!(pulls[0].actions, [PullRequestAction::Merged]);
+    }
 }
 
 fn push_call(harness: &mut Harness, call: &str) {

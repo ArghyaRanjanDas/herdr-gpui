@@ -49,6 +49,7 @@ fn each_kind_of_work_gets_its_section_and_the_row_opens_no_table(cx: &mut TestAp
         activity("agent", ActivityKind::Subagent, false),
         activity("shell", ActivityKind::Shell, false),
         activity("watch", ActivityKind::Monitor, false),
+        activity("workflow", ActivityKind::Other, false),
     ];
     let _stream = attach_with(&view, &program, snapshot(work, false), cx);
     assert!(cx.debug_bounds("chat-rail").is_some());
@@ -56,6 +57,7 @@ fn each_kind_of_work_gets_its_section_and_the_row_opens_no_table(cx: &mut TestAp
         "chat-rail-section-0",
         "chat-rail-section-1",
         "chat-rail-section-2",
+        "chat-rail-section-6",
     ] {
         assert!(cx.debug_bounds(section).is_some(), "{section}");
     }

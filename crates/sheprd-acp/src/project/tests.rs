@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 
 mod activities;
+mod call_activity;
 mod direct_subagents;
 mod edits;
 mod images;

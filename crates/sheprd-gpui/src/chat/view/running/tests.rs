@@ -51,10 +51,7 @@ fn the_summary_counts_what_runs_by_kind() {
         5_000,
     )
     .unwrap();
-    assert_eq!(
-        plain(&running.summary),
-        "2 sub-agents \u{b7} 1 background shell"
-    );
+    assert_eq!(plain(&running.summary), "2 sub-agents \u{b7} 1 shell");
     let one = Running::of(
         &transcript(vec![
             activity("a", ActivityKind::Shell, ActivityState::Running, 0),
@@ -63,7 +60,7 @@ fn the_summary_counts_what_runs_by_kind() {
         0,
     )
     .unwrap();
-    assert_eq!(plain(&one.summary), "1 background shell \u{b7} 1 task");
+    assert_eq!(plain(&one.summary), "1 shell \u{b7} 1 task");
 }
 
 #[core::prelude::v1::test]

@@ -305,3 +305,35 @@ fn a_hidden_call_that_turns_out_otherwise_shows_as_a_card() {
         "an update that changes nothing about it"
     );
 }
+
+#[test]
+fn provider_checklists_populate_the_plan_with_native_labels_and_status() {
+    for (name, input) in [
+        (
+            "update_steps",
+            json!({"steps":[{"title":"Ship", "status":"done"}]}),
+        ),
+        (
+            "write_todos",
+            json!({"todos":[{"text":"Ship", "status":"completed"}]}),
+        ),
+        (
+            "SetTodoList",
+            json!({"todos":[{"title":"Ship", "status":"done"}]}),
+        ),
+        (
+            "update_plan",
+            json!({"plan":[{"step":"Ship", "status":"completed"}]}),
+        ),
+    ] {
+        let (mut p, mut t) = (Projector::default(), Transcript::default());
+        apply(
+            &mut p,
+            &mut t,
+            json!({"sessionUpdate":"tool_call", "toolCallId":"t", "name":name,
+            "title":"Update", "kind":"other", "status":"in_progress", "rawInput":input}),
+        );
+        assert_eq!(shown(&t), [("Ship", PlanStatus::Completed)], "{name}");
+        assert!(t.entries.is_empty());
+    }
+}
