@@ -10,7 +10,10 @@ use crate::{
         ErrorCode,
         protocol::{
             Request, Response,
-            tabs::{MachineImageInfo, MachineInfo, Reply, TabInfo, TabOp},
+            tabs::{
+                AgentStatus, CloseFinishedSummary, MachineImageInfo, MachineInfo, Reply, TabInfo,
+                TabOp,
+            },
         },
     },
 };
@@ -22,6 +25,16 @@ fn rejected(code: ErrorCode, message: impl Into<String>) -> crate::Error {
         message: message.into(),
     }
     .into()
+}
+
+fn agent_status_name(status: AgentStatus) -> &'static str {
+    match status {
+        AgentStatus::Idle => "idle",
+        AgentStatus::Working => "working",
+        AgentStatus::Blocked => "blocked",
+        AgentStatus::Done => "done",
+        AgentStatus::Unknown => "unknown",
+    }
 }
 
 /// One line per tab: its ID, kind, title, what it shows, and where.
@@ -36,35 +49,141 @@ fn describe(tabs: &[TabInfo]) -> String {
         if let Some(pane) = &tab.opened_by {
             let _ = write!(text, ", opened by {pane}");
         }
+        if tab.caller {
+            text.push_str(", caller");
+        }
+        if tab.mirror {
+            text.push_str(", mirror");
+        }
+        if !tab.panes.is_empty() {
+            text.push_str(", panes: ");
+            for (index, pane) in tab.panes.iter().enumerate() {
+                if index > 0 {
+                    text.push_str(", ");
+                }
+                let _ = write!(
+                    text,
+                    "{}={}/{}",
+                    pane.id,
+                    agent_status_name(pane.agent_status),
+                    pane.lifecycle.name()
+                );
+                if let Some(agent) = &pane.agent {
+                    let _ = write!(text, " [{agent}]");
+                }
+            }
+        }
+        if let Some(eligibility) = &tab.close_finished {
+            if eligibility.eligible {
+                text.push_str(", close-finished: eligible");
+            } else if let Some(reason) = eligibility.reason {
+                let _ = write!(text, ", close-finished: {}", reason.name());
+            }
+        }
         let _ = writeln!(text, ")");
     }
     text.trim_end().to_owned()
 }
 
-pub(super) fn list(pages: bool, context: &Context) -> crate::Result<Output> {
-    match context.call(Request::Tab, TabOp::List { pages })? {
-        Response::Tab {
-            reply: Reply::Tabs { tabs },
-        } => {
-            if tabs.is_empty() {
-                let text = if pages {
-                    "No page tabs are open"
-                } else {
-                    "No app tabs are open"
-                };
-                return Output::data(text, &tabs);
-            }
-            Output::data(describe(&tabs), &tabs)
+fn describe_close_finished(summary: &CloseFinishedSummary) -> String {
+    let mut text = String::new();
+    if summary.dry_run {
+        let _ = writeln!(
+            text,
+            "Dry run: would close {} finished tab(s), skip {} tab(s) in workspace {}",
+            summary.closed.len(),
+            summary.skipped.len(),
+            summary.workspace
+        );
+    } else if summary.closed.is_empty() {
+        let _ = writeln!(
+            text,
+            "No finished tabs closed ({} skipped) in workspace {}",
+            summary.skipped.len(),
+            summary.workspace
+        );
+    } else {
+        let _ = writeln!(
+            text,
+            "Closed {} finished tab(s), skipped {} tab(s) in workspace {}",
+            summary.closed.len(),
+            summary.skipped.len(),
+            summary.workspace
+        );
+    }
+    let verb = if summary.dry_run {
+        "would close"
+    } else {
+        "closed"
+    };
+    for tab in &summary.closed {
+        let _ = write!(text, "  {verb}\t{}\t{}", tab.id, tab.title);
+        if !tab.panes.is_empty() {
+            let _ = write!(text, "\t[{}]", tab.panes.join(","));
         }
+        text.push('\n');
+    }
+    for tab in &summary.skipped {
+        let _ = write!(text, "  skipped\t{}", tab.id);
+        if let Some(title) = &tab.title {
+            let _ = write!(text, "\t{title}");
+        }
+        let _ = writeln!(text, "\t{}\t{}", tab.reason.name(), tab.detail);
+    }
+    if summary.omitted > 0 {
+        let _ = writeln!(text, "  ({} more entries omitted)", summary.omitted);
+    }
+    text.trim_end().to_owned()
+}
+
+pub(super) fn list(pages: bool, context: &Context) -> crate::Result<Output> {
+    list_tabs(pages, false, context)
+}
+
+fn list_tabs(pages: bool, workspace: bool, context: &Context) -> crate::Result<Output> {
+    match context.call(Request::Tab, TabOp::List { pages, workspace })? {
+        Response::Tab {
+            reply: Reply::Tabs { tabs, omitted },
+        } => {
+            let mut text = if tabs.is_empty() {
+                if pages {
+                    "No page tabs are open".to_owned()
+                } else if workspace {
+                    "No tabs are open in this workspace".to_owned()
+                } else {
+                    "No app tabs are open".to_owned()
+                }
+            } else {
+                describe(&tabs)
+            };
+            if omitted > 0 {
+                let _ = write!(text, "\n({omitted} more tabs omitted)");
+            }
+            Output::data(text, &tabs)
+        }
+        response => Err(unexpected(response)),
+    }
+}
+
+fn close_finished(
+    ids: Option<Vec<u64>>,
+    dry_run: bool,
+    context: &Context,
+) -> crate::Result<Output> {
+    match context.call(Request::Tab, TabOp::CloseFinished { ids, dry_run })? {
+        Response::Tab {
+            reply: Reply::ClosedFinished(summary),
+        } => Output::data(describe_close_finished(&summary), &summary),
         response => Err(unexpected(response)),
     }
 }
 
 pub(super) fn tab(command: TabCommand, context: &Context) -> crate::Result<Output> {
     match command {
-        TabCommand::List => list(false, context),
+        TabCommand::List { workspace } => list_tabs(false, workspace, context),
         TabCommand::Focus { id } => context.act(Request::Tab, TabOp::Focus { id }),
         TabCommand::Close { id } => context.act(Request::Tab, TabOp::Close { id }),
+        TabCommand::CloseFinished { ids, dry_run } => close_finished(ids, dry_run, context),
     }
 }
 

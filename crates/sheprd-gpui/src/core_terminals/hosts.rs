@@ -169,6 +169,41 @@ impl CoreTerminals {
             .unwrap_or_default()
     }
 
+    /// Live panes and observer flag of `tab`, when this window holds it.
+    pub(crate) fn tab_layout(&self, tab: TabId) -> Option<(&super::panes::Panes, bool)> {
+        self.tabs
+            .get(&tab)
+            .map(|shown| (&shown.panes, shown.observe))
+    }
+
+    /// Whether any pane of `tab` currently holds keyboard focus in `window`.
+    pub(crate) fn tab_holds_focus(&self, tab: TabId, window: &Window, cx: &gpui::App) -> bool {
+        self.views.iter().any(|((shown, _), view)| {
+            *shown == tab && view.read(cx).focus_handle().contains_focused(window, cx)
+        })
+    }
+
+    /// Saved deferred focus target, so background tab closes can preserve it.
+    pub(crate) fn focus_wanted(&self) -> Option<TabId> {
+        self.focus_wanted
+    }
+
+    /// Restores a previously captured deferred focus target.
+    pub(crate) fn set_focus_wanted(&mut self, tab: Option<TabId>) {
+        self.focus_wanted = tab;
+    }
+
+    /// Applies a fresh authoritative core terminal listing for `host`.
+    pub(crate) fn apply_core_list(
+        &mut self,
+        host: &Host,
+        list: Vec<TerminalInfo>,
+        read_at: Instant,
+    ) -> bool {
+        self.infos_of_mut(host)
+            .is_some_and(|infos| infos.apply_core_list(list, read_at))
+    }
+
     /// The tabs of the kept workspace `workspace` on `scope`'s host that
     /// this window has shown.
     pub(crate) fn workspace_tabs(&self, scope: &Scope, workspace: &str) -> Vec<TabId> {
@@ -274,6 +309,19 @@ impl CoreTerminals {
         let panes = super::panes::Panes::single(terminal);
         self.tabs
             .insert(tab, super::TabPanes::new(host, panes, false));
+    }
+
+    /// Shows a multi-pane layout of `host`'s core in `tab` for tests.
+    #[cfg(test)]
+    pub(crate) fn show_panes_on_host_for_test(
+        &mut self,
+        tab: TabId,
+        host: Host,
+        panes: super::panes::Panes,
+        observe: bool,
+    ) {
+        self.tabs
+            .insert(tab, super::TabPanes::new(host, panes, observe));
     }
 
     /// A terminal for `purpose` on `host` that started as `outcome` says,

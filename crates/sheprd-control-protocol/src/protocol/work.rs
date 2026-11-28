@@ -40,6 +40,16 @@ pub enum WorkOp {
     Teleport { host: String },
     /// Open the fan-out dialog with this prompt and these agents.
     FanOut(FanOutRequest),
+    /// Read-only listing of tabs strictly in the caller's workspace and host.
+    Tabs {},
+    /// Close only Herdr 2 terminal tabs in the caller's workspace and host
+    /// proven definitively finished by authoritative lifecycle state.
+    CloseFinishedTabs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ids: Option<Vec<u64>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

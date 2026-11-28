@@ -12,6 +12,7 @@ import unicodedata
 
 MAX_REQUEST = 4096
 MAX_REPLY = 16384
+MAX_TAB_IDS = 64
 EXIT = {"usage": 2, "invalid_url": 2, "not_found": 5, "workspace_not_found": 5,
         "no_window": 5, "window_busy": 6, "busy": 6, "tab_limit": 6,
         "timeout": 7, "unsupported": 8}
@@ -96,14 +97,107 @@ def parse(arguments):
             raise ValueError("Give a fan-out prompt")
         operation = {"op": "fan_out", "prompt": " ".join(words), "agents": agents}
         args = []
+    elif family == "tab":
+        verb = args.pop(0) if args else "list"
+        if verb == "list":
+            args = [arg for arg in args if arg != "--workspace"]
+            operation = {"op": "tabs"}
+        elif verb == "close-finished":
+            ids, dry_run = [], False
+            for arg in args:
+                if arg == "--dry-run":
+                    dry_run = True
+                elif arg.startswith("-"):
+                    raise ValueError("Unknown option: " + arg)
+                else:
+                    if not arg.isascii() or not arg.isdigit() or int(arg) > 2**64 - 1:
+                        raise ValueError("Invalid tab ID: " + arg)
+                    ids.append(int(arg))
+                    if len(ids) > MAX_TAB_IDS:
+                        raise ValueError(f"At most {MAX_TAB_IDS} tab IDs may be given at once")
+            operation = {"op": "close_finished_tabs", "ids": ids or None, "dry_run": dry_run}
+            args = []
+        elif verb in ("focus", "close"):
+            raise Unsupported("Arbitrary tab focus/close is not available through the remote shim; use tab list or tab close-finished")
+        else:
+            raise ValueError("Use tab [list] or tab close-finished [ID...] [--dry-run]")
     else:
-        raise ValueError("Remote work supports notes, worktree, scripts setup/run, checkpoint restore, teleport --to, and fan-out")
+        raise ValueError("Remote work supports tab, notes, worktree, scripts setup/run, checkpoint restore, teleport --to, and fan-out")
     if args:
         raise ValueError("Unexpected arguments: " + " ".join(args))
     request = json.dumps({"version": 1, "window": window, "operation": operation}, ensure_ascii=False)
     if len(request.encode()) > MAX_REQUEST:
         raise ValueError("Remote work request exceeds 4096 bytes")
     return request, as_json
+
+
+def format_tabs(tabs, omitted):
+    if not tabs:
+        text = "No tabs in this workspace"
+    else:
+        lines = []
+        for tab in tabs:
+            line = f"{tab['id']}\t{tab['kind']}\t{tab['title']}"
+            if tab.get("location"):
+                line += f"\t{tab['location']}"
+            details = [f"workspace {tab['workspace']}"]
+            if tab.get("opened_by"):
+                details.append(f"opened by {tab['opened_by']}")
+            if tab.get("caller"):
+                details.append("caller")
+            if tab.get("mirror"):
+                details.append("mirror")
+            panes = tab.get("panes") or []
+            if panes:
+                parts = []
+                for pane in panes:
+                    item = f"{pane['id']}={pane['agent_status']}/{pane['lifecycle']}"
+                    if pane.get("agent"):
+                        item += f" [{pane['agent']}]"
+                    parts.append(item)
+                details.append("panes: " + ", ".join(parts))
+            elig = tab.get("close_finished")
+            if isinstance(elig, dict):
+                if elig.get("eligible"):
+                    details.append("close-finished: eligible")
+                elif elig.get("reason"):
+                    details.append(f"close-finished: {elig['reason']}")
+            line += "\t(" + ", ".join(details) + ")"
+            lines.append(line)
+        text = "\n".join(lines)
+    if omitted:
+        text += f"\n({omitted} more tabs omitted)"
+    return text
+
+
+def format_close_finished(summary):
+    closed = summary.get("closed") or []
+    skipped = summary.get("skipped") or []
+    dry_run = bool(summary.get("dry_run"))
+    workspace = summary.get("workspace", "")
+    if dry_run:
+        lines = [f"Dry run: would close {len(closed)} finished tab(s), skip {len(skipped)} tab(s) in workspace {workspace}"]
+    elif not closed:
+        lines = [f"No finished tabs closed ({len(skipped)} skipped) in workspace {workspace}"]
+    else:
+        lines = [f"Closed {len(closed)} finished tab(s), skipped {len(skipped)} tab(s) in workspace {workspace}"]
+    verb = "would close" if dry_run else "closed"
+    for tab in closed:
+        line = f"  {verb}\t{tab['id']}\t{tab['title']}"
+        panes = tab.get("panes") or []
+        if panes:
+            line += f"\t[{','.join(panes)}]"
+        lines.append(line)
+    for tab in skipped:
+        line = f"  skipped\t{tab['id']}"
+        if tab.get("title") is not None:
+            line += f"\t{tab['title']}"
+        line += f"\t{tab['reason']}\t{tab['detail']}"
+        lines.append(line)
+    omitted = summary.get("omitted", 0)
+    if omitted:
+        lines.append(f"  ({omitted} more entries omitted)")
+    return "\n".join(lines)
 
 
 def output(response, as_json):
@@ -120,6 +214,18 @@ def output(response, as_json):
     if status == "done":
         result = {"message": response["message"]}
         text = response["message"]
+    elif status == "tab":
+        reply = response["reply"]
+        kind = reply["kind"]
+        if kind == "tabs":
+            omitted = reply.get("omitted", 0)
+            result = {"tabs": reply["tabs"], "omitted": omitted}
+            text = format_tabs(reply["tabs"], omitted)
+        elif kind == "closed_finished":
+            result = {key: value for key, value in reply.items() if key != "kind"}
+            text = format_close_finished(result)
+        else:
+            raise ValueError("Unexpected tab reply")
     elif status == "work":
         reply = response["reply"]
         kind = reply["kind"]
@@ -152,10 +258,12 @@ def output(response, as_json):
 
 def run(arguments):
     if "--help" in arguments or "-h" in arguments:
-        print("""Remote Herdr 2 work commands [--json] [--window ID]:
+        print("""Remote Herdr 2 work and tab commands [--json] [--window ID]:
+  tab [list]                                   (scoped to this workspace and host)
+  tab close-finished [ID...] [--dry-run]       (closes only definitively finished tabs)
   worktree [status|mute|unmute|list|create [BRANCH]|open|delete]
-  notes [list|get|set TEXT|clear]   (list is restricted to this host)
-  scripts setup|run              (unseen scripts ask in Sheprd)
+  notes [list|get|set TEXT|clear]              (list is restricted to this host)
+  scripts setup|run                            (unseen scripts ask in Sheprd)
   checkpoint restore [ID]
   teleport --to HOST
   fan-out PROMPT [--agent KIND[:COUNT]]...

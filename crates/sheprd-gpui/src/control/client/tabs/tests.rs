@@ -16,6 +16,10 @@ fn tabs_are_listed_one_per_line() {
             workspace: "w_1".into(),
             host: "local:/tmp/herdr.sock".into(),
             opened_by: Some("w_1:p2".into()),
+            caller: false,
+            mirror: false,
+            panes: Vec::new(),
+            close_finished: None,
         },
         TabInfo {
             id: 4,
@@ -25,6 +29,10 @@ fn tabs_are_listed_one_per_line() {
             workspace: "w_2".into(),
             host: "local:/tmp/herdr.sock".into(),
             opened_by: None,
+            caller: false,
+            mirror: false,
+            panes: Vec::new(),
+            close_finished: None,
         },
     ];
     assert_eq!(
@@ -87,4 +95,69 @@ fn opened_tabs_say_where() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn close_finished_summary_and_enriched_tab_list_format_cleanly() {
+    use crate::control::protocol::tabs::{
+        CloseFinishedSummary, ClosedTab, PaneLifecycle, SkipReason, SkippedTab,
+        TabCloseEligibility, TabPaneInfo,
+    };
+    let tabs = [TabInfo {
+        id: 5,
+        kind: TabKind::CoreTerminal,
+        title: "Agent".into(),
+        location: Some("t2".into()),
+        workspace: "kept-1".into(),
+        host: "ssh:box".into(),
+        opened_by: None,
+        caller: false,
+        mirror: false,
+        panes: vec![TabPaneInfo {
+            id: "t2".into(),
+            caller: false,
+            agent: Some("claude".into()),
+            agent_status: AgentStatus::Done,
+            lifecycle: PaneLifecycle::Running,
+            exit_code: None,
+        }],
+        close_finished: Some(TabCloseEligibility {
+            eligible: true,
+            reason: None,
+        }),
+    }];
+    assert_eq!(
+        describe(&tabs),
+        "5\tcore_terminal\tAgent\tt2\t(workspace kept-1, panes: t2=done/running [claude], close-finished: eligible)"
+    );
+    let summary = CloseFinishedSummary {
+        workspace: "kept-1".into(),
+        host: "ssh:box".into(),
+        dry_run: false,
+        closed: vec![ClosedTab {
+            id: 5,
+            title: "Agent".into(),
+            panes: vec!["t2".into()],
+        }],
+        skipped: vec![
+            SkippedTab {
+                id: 4,
+                title: Some("Caller".into()),
+                reason: SkipReason::CallerTab,
+                detail: SkipReason::CallerTab.message().into(),
+            },
+            SkippedTab {
+                id: 99,
+                title: None,
+                reason: SkipReason::NotInWorkspace,
+                detail: SkipReason::NotInWorkspace.message().into(),
+            },
+        ],
+        omitted: 0,
+    };
+    let text = describe_close_finished(&summary);
+    assert!(text.contains("Closed 1 finished tab(s), skipped 2 tab(s) in workspace kept-1"));
+    assert!(text.contains("closed\t5\tAgent\t[t2]"));
+    assert!(text.contains("skipped\t4\tCaller\tcaller_tab"));
+    assert!(text.contains("skipped\t99\tnot_in_workspace"));
 }

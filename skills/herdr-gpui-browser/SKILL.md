@@ -326,13 +326,19 @@ are returned (WSL maps the saved artifact). If transfer is unavailable or fails,
 the app warns and returns textual notes without unreadable local paths. SSH/cloud
 screenshot transfer currently requires a Linux or macOS desktop client.
 
-The remote Herdr 2 shim also supports `worktree status|mute|unmute|list`,
+The remote Herdr 2 shim also supports `tab [list]`,
+`tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list`,
 `worktree create [BRANCH]`, `worktree open|delete`, `notes list|get|set|clear`,
 `scripts setup|run`, `checkpoint restore [ID]`, `teleport --to HOST`, and
 `fan-out PROMPT [--agent KIND[:N]]...`. These require Python 3 and a driving
 tab in a connected window. `--window ID` must name a window holding that
 terminal on that host; dialogs require its host selected and retain normal
-confirmation/trust. Remote `notes list` lists only that host's notes.
+confirmation/trust. Remote `tab list` and `tab close-finished` are strictly
+scoped to the caller's workspace and host, protect the caller's own tab,
+revalidate authoritative live agent status (`done` while running) immediately
+before closing without changing focus, and report closed and skipped tabs with
+reasons; arbitrary `tab focus`/`tab close` remain unsupported on the shim.
+Remote `notes list` lists only that host's notes.
 Replies confirm preparation, not the user's approval. After timeout or
 cancellation, inspect the app before retrying: the request is never replayed
 automatically, and an already launched trusted script cannot be undone by
@@ -508,7 +514,8 @@ what Sheprd shows or keeps.
 | List a pull request you changed without `gh` in your chat's side rail (`gh pr` commands show there on their own) | `sheprd chat pr add https://github.com/OWNER/REPO/pull/N`; `sheprd chat pr` lists them |
 | Move a terminal agent into a native chat, keeping its conversation (an agent that is idle, in another pane) | `sheprd chat convert --pane ID`, then `sheprd chat` for its status |
 | Render existing Linux Codex/Claude conversations in their current panes | `sheprd config set chat.render_existing true` (needs `features.acp_chats`, on by default); `chat status --json` reports the session and input mode |
-| List or focus the app's windows and its own tabs | `sheprd window`, `sheprd tab`, `sheprd tab focus ID` |
+| List or focus the app's windows and its own tabs | `sheprd window`, `sheprd tab`, `sheprd tab list --workspace`, `sheprd tab focus ID` |
+| Close only definitively finished Herdr 2 agent tabs in your workspace without changing focus | `sheprd tab close-finished [ID...] [--dry-run]` |
 | Read the alerts the user may have missed | `sheprd window alerts` |
 | Block until something happens in the app | `sheprd wait tab-closed ID --timeout 600`, `sheprd events --follow` |
 | Read or change a Sheprd setting | `sheprd config get KEY`, `sheprd config set KEY VALUE` |

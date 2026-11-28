@@ -2,11 +2,21 @@
 use super::{Args, CliError, unknown};
 use std::{ffi::OsString, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabCommand {
-    List,
-    Focus { id: u64 },
-    Close { id: u64 },
+    List {
+        workspace: bool,
+    },
+    Focus {
+        id: u64,
+    },
+    Close {
+        id: u64,
+    },
+    CloseFinished {
+        ids: Option<Vec<u64>>,
+        dry_run: bool,
+    },
 }
 
 /// `FILE[:LINE]`. A trailing `:N` is a line, as compilers and `grep -n`
@@ -166,12 +176,31 @@ fn id(args: &mut Args) -> Result<u64, CliError> {
 
 pub(super) fn tab(args: &mut Args) -> Result<TabCommand, CliError> {
     let Some(verb) = args.verb() else {
-        return Ok(TabCommand::List);
+        return Ok(TabCommand::List { workspace: false });
     };
     Ok(match verb.to_str() {
-        Some("list") => TabCommand::List,
+        Some("list") => TabCommand::List {
+            workspace: args.flag("--workspace"),
+        },
         Some("focus") => TabCommand::Focus { id: id(args)? },
         Some("close") => TabCommand::Close { id: id(args)? },
+        Some("close-finished") => {
+            let dry_run = args.flag("--dry-run");
+            let mut ids = Vec::new();
+            while let Some(raw) = args.optional_text()? {
+                let parsed = raw
+                    .parse::<u64>()
+                    .map_err(|_| CliError::InvalidValue("ID"))?;
+                ids.push(parsed);
+                if ids.len() > sheprd_control_protocol::protocol::tabs::MAX_CLOSE_FINISHED_IDS {
+                    return Err(CliError::InvalidValue("ID"));
+                }
+            }
+            TabCommand::CloseFinished {
+                ids: (!ids.is_empty()).then_some(ids),
+                dry_run,
+            }
+        }
         _ => return Err(unknown("tab", verb)),
     })
 }

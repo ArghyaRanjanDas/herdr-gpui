@@ -50,12 +50,13 @@ sheprd COMMAND --help      # one command
 
 ## Options and output
 
-For app-kept work commands from remote Herdr 2 terminals, the managed shim
-supports notes, mute/status, worktree dialogs/listing, setup/run scripts,
-checkpoint restore, Teleport, and fan-out with scoped replies and the same
-confirmation policy. See [the remote work contract](remote-core-work.md) for
-host/window identity, bounds, cancellation, and the full-binary-only Git
-commands. Remote notes listings are restricted to the caller's host.
+For app-kept work and tab commands from remote Herdr 2 terminals, the managed
+shim supports scoped `tab [list]` and `tab close-finished [ID...] [--dry-run]`,
+notes, mute/status, worktree dialogs/listing, setup/run scripts, checkpoint
+restore, Teleport, and fan-out with scoped replies and the same confirmation
+policy. See [the remote work contract](remote-core-work.md) for host/window
+identity, bounds, cancellation, and the full-binary-only Git commands. Remote
+tab and notes listings are restricted to the caller's workspace/host.
 
 Every command accepts:
 
@@ -139,7 +140,8 @@ Sheprd** entry, which both Windows installers add, runs this command through
 
 | Command | What it does |
 | --- | --- |
-| `tab [list]` | Pages, code, reviews, and Devices tabs with IDs |
+| `tab [list] [--workspace]` | Pages, code, reviews, Devices, and Herdr 2 terminal tabs with IDs. `--workspace` restricts the listing to the caller's workspace and host and includes per-pane agent/lifecycle status and `close_finished` eligibility |
+| `tab close-finished [ID...] [--dry-run]` | Revalidate live core state and close only Herdr 2 terminal tabs in the caller's workspace and host whose panes are all definitively finished (`done` while running). Protects the caller's tab, preserves focus, rejects cross-workspace/cross-host IDs, and returns closed and skipped tabs with reasons (`--dry-run` previews without closing) |
 | `tab focus\|close ID` | |
 | `browser open\|reload\|feedback` | Files and web addresses open in a background tab. Use `--focus` to select it or `--beside` for a visible split. See [browser tabs](../crates/sheprd-gpui/README.md#browser-tabs) |
 | `browser list` | Page tabs only |

@@ -68,7 +68,7 @@ impl Pending {
 }
 
 enum Step {
-    Claim(std::sync::mpsc::Receiver<sheprd_core_client::Result<bool>>),
+    Claim(std::sync::mpsc::Receiver<sheprd_core_client::Result<claim::Outcome>>),
     Reply(std::sync::mpsc::Receiver<sheprd_core_client::Result<()>>),
     Waiting,
 }
@@ -106,14 +106,27 @@ impl SheprdWindow {
             }
             match &pending.step {
                 Step::Claim(receiver) => match receiver.try_recv() {
-                    Ok(Ok(true)) => {
+                    Ok(Ok(Some(fresh))) => {
                         let Some(request) = pending.request.take() else {
                             continue;
                         };
+                        self.core_terminals.apply_core_list(
+                            &Host::Remote(pending.scope.clone()),
+                            fresh.clone(),
+                            now,
+                        );
+                        let fresh_map: HashMap<TerminalId, sheprd_backend::TerminalInfo> = fresh
+                            .into_iter()
+                            .map(|info| (info.id.clone(), info))
+                            .collect();
                         let response = match request {
-                            Ok(request) => {
-                                self.serve_remote_work(pending.target(), request, window, cx)
-                            }
+                            Ok(request) => self.serve_remote_work_with_snapshot(
+                                pending.target(),
+                                request,
+                                Some(&fresh_map),
+                                window,
+                                cx,
+                            ),
                             Err(response) => response,
                         };
                         let response = remote::encode_reply(&response).unwrap_or_else(|_| {
@@ -130,7 +143,7 @@ impl SheprdWindow {
                         };
                         pending.step = Step::Reply(reply);
                     }
-                    Ok(Ok(false) | Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Ok(Ok(None) | Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         continue;
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => {}
