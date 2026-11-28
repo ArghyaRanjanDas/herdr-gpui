@@ -2,7 +2,10 @@
 //! style, that runs no script. Raw HTML in the note shows as text, links
 //! keep only web, mail, and in-page targets, and a policy blocks script.
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html::push_html};
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 const STYLE: &str = include_str!("../../../../sheprd-gpui/src/browser/markdown.css");
 
@@ -26,8 +29,6 @@ pub(super) fn page(source: &str, file_name: &str) -> String {
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_FOOTNOTES;
-    let mut title = None;
-    let mut in_heading = false;
     let events = Parser::new_ext(source, options).map(|event| match event {
         Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
         Event::Start(Tag::Link {
@@ -54,16 +55,8 @@ pub(super) fn page(source: &str, file_name: &str) -> String {
         }),
         event => event,
     });
-    let events: Vec<Event<'_>> = events
-        .inspect(|event| match event {
-            Event::Start(Tag::Heading { .. }) if title.is_none() => in_heading = true,
-            Event::End(TagEnd::Heading(_)) => in_heading = false,
-            Event::Text(text) if in_heading => {
-                title.get_or_insert_with(String::new).push_str(text);
-            }
-            _ => {}
-        })
-        .collect();
+    let mut events: Vec<Event<'_>> = events.collect();
+    let title = add_heading_ids(&mut events);
     let mut body = String::with_capacity(source.len() + source.len() / 2);
     push_html(&mut body, events.into_iter());
     let title = title
@@ -79,6 +72,69 @@ pub(super) fn page(source: &str, file_name: &str) -> String {
          <body><main class=\"markdown\">\n{body}</main></body></html>\n",
         title = escape(title),
     )
+}
+
+/// Gives each heading the anchor GitHub would, so a note's `#section`
+/// links, and other notes' links into it, land there; answers the first
+/// heading's text, the page's title.
+fn add_heading_ids(events: &mut [Event<'_>]) -> Option<String> {
+    let mut first = None;
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut used: HashSet<String> = HashSet::new();
+    for index in 0..events.len() {
+        if !matches!(events[index], Event::Start(Tag::Heading { id: None, .. })) {
+            continue;
+        }
+        let text = heading_text(&events[index + 1..]);
+        let slug = slug(&text);
+        first.get_or_insert(text);
+        if slug.is_empty() {
+            continue;
+        }
+        let count = seen.entry(slug.clone()).or_default();
+        let mut id = match *count {
+            0 => slug.clone(),
+            count => format!("{slug}-{count}"),
+        };
+        while used.contains(&id) {
+            *count += 1;
+            id = format!("{slug}-{count}");
+        }
+        *count += 1;
+        used.insert(id.clone());
+        if let Event::Start(Tag::Heading { id: slot, .. }) = &mut events[index] {
+            *slot = Some(id.into());
+        }
+    }
+    first
+}
+
+/// The plain text of a heading, from the events after its start.
+fn heading_text(events: &[Event<'_>]) -> String {
+    let mut text = String::new();
+    for event in events {
+        match event {
+            Event::End(TagEnd::Heading(_)) => break,
+            Event::Text(part) | Event::Code(part) => text.push_str(part),
+            _ => {}
+        }
+    }
+    text
+}
+
+/// A heading's anchor as GitHub makes it: lowercase letters, digits, `-` and
+/// `_`, with each space turned into `-`.
+fn slug(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter_map(|character| match character {
+            ' ' => Some('-'),
+            '-' | '_' => Some(character),
+            character if character.is_alphanumeric() => Some(character),
+            _ => None,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Relative targets, in-page anchors, and web and mail addresses stay;

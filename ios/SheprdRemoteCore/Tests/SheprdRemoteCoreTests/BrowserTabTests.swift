@@ -155,4 +155,15 @@ struct ServedNavigationTests {
         let moved = try #require(BrowserTabURL.redirect("/#/settings", from: asking))
         #expect(moved.fragment() == "/settings")
     }
+
+    @Test func aMovedPageResolvesLinksFromItsNewAddress() throws {
+        let base = try #require(BrowserTabURL.page(tab: "7", start: "/result/index.html"))
+        let page = Data("<!doctype html><html><HEAD lang=en><title>x</title></head></html>".utf8)
+        let based = String(decoding: BrowserTabURL.withBase(page, base: base), as: UTF8.self)
+        #expect(based == "<!doctype html><html><HEAD lang=en><base href=\"sheprd-tab://tab-37/result/index.html\"><title>x</title></head></html>")
+        let bare = String(decoding: BrowserTabURL.withBase(Data("<p>hi</p>".utf8), base: base), as: UTF8.self)
+        #expect(bare.hasPrefix("<base href=") && bare.hasSuffix("<p>hi</p>"))
+        let header = String(decoding: BrowserTabURL.withBase(Data("<header>x</header>".utf8), base: base), as: UTF8.self)
+        #expect(header.hasPrefix("<base href=") && header.hasSuffix("<header>x</header>"))
+    }
 }

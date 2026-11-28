@@ -143,11 +143,32 @@ fn markdown_notes_render_without_script() {
         "{html}"
     );
     assert!(
-        html.contains("<h1>Plan &lt;b&gt;x&lt;/b&gt;</h1>"),
+        html.contains(">Plan &lt;b&gt;x&lt;/b&gt;</h1>"),
         "{html}"
     );
     assert!(html.contains("href=\"docs/a.md\""));
     assert!(html.contains("<img src=\"img.png\""));
     assert!(!html.contains("javascript:"));
     assert!(!html.contains("<script>"));
+}
+
+#[test]
+fn note_sections_get_the_anchors_links_name() {
+    let dir = tempfile::Builder::new().prefix("pages").tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("plan.md"),
+        "# Plan\n\n[Jump](#next-steps)\n\n## Next steps\n\n## Next steps\n",
+    )
+    .unwrap();
+    let Some(Served::Note(html)) = read(root, &root.join("plan.md")) else {
+        panic!("a note renders");
+    };
+    assert!(html.contains("href=\"#next-steps\""), "{html}");
+    assert!(
+        html.contains("<h2 id=\"next-steps\">Next steps</h2>"),
+        "{html}"
+    );
+    assert!(html.contains("<h2 id=\"next-steps-1\">"), "{html}");
+    assert!(html.contains("<title>Plan</title>"));
 }

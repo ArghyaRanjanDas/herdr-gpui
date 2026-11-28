@@ -211,6 +211,10 @@ private struct TabSchemeHandler: URLSchemeHandler {
         let headers = BrowserTabURL.forwarded(request.allHTTPHeaderFields ?? [:])
         let method = request.httpMethod ?? "GET"
         let body = request.httpBody ?? request.httpBodyStream.map(Self.read)
+        // A page a 307 or 308 moved shows at the address WebKit asked for,
+        // which a handler cannot change, so its relative links get the
+        // address it moved to as their base.
+        let moved = hops > 0 && (request.value(forHTTPHeaderField: "Accept") ?? "").contains("text/html")
         let redirect: (url: URL, keepsMethod: Bool)? = try await fleet.call(device) { client, token in
             let (bytes, response) = try await client.browserPage(path, method: method, headers: headers, body: body, bearer: token)
             if (300..<400).contains(response.statusCode), let location = response.value(forHTTPHeaderField: "Location") {
@@ -224,6 +228,12 @@ private struct TabSchemeHandler: URLSchemeHandler {
                 throw URLError(.badServerResponse)
             }
             continuation.yield(.response(answer))
+            if moved, (fields["Content-Type"] ?? "").lowercased().contains("text/html") {
+                var page = Data()
+                for try await byte in bytes { page.append(byte) }
+                continuation.yield(.data(BrowserTabURL.withBase(page, base: url)))
+                return nil
+            }
             var buffer = Data()
             buffer.reserveCapacity(Self.chunk)
             for try await byte in bytes {
