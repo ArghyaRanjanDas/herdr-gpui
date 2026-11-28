@@ -23,12 +23,14 @@ visibility), or droplets and App Platform cannot pull it without
 credentials.
 
 A tag can be pushed again; a digest cannot. To check an image by hand,
-verify its signature against the exact workflow that signs it, on `main`
-(the workflow's summary prints this for each image it publishes):
+verify its signature against the workflows that may sign it, on `main`:
+`relay-image.yml` in this repository today, or in `sheprd-labs/relay`
+once the relay moves there (the workflow's summary prints the exact
+identity for each image it publishes):
 
 ```sh
 cosign verify ghcr.io/sheprd-labs/sheprd-relay:latest \
-  --certificate-identity https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main \
+  --certificate-identity-regexp '^https://github\.com/sheprd-labs/(sheprd|relay)/\.github/workflows/relay-image\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   | jq -r '.[0].critical.image."docker-manifest-digest"'
 ```
@@ -106,8 +108,14 @@ boot, never runs a tag:
    the download matches the SHA-256 pinned for the droplet's architecture.
 2. It runs `cosign verify` on `ghcr.io/sheprd-labs/sheprd-relay:latest`,
    accepting only a keyless signature whose certificate names
-   `https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main`,
-   issued by `https://token.actions.githubusercontent.com`.
+   `relay-image.yml` on `main` in one of two repositories, and nothing
+   else (the pattern is anchored at both ends):
+   - `https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main`,
+     which publishes the image today;
+   - `https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/main`,
+     where the relay is moving.
+
+   Either must be issued by `https://token.actions.githubusercontent.com`.
 3. It writes the digest that signature covers to `compose.env` as
    `RELAY_IMAGE=ghcr.io/sheprd-labs/sheprd-relay@sha256:…` and starts
    compose with it.
@@ -379,6 +387,23 @@ to its digest only if the signature checks out (see "What a droplet runs").
 
 Run compose there only with `--env-file compose.env`, which holds the digest
 last verified; without it, compose falls back to `:latest`, unverified.
+
+### Droplets made before both signers were accepted
+
+A droplet keeps the `start.sh` its user data wrote at first boot, so one
+made before `sheprd-labs/relay` was accepted still names this repository
+alone, and would refuse images that repository publishes. Before the relay
+publishes from there, run this on each such droplet. It rewrites only that
+one flag, then updates as usual:
+
+```sh
+cat > /tmp/relay-identity.sed <<'EOF'
+s#--certificate-identity https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main #--certificate-identity-regexp '^https://github\\.com/sheprd-labs/(sheprd|relay)/\\.github/workflows/relay-image\\.yml@refs/heads/main$' #
+EOF
+sed -i -f /tmp/relay-identity.sed /opt/sheprd-relay/start.sh
+grep -c certificate-identity-regexp /opt/sheprd-relay/start.sh  # prints 1
+/opt/sheprd-relay/start.sh
+```
 
 Restarting drops open sessions. Computers listen again within seconds and
 clients reconnect; nothing is lost because nothing is stored.

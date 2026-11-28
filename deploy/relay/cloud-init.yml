@@ -10,7 +10,8 @@
 # to `open`, any computer may listen.
 #
 # start.sh runs only an image whose cosign signature comes from
-# relay-image.yml on sheprd-labs/sheprd's main branch, by the digest that
+# relay-image.yml on the main branch of sheprd-labs/sheprd or of
+# sheprd-labs/relay, where the relay is moving, by the digest that
 # signature covers. Run it again to update; when the check fails, it
 # leaves the running relay alone and exits non-zero.
 #
@@ -109,8 +110,9 @@ write_files:
       fi
       # The image to run, as REPOSITORY@sha256:DIGEST. A tag (the default,
       # :latest) is resolved by verifying it: cosign accepts only a keyless
-      # signature from relay-image.yml on sheprd-labs/sheprd's main branch,
-      # and the digest that signature covers is what runs, so a later push
+      # signature from relay-image.yml on the main branch of
+      # sheprd-labs/sheprd or sheprd-labs/relay (anchored: no other
+      # repository, workflow, or branch), and the digest that signature covers is what runs, so a later push
       # to the tag cannot slip in. A digest an operator pins in RELAY_IMAGE
       # is theirs to have verified, and is used as given.
       verified_image() {
@@ -123,9 +125,9 @@ write_files:
           *) repository=$image ;;
         esac
         if ! payload=$("$cosign" verify "$image" \
-          --certificate-identity https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main \
+          --certificate-identity-regexp '^https://github\.com/sheprd-labs/(sheprd|relay)/\.github/workflows/relay-image\.yml@refs/heads/main$' \
           --certificate-oidc-issuer https://token.actions.githubusercontent.com); then
-          echo "sheprd-relay: $image has no valid signature from sheprd-labs/sheprd's relay-image.yml on main; the running relay is unchanged" >&2
+          echo "sheprd-relay: $image has no valid signature from relay-image.yml on main in sheprd-labs/sheprd or sheprd-labs/relay; the running relay is unchanged" >&2
           return 1
         fi
         digest=$(printf '%s' "$payload" | jq -r '[.[].critical.image."docker-manifest-digest"] | unique | if length == 1 then .[0] else empty end') || digest=""
