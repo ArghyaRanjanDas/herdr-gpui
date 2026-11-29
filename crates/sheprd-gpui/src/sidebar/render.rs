@@ -421,6 +421,24 @@ impl SheprdWindow {
                         }
                         + indicators.width(font)
                         + layout.gap();
+                    let origin_line =
+                        self.workspace_origin(endpoint_index, workspace, cx)
+                            .map(|origin| {
+                                let target = origin.clone();
+                                super::origin_line::element(
+                                    &format!("{endpoint_id}-{id}"),
+                                    &origin,
+                                    (under_left, content_x),
+                                    font,
+                                    theme,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_space_origin(&target, window, cx);
+                                    },
+                                ))
+                            });
                     let note = workspace_note(
                         workspace,
                         crate::worktree_notes::Notes::of(cx),
@@ -638,10 +656,13 @@ impl SheprdWindow {
                     } else {
                         Vec::new()
                     };
-                    // The note, ports and nested agents ride under their row as one
-                    // list item, so the drop preview still measures one height per
-                    // workspace.
-                    let element = if note_line.is_none() && ports.is_none() && agent_rows.is_empty()
+                    // The origin, note, ports and nested agents ride under their
+                    // row as one list item, so the drop preview still measures
+                    // one height per workspace.
+                    let element = if origin_line.is_none()
+                        && note_line.is_none()
+                        && ports.is_none()
+                        && agent_rows.is_empty()
                     {
                         element
                             .when(gap > 0., |row| row.mt(px(gap)))
@@ -663,6 +684,7 @@ impl SheprdWindow {
                                     .flex_col()
                                     .w_full()
                                     .relative()
+                                    .children(origin_line)
                                     .children(note_line)
                                     .children(ports)
                                     .children(agent_rows)

@@ -254,6 +254,15 @@ impl SheprdWindow {
 
     /// One row: what the window's row shows, its device, and its fold.
     fn hosted_row(&self, workspace: &Workspace, child: bool, place: &Place<'_>, cx: &App) -> Value {
+        let origin = self
+            .workspace_origin(place.index, workspace, cx)
+            .map(|origin| {
+                json!({
+                    "kind": origin.kind.as_str(),
+                    "identifier": origin.identifier,
+                    "title": origin.title,
+                })
+            });
         let note = workspace_note(
             workspace,
             crate::worktree_notes::Notes::of(cx),
@@ -312,6 +321,7 @@ impl SheprdWindow {
             "muted": place.muted,
             "note": note,
             "number": place.number,
+            "origin": origin,
             "pr": pr.map(|pr| pr.number.clone()),
             // The number's color says the pull request's state, as the row's
             // own badge does.

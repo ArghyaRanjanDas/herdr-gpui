@@ -23,3 +23,8 @@ titlebar-unopened = { $commits ->
     }
 # A worktree build's banner: the pull request its branch belongs to.
 titlebar-pull-request = PR #{ $number }
+# The clickable chip showing the issue, pull request, or task the active space
+# or tab was created from; $identifier is its number or ID (such as "#377") and
+# $title is its title.
+titlebar-origin-tooltip = Created from { $identifier }: { $title }
+titlebar-origin-tooltip-id = Created from { $identifier }

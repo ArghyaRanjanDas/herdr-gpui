@@ -44,6 +44,11 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(note) = self.take_worktree_note() {
+            if let Some(endpoint) = self.endpoints.get(self.selected_endpoint) {
+                let saved = repo_items::SavedContext::from_item(&note.item, &note.origin);
+                self.worktree_origins
+                    .insert(endpoint.id.clone(), checkout.clone(), Some(saved));
+            }
             write_note(note, checkout, cx);
         }
     }

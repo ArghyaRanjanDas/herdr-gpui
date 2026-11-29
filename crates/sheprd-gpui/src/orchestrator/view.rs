@@ -21,6 +21,7 @@ mod list;
 mod listing;
 mod look;
 mod markdown;
+mod origin;
 pub(crate) mod pane;
 mod pills;
 mod pr_cells;
@@ -39,6 +40,7 @@ mod tests;
 
 pub(crate) use look::Look;
 pub(crate) use markdown::without_html;
+pub(crate) use origin::{PaneQuery, WorkspaceQuery};
 use pane::{PANE_DEFAULT, PaneDrag, Resize};
 pub(crate) use repo::RepoSpec;
 pub(crate) use rows::{LiveAgent, Tab as List, key_label};

@@ -496,6 +496,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) wheel: WheelAccumulator,
     /// A press on a workspace row that may lift it for reordering.
     pub(crate) workspace_drag: Option<sidebar::WorkspaceDrag>,
+    /// Cached worktree task context files (`herdr/context.json`) for checkouts
+    /// created from a PR or issue.
+    pub(crate) worktree_origins: crate::space_origin::WorktreeOriginCache,
     /// The worktree script being located, read, trusted, or opened.
     pub(crate) worktree_script: Option<crate::worktree_scripts::Job>,
     /// Files dropped on a WSL pane whose paths are still being mapped; input

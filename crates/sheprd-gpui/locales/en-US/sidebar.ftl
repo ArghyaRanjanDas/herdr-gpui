@@ -106,3 +106,8 @@ sidebar-group-all = all groups
 sidebar-agents-group = Agent group: { $group }
 # A screen reader's name for a coordinator's row; $row is its usual name.
 sidebar-coordinator-row = Coordinator: { $row }
+# The clickable line beneath a space row showing the issue, pull request, or
+# task it was created from; $identifier is its number or ID (such as "#377")
+# and $title is its title.
+sidebar-origin-created-from = Created from { $identifier }: { $title }
+sidebar-origin-created-from-id = Created from { $identifier }
