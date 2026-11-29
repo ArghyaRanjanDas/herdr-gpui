@@ -64,9 +64,7 @@ struct WorktreesScreen: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isSelected)
         } else {
-            NavigationLink {
-                WorkspaceScreen(key: target).makesRoomForConnectionToast()
-            } label: {
+            StackLink(.workspace(target)) {
                 WorkspaceRow(workspace: workspace, repositoryLabel: repositoryLabel)
             }
         }

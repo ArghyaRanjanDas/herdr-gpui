@@ -322,8 +322,9 @@ final class AgentControl {
         case let .term(key, _)?: return key.device == device ? .term(pane: key.pane) : nil
         case let .workspace(key)?: return key.device == device ? .workspace(key.workspace) : nil
         case let .changes(key)?: return key.device == device ? .changes(workspace: key.workspace) : nil
-        // Agents cannot name a browser tab yet: the phone says no screen.
-        case .browser?: return nil
+        // Agents cannot name a browser tab or the worktrees list yet: the
+        // phone says no screen.
+        case .browser?, .worktrees?: return nil
         case nil: break
         }
         return switch front.tab {
