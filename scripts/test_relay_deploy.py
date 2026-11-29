@@ -80,7 +80,12 @@ def bans_mode(text: str) -> tuple[int, int]:
         return os.stat(bans).st_mode & 0o777, os.stat(os.path.join(bans, "list")).st_mode & 0o777
 
 
+# The workflows that may sign the relay image: this repository's, and the
+# one in sheprd-labs/relay, where the relay is moving.
 IDENTITY = "https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main"
+NEW_IDENTITY = "https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/main"
+PATTERN = r"^https://github\.com/sheprd-labs/(sheprd|relay)/\.github/workflows/relay-image\.yml@refs/heads/main$"
+README = os.path.join(ROOT, "deploy", "relay", "README.md")
 ISSUER = "https://token.actions.githubusercontent.com"
 DIGEST = "sha256:" + "ab" * 32
 
@@ -114,7 +119,7 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, f"ghcr.io/sheprd-labs/sheprd-relay@{DIGEST}")
         self.assertIn(
-            f"verify ghcr.io/sheprd-labs/sheprd-relay:latest --certificate-identity {IDENTITY} "
+            f"verify ghcr.io/sheprd-labs/sheprd-relay:latest --certificate-identity-regexp {PATTERN} "
             f"--certificate-oidc-issuer {ISSUER}",
             result.stderr,
         )
@@ -140,7 +145,51 @@ class ImageTest(unittest.TestCase):
         tagged = "registry.example.org:5000/relay:v2"
         result = verified_image(rendered(""), signatures(DIGEST), tagged)
         self.assertEqual(result.stdout, f"registry.example.org:5000/relay@{DIGEST}")
-        self.assertIn(f"verify {tagged} --certificate-identity {IDENTITY}", result.stderr)
+        self.assertIn(f"verify {tagged} --certificate-identity-regexp {PATTERN}", result.stderr)
+
+
+class SignerTest(unittest.TestCase):
+    """cosign matches the pattern as Go's regexp.MatchString does: a search,
+    so only the anchors keep it to whole identities."""
+
+    def test_both_workflows_on_main_may_sign(self) -> None:
+        for identity in (IDENTITY, NEW_IDENTITY):
+            self.assertIsNotNone(re.search(PATTERN, identity), identity)
+
+    def test_nothing_else_may_sign(self) -> None:
+        for identity in (
+            "https://github.com/sheprd-labs/relayx/.github/workflows/relay-image.yml@refs/heads/main",
+            "https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/dev",
+            "https://github.com/sheprd-labs/relay/.github/workflows/other.yml@refs/heads/main",
+            "https://github.com/other/relay/.github/workflows/relay-image.yml@refs/heads/main",
+            "https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/main2",
+            "https://evil.example/https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/main",
+            "https://githubXcom/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/main",
+        ):
+            self.assertIsNone(re.search(PATTERN, identity), identity)
+
+    def test_start_sh_and_the_readme_name_the_same_pattern(self) -> None:
+        flag = f"--certificate-identity-regexp '{PATTERN}'"
+        self.assertIn(flag, rendered(""))
+        with open(README, encoding="utf-8") as file:
+            self.assertIn(flag, file.read())
+
+    @unittest.skipUnless(shutil.which("sed"), "sed is not installed")
+    def test_the_readmes_rewrite_brings_an_old_start_sh_up_to_date(self) -> None:
+        with open(README, encoding="utf-8") as file:
+            script = re.search(r"<<'EOF'\n(s#.*)\nEOF\n", file.read())
+        assert script, "the README's sed script is missing"
+        new = next(line for line in rendered("").splitlines() if "--certificate-identity" in line)
+        old = new.replace(f"--certificate-identity-regexp '{PATTERN}'", f"--certificate-identity {IDENTITY}")
+        self.assertNotEqual(old, new)
+        with tempfile.NamedTemporaryFile("w", suffix=".sed", delete=False) as file:
+            file.write(script.group(1) + "\n")
+        try:
+            result = subprocess.run(["sed", "-f", file.name], input=old + "\n", capture_output=True, text=True)
+        finally:
+            os.unlink(file.name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, new + "\n")
 
 
 class StartTest(unittest.TestCase):
