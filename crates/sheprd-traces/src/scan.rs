@@ -146,6 +146,13 @@ fn file(
     let metadata = handle.metadata().map_err(io)?;
     let ident = ident(&metadata);
     let key = path.to_string_lossy();
+    // Fast skip for unchanged files without deserializing the parser state.
+    if let Some((saved_ident, saved_offset)) = store.cursor_head(&host.id, &key)?
+        && saved_ident == ident
+        && saved_offset == metadata.len()
+    {
+        return Ok(None);
+    }
     let saved = store.cursor(&host.id, &key)?;
     let restart = saved
         .as_ref()

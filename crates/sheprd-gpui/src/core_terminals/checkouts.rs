@@ -4,13 +4,21 @@
 //! thread, one batch at a time, and again every so often, as a branch
 //! changes under a running shell.
 
+mod cache;
 mod lookup;
 
+pub(crate) use cache::CachedCheckouts;
+
+use cache::CachedCheckout;
 use lookup::Lookup;
 use sheprd_vcs::git::Identity;
 use std::{
     collections::HashMap,
-    sync::mpsc,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -18,6 +26,8 @@ use std::{
 const REFRESH: Duration = Duration::from_secs(10);
 /// How long one folder's answer may take.
 const DEADLINE: Duration = Duration::from_secs(5);
+/// Bounded worker threads for parallel checkout probes across many worktrees.
+const MAX_PROBE_WORKERS: usize = 4;
 
 struct Answer {
     cwd: String,
@@ -38,9 +48,26 @@ pub(super) struct Checkouts {
     upstream: HashMap<String, (usize, usize)>,
     asking: Option<mpsc::Receiver<Answers>>,
     asked: Option<Instant>,
+    cache: Option<PathBuf>,
 }
 
 impl Checkouts {
+    /// Seeds `known` and `upstream` from the SQLite cache so the first frame
+    /// shows every worktree's branch and repository group immediately while
+    /// `asked: None` ensures a background refresh still runs on the first poll.
+    pub(super) fn from_cached(
+        cached: &CachedCheckouts,
+        target: &sheprd_client::ConnectTarget,
+    ) -> Self {
+        let (known, upstream) = cached.entries_for(target);
+        Self {
+            known,
+            upstream,
+            cache: cached.path(),
+            ..Self::default()
+        }
+    }
+
     /// What `cwd` last answered: `None` while it has not, or when it is no
     /// Git checkout.
     pub(super) fn get(&self, cwd: &str) -> Option<&Identity> {
@@ -121,31 +148,40 @@ impl Checkouts {
             return changed;
         }
         let home = self.home.clone();
+        let cache_path = self.cache.clone();
+        let previous: HashMap<String, CachedCheckout> = if cache_path.is_some() {
+            folders
+                .iter()
+                .filter_map(|cwd| {
+                    let identity = self.known.get(cwd)?.as_ref();
+                    let upstream = self.upstream.get(cwd).copied();
+                    Some((cwd.clone(), CachedCheckout::from_parts(identity, upstream)))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let (send, receive) = mpsc::sync_channel(1);
         let started = std::thread::Builder::new()
             .name("herdr-core-checkouts".into())
             .spawn(move || {
                 let home = home.or_else(|| home_on(&target));
-                let folders = folders
-                    .into_iter()
-                    .map(|cwd| {
-                        let deadline = Instant::now() + DEADLINE;
-                        let identity = lookup::read(&target, &cwd, deadline);
-                        let upstream =
-                            if matches!(&identity, Lookup::Ready(Some(_))) && !target.is_remote() {
-                                sheprd_vcs::git::upstream::read(&cwd, deadline, &|| false)
-                                    .ok()
-                                    .flatten()
-                            } else {
-                                None
+                let folders = probe_folders(&target, folders);
+                if let Some(path) = cache_path.as_deref() {
+                    let updates: Vec<(String, CachedCheckout)> = folders
+                        .iter()
+                        .filter_map(|answer| {
+                            let Lookup::Ready(identity) = &answer.identity else {
+                                return None;
                             };
-                        Answer {
-                            cwd,
-                            identity,
-                            upstream,
-                        }
-                    })
-                    .collect();
+                            let current =
+                                CachedCheckout::from_parts(identity.as_ref(), answer.upstream);
+                            (previous.get(&answer.cwd) != Some(&current))
+                                .then(|| (answer.cwd.clone(), current))
+                        })
+                        .collect();
+                    cache::save_batch(path, &target, &updates);
+                }
                 let _ = send.send(Answers { folders, home });
             });
         match started {
@@ -163,6 +199,62 @@ impl Checkouts {
         self.known.insert(cwd.to_owned(), identity);
         self.asked = Some(Instant::now());
     }
+}
+
+fn probe_one(target: &sheprd_client::ConnectTarget, cwd: String) -> Answer {
+    let deadline = Instant::now() + DEADLINE;
+    let identity = lookup::read(target, &cwd, deadline);
+    let upstream = if matches!(&identity, Lookup::Ready(Some(_))) && !target.is_remote() {
+        sheprd_vcs::git::upstream::read(&cwd, deadline, &|| false)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    Answer {
+        cwd,
+        identity,
+        upstream,
+    }
+}
+
+fn probe_folders(target: &sheprd_client::ConnectTarget, folders: Vec<String>) -> Vec<Answer> {
+    if folders.len() <= 1 {
+        return folders
+            .into_iter()
+            .map(|cwd| probe_one(target, cwd))
+            .collect();
+    }
+    let workers = folders.len().min(MAX_PROBE_WORKERS);
+    let next = AtomicUsize::new(0);
+    let mut results = Vec::with_capacity(folders.len());
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let folders = &folders;
+            let next = &next;
+            handles.push(scope.spawn(move || {
+                let mut local = Vec::new();
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(cwd) = folders.get(index) else {
+                        break;
+                    };
+                    local.push((index, probe_one(target, cwd.clone())));
+                }
+                local
+            }));
+        }
+        let mut indexed = Vec::with_capacity(folders.len());
+        for handle in handles {
+            if let Ok(part) = handle.join() {
+                indexed.extend(part);
+            }
+        }
+        indexed.sort_unstable_by_key(|(index, _)| *index);
+        results.extend(indexed.into_iter().map(|(_, answer)| answer));
+    });
+    results
 }
 
 /// Runs only on the checkout worker. A remote home is read on that host,

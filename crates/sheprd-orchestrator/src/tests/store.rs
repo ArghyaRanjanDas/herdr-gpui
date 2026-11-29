@@ -318,3 +318,58 @@ fn a_version_two_database_gains_the_task_columns_and_keeps_its_items() {
     assert_eq!(read.assignee.as_deref(), Some("ada"));
     assert_eq!(read.acceptance.as_deref(), Some("Tests pass"));
 }
+
+#[test]
+fn concurrent_writer_and_read_only_readers_succeed() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = database(&dir);
+    let mut store = Store::open(&path).unwrap();
+    let source = github();
+    store
+        .replace_items(
+            &source,
+            &[item(&source, "1", "Initial")],
+            &Checkpoint::default(),
+        )
+        .unwrap();
+    drop(store);
+
+    let done = Arc::new(AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let writer_path = path.clone();
+        let writer_done = done.clone();
+        scope.spawn(move || {
+            let mut writer = Store::open(&writer_path).unwrap();
+            let source = github();
+            for i in 0..30 {
+                let saved = run(&format!("run-{i}"), Owner::Sheprd);
+                writer.save_run(&saved, Some(&session(&saved.id))).unwrap();
+                let items: Vec<Item> = (0..10)
+                    .map(|n| item(&source, &format!("{n}"), &format!("Issue {i}-{n}")))
+                    .collect();
+                writer
+                    .replace_items(&source, &items, &Checkpoint::default())
+                    .unwrap();
+            }
+            writer_done.store(true, Ordering::Release);
+        });
+        for _ in 0..4 {
+            let reader_path = path.clone();
+            let reader_done = done.clone();
+            scope.spawn(move || {
+                let mut reads = 0usize;
+                while !reader_done.load(Ordering::Acquire) || reads < 15 {
+                    let ro = Store::open_read_only(&reader_path).unwrap();
+                    assert!(!ro.items().unwrap().is_empty());
+                    let _ = ro.runs().unwrap();
+                    let _ = ro.sessions().unwrap();
+                    reads += 1;
+                }
+            });
+        }
+    });
+}

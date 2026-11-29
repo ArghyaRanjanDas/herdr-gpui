@@ -148,3 +148,97 @@ fn failures_keep_checkout_names_but_confirmed_plain_folders_clear_them() {
         }
     }
 }
+
+#[test]
+fn cached_checkouts_seed_identities_before_first_poll_and_persist_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run_git(&repo, &["init", "-q"]);
+    run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let wt1 = dir.path().join("wt-1");
+    let wt2 = dir.path().join("wt-2");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/one",
+            wt1.to_str().unwrap(),
+        ],
+    );
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/two",
+            wt2.to_str().unwrap(),
+        ],
+    );
+
+    let cache_path = crate::cache::path_in(dir.path());
+    let folders: Vec<String> = [&repo, &wt1, &wt2]
+        .iter()
+        .map(|p| p.to_str().unwrap().to_owned())
+        .collect();
+
+    let mut cold = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path.clone()),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    assert!(cold.get(&folders[1]).is_none(), "cold cache starts empty");
+    let now = Instant::now();
+    cold.poll(folders.clone(), now);
+    let asking = cold.asking.take().unwrap();
+    let answers = asking.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(answers.folders.len(), 3);
+
+    // Next start loads every worktree's identity immediately from SQLite before polling.
+    let warm = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    assert_eq!(
+        warm.get(&folders[0]).unwrap().branch.as_deref(),
+        Some("main")
+    );
+    assert!(!warm.get(&folders[0]).unwrap().linked);
+    assert_eq!(
+        warm.get(&folders[1]).unwrap().branch.as_deref(),
+        Some("feat/one")
+    );
+    assert!(warm.get(&folders[1]).unwrap().linked);
+    assert_eq!(
+        warm.get(&folders[2]).unwrap().branch.as_deref(),
+        Some("feat/two")
+    );
+    assert!(warm.get(&folders[2]).unwrap().linked);
+    assert!(
+        warm.asked.is_none(),
+        "warm cache still refreshes in background"
+    );
+}

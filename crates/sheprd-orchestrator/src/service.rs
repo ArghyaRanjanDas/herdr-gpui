@@ -581,7 +581,7 @@ impl Worker {
     fn open(&mut self) -> Result<()> {
         let host = Host::new(&self.request.target).map_err(|_| Error::UnsupportedHost)?;
         let key = cache_key(&self.request.target, &self.request.checkout);
-        let cached = self.cache(false).and_then(|cache| {
+        let cached = self.cache(false, false).and_then(|cache| {
             cache
                 .get::<RepoInfo>(Kind::Repository, &key)
                 .inspect_err(|error| tracing::debug!(%error, "Cannot read a cached repository"))
@@ -622,7 +622,6 @@ impl Worker {
 
     /// Acts on what [`Worker::find`] detected.
     fn found(&mut self, host: &Host, detected: Result<(RepoInfo, Extras)>) -> Result<()> {
-        let cache = self.cache(false);
         let key = cache_key(&self.request.target, &self.request.checkout);
         let (mut info, extras) = match detected {
             Ok(found) => found,
@@ -636,7 +635,7 @@ impl Worker {
                 if !matches!(error, Error::Cancelled) {
                     self.unreached = false;
                     self.forget_repository();
-                    if let Some(cache) = &cache
+                    if let Some(cache) = self.cache(true, false)
                         && let Err(error) = cache.remove(Kind::Repository, &key)
                     {
                         tracing::debug!(%error, "Cannot drop a cached repository");
@@ -651,7 +650,7 @@ impl Worker {
         }
         if self.snapshot.repo.as_ref() != Some(&info) {
             self.show(info.clone(), host)?;
-            if let Some(cache) = cache.or_else(|| self.cache(true))
+            if let Some(cache) = self.cache(true, true)
                 && let Err(error) = cache.put(Kind::Repository, &key, &info)
             {
                 tracing::debug!(%error, "Cannot cache the repository");
@@ -676,23 +675,18 @@ impl Worker {
         Ok(())
     }
 
-    /// The app's cache database, beside the databases in `data_root` when
-    /// a test sets one; only made when `create` is set, so a folder outside
-    /// Git leaves nothing behind. Without it nothing is cached and nothing
-    /// fails.
-    fn cache(&self, create: bool) -> Option<Cache> {
+    fn cache(&self, writable: bool, create: bool) -> Option<Cache> {
         let path = match &self.request.data_root {
             Some(root) => crate::cache::path_in(root),
-            None => crate::cache::path()
-                .inspect_err(|error| tracing::debug!(%error, "No cache"))
-                .ok()?,
+            None => crate::cache::path().ok()?,
         };
+        if !writable {
+            return Cache::open_read_only(&path).ok().flatten();
+        }
         if !create && !path.is_file() {
             return None;
         }
-        Cache::open_at(&path)
-            .inspect_err(|error| tracing::debug!(%error, "Cannot open the cache"))
-            .ok()
+        Cache::open_at(&path).ok()
     }
 
     /// Drops a repository shown from the cache that git no longer finds.
