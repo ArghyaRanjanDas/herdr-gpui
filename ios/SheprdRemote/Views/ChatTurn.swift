@@ -119,6 +119,53 @@ struct ChatStepsRow: View {
     }
 }
 
+/// A turn's file edits as one folded line with totals; tapping it lists one
+/// row per file, each opening its own diff. Builds no file rows until opened.
+struct ChatChangesRow: View {
+    let files: [FileEdits]
+    @State private var expanded = false
+
+    var body: some View {
+        let counts = DiffBlock.counts(files.flatMap(\.edits))
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Label(
+                        "\(files.count) file\(files.count == 1 ? "" : "s") changed",
+                        systemImage: "doc.on.doc"
+                    )
+                    .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Group {
+                        if counts.added > 0 { Text("+\(counts.added)").foregroundStyle(.green) }
+                        if counts.removed > 0 { Text("−\(counts.removed)").foregroundStyle(.red) }
+                    }
+                    .font(.caption.monospaced())
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .font(.subheadline)
+                .padding(.vertical, 4)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(expanded ? "Hides changed files" : "Shows changed files")
+
+            if expanded {
+                VStack(spacing: 8) {
+                    ForEach(files) { DiffBlock(path: $0.path, edits: $0.edits) }
+                }
+                .padding(.top, 6)
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
 /// Action shown at the foot of an inline-peeked turn in prompts-only mode.
 struct ChatShowFullRow: View {
     let action: () -> Void

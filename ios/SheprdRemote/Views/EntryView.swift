@@ -85,15 +85,24 @@ struct ToolRow: View {
 /// its removed and added lines, scrolling sideways.
 struct DiffBlock: View {
     let path: String
-    let old: String?
-    let new: String
+    /// Every edit to `path`, oldest first, shown one after another.
+    let edits: [ChangedText]
+
+    init(path: String, old: String?, new: String) {
+        self.init(path: path, edits: [ChangedText(path: path, old: old, new: new)])
+    }
+
+    init(path: String, edits: [ChangedText]) {
+        self.path = path
+        self.edits = edits
+    }
 
     /// Folded to one line at first: on a phone, what the agent said matters
     /// more than the code, which is a tap away.
     @State private var expanded = false
 
     var body: some View {
-        let counts = counts
+        let counts = DiffBlock.counts(edits)
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.snappy) { expanded.toggle() }
@@ -120,14 +129,14 @@ struct DiffBlock: View {
     }
 
     /// Added and removed line counts without allocating line tuples while folded.
-    private var counts: (added: Int, removed: Int) {
-        let before = (old ?? "").split(separator: "\n", omittingEmptySubsequences: false)
-        let after = new.split(separator: "\n", omittingEmptySubsequences: false)
-        let common = Set(before).intersection(after)
-        return (
-            added: after.count { !common.contains($0) },
-            removed: before.count { !common.contains($0) }
-        )
+    static func counts(_ edits: [ChangedText]) -> (added: Int, removed: Int) {
+        edits.reduce(into: (added: 0, removed: 0)) { total, edit in
+            let before = (edit.old ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+            let after = edit.new.split(separator: "\n", omittingEmptySubsequences: false)
+            let common = Set(before).intersection(after)
+            total.added += after.count { !common.contains($0) }
+            total.removed += before.count { !common.contains($0) }
+        }
     }
 
     @ViewBuilder
@@ -156,9 +165,11 @@ struct DiffBlock: View {
 
     /// Removed lines then added ones: the change, not a minimal diff.
     private var lines: [(mark: String, text: String)] {
-        let before = (old ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let after = new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let common = Set(before).intersection(after)
-        return before.filter { !common.contains($0) }.map { ("-", $0) } + after.filter { !common.contains($0) }.map { ("+", $0) }
+        edits.flatMap { edit -> [(mark: String, text: String)] in
+            let before = (edit.old ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            let after = edit.new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            let common = Set(before).intersection(after)
+            return before.filter { !common.contains($0) }.map { ("-", $0) } + after.filter { !common.contains($0) }.map { ("+", $0) }
+        }
     }
 }

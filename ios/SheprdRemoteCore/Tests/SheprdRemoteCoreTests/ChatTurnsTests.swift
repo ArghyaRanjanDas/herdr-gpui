@@ -112,7 +112,7 @@ struct ChatTurnsTests {
         #expect(filter.isBodyVisible(for: 4))
     }
 
-    @Test func rowsFlattenPlainMarkdownBlocksAndKeepUniqueDiffIDs() throws {
+    @Test func rowsFlattenPlainMarkdownBlocksAndFoldEditsIntoOneChangesRow() throws {
         let edit1JSON = """
         {"call_id":"t1","title":"Edit A","kind":"edit","status":"completed","locations":["a.swift"],"content":[{"type":"diff","path":"a.swift","old":"1","new":"2"},{"type":"diff","path":"a.swift","old":"2","new":"3"}]}
         """
@@ -144,10 +144,15 @@ struct ChatTurnsTests {
             .markdownBlock(13, 2),
             .entry(14),
             .entry(15),
-            .diff(10, "t1", 0),
-            .diff(10, "t1", 1),
-            .diff(10, "t2", 0),
+            .changes(10),
         ])
+        // Repeated edits to one file fold into a single file with every edit.
+        guard case let .changes(files) = rows.last?.kind else {
+            Issue.record("expected a changes row")
+            return
+        }
+        #expect(files.map(\.path) == ["a.swift"])
+        #expect(files.first?.edits.map(\.new) == ["2", "3", "4"])
     }
 
     @Test func rowsCollapseUnpeekedTurnsInPromptsOnlyMode() {

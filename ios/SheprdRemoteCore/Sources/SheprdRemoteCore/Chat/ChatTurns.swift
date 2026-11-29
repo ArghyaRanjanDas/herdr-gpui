@@ -149,7 +149,7 @@ public struct ChatTurnRow: Identifiable, Sendable {
         case steps(EntryId)
         case entry(EntryId)
         case markdownBlock(EntryId, Int)
-        case diff(EntryId, String, Int)
+        case changes(EntryId)
         case showFullHere(EntryId)
     }
 
@@ -160,7 +160,9 @@ public struct ChatTurnRow: Identifiable, Sendable {
         case entry(Entry)
         case agentMessage(id: EntryId, text: String, message: AgentMessage)
         case markdownBlock(MarkdownBlock)
-        case diff(path: String, old: String?, new: String)
+        /// A turn's file edits folded into one row, one file per path in
+        /// first-edit order.
+        case changes(files: [FileEdits])
         case showFullHere(turnId: EntryId)
     }
 
@@ -246,17 +248,9 @@ extension ChatTurns {
                     rows.append(ChatTurnRow(id: .entry(entry.id), kind: .entry(entry)))
                 }
             }
-            for tool in tools {
-                var diffIndex = 0
-                for item in tool.content {
-                    if case let .diff(path, old, new) = item {
-                        rows.append(ChatTurnRow(
-                            id: .diff(turnId, tool.callId, diffIndex),
-                            kind: .diff(path: path, old: old, new: new)
-                        ))
-                        diffIndex += 1
-                    }
-                }
+            let files = fileEdits(tools)
+            if !files.isEmpty {
+                rows.append(ChatTurnRow(id: .changes(turnId), kind: .changes(files: files)))
             }
             if filter.promptsOnly, filter.isPeeked(turnId) {
                 rows.append(ChatTurnRow(id: .showFullHere(turnId), kind: .showFullHere(turnId: turnId)))
@@ -264,6 +258,33 @@ extension ChatTurns {
         }
         return rows
     }
+}
+
+extension ChatTurns {
+    /// The diffs `tools` made, grouped by path in first-edit order.
+    public static func fileEdits(_ tools: [Tool]) -> [FileEdits] {
+        var files: [FileEdits] = []
+        var index: [String: Int] = [:]
+        for tool in tools {
+            for case let .diff(path, old, new) in tool.content {
+                let edit = ChangedText(path: path, old: old, new: new)
+                if let at = index[path] {
+                    files[at].edits.append(edit)
+                } else {
+                    index[path] = files.count
+                    files.append(FileEdits(path: path, edits: [edit]))
+                }
+            }
+        }
+        return files
+    }
+}
+
+/// Every edit a turn made to one file, oldest first.
+public struct FileEdits: Hashable, Sendable, Identifiable {
+    public var path: String
+    public var edits: [ChangedText]
+    public var id: String { path }
 }
 
 /// Caches split turns, flattened `LazyVStack` rows, and parsed `AgentMessage`s

@@ -192,4 +192,10 @@ public struct ChangedText: Hashable, Sendable, Identifiable {
     public var old: String?
     public var new: String
     public var id: String { path }
+
+    public init(path: String, old: String?, new: String) {
+        self.path = path
+        self.old = old
+        self.new = new
+    }
 }
