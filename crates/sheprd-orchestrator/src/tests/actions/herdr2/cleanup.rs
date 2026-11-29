@@ -4,16 +4,13 @@ use super::*;
 fn a_pending_run_never_deletes_a_checkout_still_used_by_an_unattributed_shell() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(dir.path(), "");
-    test_executable::write(
-        dir.path().join("home/.local/bin/herdr-core"),
-        r#"#!/bin/sh
-case "$1" in
-run) printf '%s' "$7" > "$HOME/cwd"; exit 1 ;;
-ls) printf '{"terminals":[{"address":"t9","cwd":"%s"}]}' "$(cat "$HOME/cwd")" ;;
-*) exit 1 ;;
-esac
-"#,
-        0o755,
+    fake_core(dir.path(), "idle");
+    std::fs::write(dir.path().join("home/reject-run"), "").unwrap();
+    let listing = dir.path().join("home/listing");
+    let terminal = serde_json::json!({"address":"t9", "state":"live", "cwd":checkout(dir.path())});
+    std::fs::write(
+        &listing,
+        serde_json::json!({"terminals":[terminal]}).to_string(),
     )
     .unwrap();
     let cancelled = AtomicBool::new(false);
@@ -40,7 +37,7 @@ esac
         .is_err()
     );
     assert!(checkout(dir.path()).exists());
-    fake_core(dir.path(), "idle");
+    std::fs::remove_file(listing).unwrap();
     perform(&site, &Action::Remove { run: run.id }, &cancelled).unwrap();
     assert!(!checkout(dir.path()).exists());
 }
@@ -89,12 +86,8 @@ fn removal_never_walks_up_from_a_stale_subdirectory_or_removes_another_branch() 
 fn a_failed_launch_keeps_a_pending_session_until_locked_checkout_can_be_removed() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(dir.path(), "");
-    test_executable::write(
-        dir.path().join("home/.local/bin/herdr-core"),
-        "#!/bin/sh\nif [ \"$1\" = ls ]; then echo '{\"terminals\":[]}'; exit 0; fi\nif [ \"$1\" = run ]; then git -C \"$7\" worktree lock \"$7\"; fi\nexit 1\n",
-        0o755,
-    )
-    .unwrap();
+    fake_core(dir.path(), "idle");
+    std::fs::write(dir.path().join("home/reject-run"), "").unwrap();
     let cancelled = AtomicBool::new(false);
     assert!(
         perform(
@@ -103,6 +96,14 @@ fn a_failed_launch_keeps_a_pending_session_until_locked_checkout_can_be_removed(
             &cancelled
         )
         .is_err()
+    );
+    assert!(
+        Command::new("git")
+            .args(["-C", &site.main_root, "worktree", "lock"])
+            .arg(checkout(dir.path()))
+            .status()
+            .unwrap()
+            .success()
     );
     let database = Store::open(&site.database).unwrap();
     let run = database.runs().unwrap().remove(0);
@@ -138,18 +139,11 @@ fn a_failed_launch_keeps_a_pending_session_until_locked_checkout_can_be_removed(
 fn failed_terminal_cleanup_keeps_the_checkout_and_session_for_retry() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(dir.path(), "");
-    test_executable::write(
-        dir.path().join("home/.local/bin/herdr-core"),
-        r#"#!/bin/sh
-case "$1" in
-run) echo '{"address":"t9"}' ;;
-wait) echo '{"ended":true,"reason":"status","status":"blocked","turn":0}' ;;
-kill) exit 1 ;;
-ls) echo '{"terminals":[{"address":"t9"}]}' ;;
-*) echo '{}' ;;
-esac
-"#,
-        0o755,
+    fake_core(dir.path(), "blocked");
+    let listing = dir.path().join("home/listing");
+    std::fs::write(
+        &listing,
+        r#"{"terminals":[{"address":"t9","state":"live"}]}"#,
     )
     .unwrap();
     let cancelled = AtomicBool::new(false);
@@ -180,6 +174,7 @@ esac
         )
         .is_err()
     );
+    std::fs::remove_file(listing).unwrap();
     fake_core(dir.path(), "idle");
     perform(&site, &Action::Remove { run: run.id }, &cancelled).unwrap();
     assert!(!checkout(dir.path()).exists());

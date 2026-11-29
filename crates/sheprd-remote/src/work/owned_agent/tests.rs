@@ -154,7 +154,7 @@ fn cleanup_can_end_the_kept_shell_a_finished_agent_left() {
 #[test]
 fn recovery_accepts_the_resolved_agent_and_legacy_name_with_the_same_arguments() {
     let executable = "/home/me/.local/bin/claude";
-    let expected = [executable, "--model", "opus"].map(String::from);
+    let expected = ["claude", "--model", "opus"].map(String::from);
     let owner = Owner {
         key: OWNER,
         value: "lane-a",
@@ -175,6 +175,9 @@ fn recovery_accepts_the_resolved_agent_and_legacy_name_with_the_same_arguments()
         for purpose in [Purpose::Message, Purpose::End] {
             let mut saved = terminal(owner.value, "/work/a", "t7");
             saved["argv"] = serde_json::json!(recorded);
+            if recorded.first() != Some(&"claude") {
+                saved["labels"][PROGRAM_LABEL] = executable.into();
+            }
             let result = crate::work::owned_agent::select(
                 list(serde_json::json!([saved])),
                 "/work/a",
