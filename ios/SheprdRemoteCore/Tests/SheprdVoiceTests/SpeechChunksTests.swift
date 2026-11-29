@@ -56,4 +56,16 @@ struct SpeechChunksTests {
         #expect(chunks.next(in: "Short") == [])
         #expect(chunks.finish("Short") == [])
     }
+
+    @Test func aCodeBlockCutAtABlankLineStaysUnread() {
+        var chunks = SpeechChunks()
+        let answer = "Here is the fix. Read it in the chat.\n\n```swift\nlet a = 1.\n\nlet b = 2. \n```\n\nIt passes the tests. "
+        var pieces = chunks.next(in: answer)
+        pieces += chunks.finish(answer + "Done.")
+        let spoken = pieces.joined(separator: " ")
+        #expect(!spoken.contains("let"))
+        #expect(spoken.contains("Read it in the chat."))
+        #expect(spoken.contains("It passes the tests."))
+        #expect(spoken.hasSuffix("Done."))
+    }
 }

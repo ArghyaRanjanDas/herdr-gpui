@@ -17,23 +17,46 @@ struct SpokenTurnTests {
     private let turn = #"{"id":6,"kind":{"type":"turn","duration_ms":10,"end":"done"}}"#
 
     @Test func waitsForThePromptThenFollowsTheAnswer() throws {
-        let before = SpokenTurn(in: try transcript([earlier]), after: 1)
-        #expect(before == SpokenTurn())
+        var spoken = SpokenTurn(after: 1)
+        spoken.update(try transcript([earlier]))
+        #expect(!spoken.arrived && !spoken.over)
 
-        let working = SpokenTurn(in: try transcript([earlier, prompt, tool]), after: 1)
-        #expect(working == SpokenTurn(arrived: true, doing: "gh pr checks 1660"))
+        spoken.update(try transcript([earlier, prompt, tool]))
+        #expect(spoken.arrived && spoken.doing == "gh pr checks 1660" && spoken.answer.isEmpty)
 
-        let saying = SpokenTurn(in: try transcript([earlier, prompt, tool, answer, more]), after: 1)
-        #expect(saying == SpokenTurn(arrived: true, answer: "Almost.\n\nLint passed."))
+        spoken.update(try transcript([earlier, prompt, tool, answer, more]))
+        #expect(spoken.answer == "Almost.\n\nLint passed." && spoken.doing == nil && !spoken.over)
 
-        let done = SpokenTurn(in: try transcript([earlier, prompt, tool, answer, turn, more], status: "idle"), after: 1)
-        #expect(done == SpokenTurn(arrived: true, answer: "Almost.", over: true))
+        spoken.update(try transcript([earlier, prompt, tool, answer, more, turn], status: "idle"))
+        #expect(spoken.over)
+    }
+
+    @Test func aTurnLongerThanTheKeptEntriesKeepsItsAnswerAndEnds() throws {
+        var spoken = SpokenTurn(after: 1)
+        spoken.update(try transcript([earlier, prompt, tool, answer]))
+        // The prompt and the first answer fall out of the kept entries.
+        spoken.update(try transcript([more]))
+        #expect(spoken.answer == "Almost.\n\nLint passed." && !spoken.over)
+        spoken.update(try transcript([more, turn], status: "idle"))
+        #expect(spoken.over)
+    }
+
+    @Test func anIdleChatAfterWorkingEndsATurnWhoseEndWasDropped() throws {
+        var spoken = SpokenTurn(after: 1)
+        // Idle before the agent starts is not the end.
+        spoken.update(try transcript([earlier, prompt], status: "idle"))
+        #expect(spoken.arrived && !spoken.over)
+        spoken.update(try transcript([earlier, prompt]))
+        spoken.update(try transcript([earlier, prompt, answer], status: "idle"))
+        #expect(spoken.over)
     }
 
     @Test func anEmptyChatAndAStoppedChat() throws {
-        let first = SpokenTurn(in: try transcript([prompt, answer]), after: nil)
+        var first = SpokenTurn(after: nil)
+        first.update(try transcript([prompt, answer]))
         #expect(first.answer == "Almost.")
-        let failed = SpokenTurn(in: try transcript([earlier], status: "exited\",\"message\":\"gone"), after: 1)
+        var failed = SpokenTurn(after: 1)
+        failed.update(try transcript([earlier], status: "exited\",\"message\":\"gone"))
         #expect(failed.over)
     }
 }

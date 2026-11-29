@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SheprdRemoteCore
+import SheprdVoice
 
 /// Talking with a chat's agent: listen until the person pauses, send what
 /// they said as a spoken prompt, read the answer aloud as it streams in,
@@ -19,8 +20,8 @@ final class Conversation {
         case failed(String)
     }
 
-    /// How long a pause in speech ends the message.
-    static let pause = Duration.milliseconds(1300)
+    /// A pause this long in speech ends the message.
+    private let pause = SpeechPause(wait: .milliseconds(1300))
 
     private(set) var phase = Phase.starting
     /// What the person is saying, while listening.
@@ -32,9 +33,8 @@ final class Conversation {
     let started = Date()
 
     private let send: @MainActor (String) async -> String?
-    private var waitForPause: Task<Void, Never>?
-    /// The last entry when the prompt went, which the answer follows.
-    private var sentAfter: EntryId??
+    /// The answer to the prompt sent, followed in the transcript.
+    private var turn: SpokenTurn?
     private var lastEntry: EntryId?
     private var answering = false
     private var ended = false
@@ -46,7 +46,7 @@ final class Conversation {
 
     func listen() async {
         guard !ended else { return }
-        waitForPause?.cancel()
+        pause.cancel()
         heard = ""
         doing = nil
         phase = .starting
@@ -64,19 +64,17 @@ final class Conversation {
         guard phase == .listening || phase == .starting else { return }
         phase = .listening
         heard = words
-        waitForPause?.cancel()
-        guard !words.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        waitForPause = Task { [weak self] in
-            try? await Task.sleep(for: Self.pause)
-            guard !Task.isCancelled else { return }
-            await self?.submit()
+        guard !words.trimmingCharacters(in: .whitespaces).isEmpty else {
+            pause.cancel()
+            return
         }
+        pause.restart { [weak self] in await self?.submit() }
     }
 
     /// Sends what was heard now, without waiting for a pause.
     func submit() async {
         guard phase == .listening else { return }
-        waitForPause?.cancel()
+        pause.cancel()
         phase = .working
         await listener.stop()
         let words = listener.text
@@ -85,10 +83,10 @@ final class Conversation {
             return
         }
         heard = words
-        sentAfter = .some(lastEntry)
+        turn = SpokenTurn(after: lastEntry)
         answering = false
         if let problem = await send(words) {
-            sentAfter = nil
+            turn = nil
             phase = .failed(problem)
         }
     }
@@ -96,8 +94,9 @@ final class Conversation {
     /// Follows the answer in the chat's transcript as it changes.
     func update(_ transcript: Transcript) {
         lastEntry = transcript.entries.last?.id
-        guard case let .some(after) = sentAfter else { return }
-        let turn = SpokenTurn(in: transcript, after: after)
+        guard var turn else { return }
+        turn.update(transcript)
+        self.turn = turn
         guard turn.arrived || turn.over else { return }
         if !answering {
             answering = true
@@ -108,7 +107,7 @@ final class Conversation {
         }
         doing = turn.answer.isEmpty ? turn.doing : nil
         if turn.over {
-            sentAfter = nil
+            self.turn = nil
             reply.finish(turn.answer)
         } else {
             reply.feed(turn.answer)
@@ -118,7 +117,7 @@ final class Conversation {
 
     /// Stops the answer being read and listens at once.
     func interrupt() async {
-        sentAfter = nil
+        turn = nil
         reply.stop()
         await listen()
     }
@@ -127,7 +126,7 @@ final class Conversation {
         if phase == .muted {
             await listen()
         } else if phase == .listening || phase == .starting {
-            waitForPause?.cancel()
+            pause.cancel()
             await listener.stop()
             phase = .muted
         }
@@ -135,8 +134,8 @@ final class Conversation {
 
     func end() async {
         ended = true
-        waitForPause?.cancel()
-        sentAfter = nil
+        pause.cancel()
+        turn = nil
         reply.stop()
         await listener.stop()
     }

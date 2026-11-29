@@ -15,6 +15,9 @@ public struct SpeechChunks: Sendable {
     /// How much of the answer was handed out, in characters.
     public private(set) var taken = 0
     private var given = 0
+    /// Whether the text taken so far ended inside a code block, which a
+    /// piece cut at a blank line in it leaves open for the next.
+    private var inCode = false
 
     public init() {}
 
@@ -44,7 +47,7 @@ public struct SpeechChunks: Sendable {
     }
 
     private mutating func push(_ text: ArraySlice<Character>, into pieces: inout [String]) {
-        let spoken = Self.speakable(String(text))
+        let spoken = Self.speakable(String(text), inCode: &inCode)
         guard !spoken.isEmpty else { return }
         pieces.append(spoken)
         given += 1
@@ -84,8 +87,14 @@ public struct SpeechChunks: Sendable {
     /// `text` as a voice should read it: Markdown marks, code, links, and
     /// Sheprd's chat markup dropped or replaced by their words.
     public static func speakable(_ text: String) -> String {
-        var lines: [String] = []
         var inCode = false
+        return speakable(text, inCode: &inCode)
+    }
+
+    /// `speakable` for a piece of a longer text: `inCode` says whether the
+    /// text before it left a code block open, and is left as this one does.
+    static func speakable(_ text: String, inCode: inout Bool) -> String {
+        var lines: [String] = []
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") {
