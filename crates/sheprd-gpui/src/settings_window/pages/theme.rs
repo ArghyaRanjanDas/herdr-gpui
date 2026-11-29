@@ -89,8 +89,6 @@ impl SettingsWindow {
                     .child(follow_row)
                     .child(contrast_row),
             )
-            .child(ui::section(theme, &fl!("settings-drill-typography"), None))
-            .child(ui::card(theme).child(fonts_drill))
             .child(ui::section(
                 theme,
                 &fl!("settings-theme-section-themes"),
@@ -112,6 +110,8 @@ impl SettingsWindow {
                     ),
             )
             .child(window_rows)
+            .child(ui::section(theme, &fl!("settings-drill-typography"), None))
+            .child(ui::card(theme).child(fonts_drill))
     }
 
     /// Whether the theme in effect is light, read from the drafted choice

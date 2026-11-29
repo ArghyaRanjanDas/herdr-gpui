@@ -243,55 +243,6 @@ pub(crate) async fn verify_native(
                 ensure!(!view.saving, "navigation started a settings write");
                 Ok(())
             })??;
-            if pane == Pane::Appearance {
-                settings.update(cx, |view, window, cx| {
-                    view.select_section(Section::Fonts, window, cx)
-                })?;
-                verify_fonts(settings, source, expected, cx).await?;
-            }
-            #[cfg(feature = "mockup")]
-            if pane == Pane::Code {
-                settings.update(cx, |view, window, cx| {
-                    view.select_section(Section::Plugins, window, cx)
-                })?;
-                let extension = if expected.width == px(960.) {
-                    "plugins.png"
-                } else {
-                    "plugins-narrow.png"
-                };
-                capture_settings(settings, extension, cx).await?;
-            }
-            #[cfg(feature = "mockup")]
-            if std::env::var_os("HERDR_TEST_SETTINGS_CAPTURE").is_some()
-                && matches!(section, Section::Sidebar | Section::General)
-            {
-                let extension = match (section, expected.width == px(960.)) {
-                    (Section::Sidebar, true) => Some("sidebar.png"),
-                    (Section::Sidebar, false) => Some("sidebar-narrow.png"),
-                    (_, true) => Some("general.png"),
-                    _ => None,
-                };
-                if let Some(extension) = extension {
-                    // Example hosts so the shot shows swatch rows: a draft
-                    // only, discarded below, so the sandbox file is untouched.
-                    let seeded = section == Section::Sidebar;
-                    settings.update(cx, |view, _, cx| {
-                        if seeded {
-                            let mut intent = SidebarIntent::of(&view.config);
-                            intent.style.hosts.insert("Personal".into(), 0x3a4a6b); // i18n: data
-                            intent.style.hosts.insert("Work".into(), 0x5a3a3a); // i18n: data
-                            view.preview_sidebar(intent, cx);
-                        }
-                        view.body_scroll.set_offset(Point::default());
-                        cx.notify();
-                    })?;
-                    let captured = capture_settings(settings, extension, cx).await;
-                    if seeded {
-                        settings.update(cx, |view, _, cx| view.discard_sidebar_draft(cx))?;
-                    }
-                    captured?;
-                }
-            }
             if section == Section::Theme {
                 let columns = if expected.width == px(960.) { 4 } else { 2 };
                 if columns == 2 {
@@ -372,6 +323,55 @@ pub(crate) async fn verify_native(
                         cx.notify();
                     })?;
                     capture_settings(settings, "theme.png", cx).await?;
+                }
+            }
+            if pane == Pane::Appearance {
+                settings.update(cx, |view, window, cx| {
+                    view.select_section(Section::Fonts, window, cx)
+                })?;
+                verify_fonts(settings, source, expected, cx).await?;
+            }
+            #[cfg(feature = "mockup")]
+            if pane == Pane::Code {
+                settings.update(cx, |view, window, cx| {
+                    view.select_section(Section::Plugins, window, cx)
+                })?;
+                let extension = if expected.width == px(960.) {
+                    "plugins.png"
+                } else {
+                    "plugins-narrow.png"
+                };
+                capture_settings(settings, extension, cx).await?;
+            }
+            #[cfg(feature = "mockup")]
+            if std::env::var_os("HERDR_TEST_SETTINGS_CAPTURE").is_some()
+                && matches!(section, Section::Sidebar | Section::General)
+            {
+                let extension = match (section, expected.width == px(960.)) {
+                    (Section::Sidebar, true) => Some("sidebar.png"),
+                    (Section::Sidebar, false) => Some("sidebar-narrow.png"),
+                    (_, true) => Some("general.png"),
+                    _ => None,
+                };
+                if let Some(extension) = extension {
+                    // Example hosts so the shot shows swatch rows: a draft
+                    // only, discarded below, so the sandbox file is untouched.
+                    let seeded = section == Section::Sidebar;
+                    settings.update(cx, |view, _, cx| {
+                        if seeded {
+                            let mut intent = SidebarIntent::of(&view.config);
+                            intent.style.hosts.insert("Personal".into(), 0x3a4a6b); // i18n: data
+                            intent.style.hosts.insert("Work".into(), 0x5a3a3a); // i18n: data
+                            view.preview_sidebar(intent, cx);
+                        }
+                        view.body_scroll.set_offset(Point::default());
+                        cx.notify();
+                    })?;
+                    let captured = capture_settings(settings, extension, cx).await;
+                    if seeded {
+                        settings.update(cx, |view, _, cx| view.discard_sidebar_draft(cx))?;
+                    }
+                    captured?;
                 }
             }
         }

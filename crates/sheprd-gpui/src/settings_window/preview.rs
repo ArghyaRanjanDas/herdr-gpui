@@ -50,8 +50,8 @@ impl SettingsWindow {
         let sidebar_bg = mix(theme.surface, theme.background, 25);
         let bar_bg = mix(theme.surface, theme.background, 40);
         let mini_indent = (indent * 0.5).clamp(6., 22.);
-        let mini_row_py = (row_pad * 0.45).clamp(2., 6.);
-        let mini_gap = (row_gap * 0.4).clamp(2., 6.);
+        let mini_row_py = (row_pad * 0.35).clamp(1.5, 4.);
+        let mini_gap = (row_gap * 0.3).clamp(1.5, 4.);
 
         let sidebar = div()
             .w(px(168.))
@@ -59,7 +59,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(px(mini_gap))
-            .p(px(7.))
+            .p(px(5.))
             .bg(rgb(sidebar_bg))
             .border_e(px(1.))
             .border_color(rgb(theme.active))
@@ -70,6 +70,7 @@ impl SettingsWindow {
                     .gap(px(4.))
                     .px(px(4.))
                     .text_size(px(9.5))
+                    .line_height(px(13.))
                     .text_color(rgb(theme.subtext()))
                     .when(self.config.show_device_icons, |row| {
                         row.child(
@@ -106,6 +107,7 @@ impl SettingsWindow {
                     .child(
                         div()
                             .text_size(px(10.5))
+                            .line_height(px(14.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(theme.foreground))
                             .child(fl!("settings-preview-workspace")),
@@ -120,6 +122,7 @@ impl SettingsWindow {
                     .pe(px(4.))
                     .py(px(mini_row_py * 0.75))
                     .text_size(px(10.))
+                    .line_height(px(13.))
                     .text_color(rgb(theme.subtext()))
                     .child(
                         svg()
@@ -139,6 +142,7 @@ impl SettingsWindow {
                         .ps(px(mini_indent + 6.))
                         .pe(px(4.))
                         .text_size(px(9.5))
+                        .line_height(px(13.))
                         .text_color(rgb(theme.primary()))
                         .child(
                             div()
@@ -258,9 +262,9 @@ impl SettingsWindow {
             .debug_selector(|| "settings-mini-preview".into())
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(12.))
-            .mb(px(14.))
+            .gap(px(6.))
+            .p(px(10.))
+            .mb(px(6.))
             .rounded(px(11.))
             .border_1()
             .border_color(rgb(theme.active))
@@ -287,7 +291,7 @@ impl SettingsWindow {
                     .border_1()
                     .border_color(rgb(theme.active))
                     .overflow_hidden()
-                    .child(div().h(px(98.)).row().child(sidebar).child(terminal))
+                    .child(div().min_h(px(80.)).row().child(sidebar).child(terminal))
                     .child(status_bar),
             )
     }
