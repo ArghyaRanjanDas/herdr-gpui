@@ -38,23 +38,24 @@ impl crate::SheprdWindow {
         visuals: &Visuals,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use crate::chat::code_block;
+        use crate::chat::{code_block, selection::Region};
         let part = key.part;
         let shows_source = self
             .chats
             .pane(pane_id)
             .is_some_and(|pane| pane.code.shows_diagram_source(key));
-        // Switched off, or failed to lay out: its code, with no switch.
-        if !self.config.features.chat_diagrams || chart.failed() {
+        let selection = self.chat_text_scope(pane_id, key.entry, Region::Body(part));
+        // It failed to lay out: its code, with no switch.
+        if chart.failed() {
             return self
-                .render_chat_tool_code(pane_id, code, None, visuals, None, cx)
+                .render_chat_tool_code(pane_id, code, selection.as_ref(), visuals, None, cx)
                 .debug_selector(move || format!("chat-diagram-code-{part}"))
                 .into_any_element();
         }
         let tabs = self.diagram_tabs(pane_id, key, shows_source, cx);
         if shows_source {
             return self
-                .render_chat_fence_code(pane_id, code, visuals, tabs, cx)
+                .render_chat_fence_code(pane_id, code, selection.as_ref(), visuals, tabs, cx)
                 .debug_selector(move || format!("chat-diagram-code-{part}"))
                 .into_any_element();
         }
@@ -107,6 +108,8 @@ impl crate::SheprdWindow {
                             cx.stop_propagation();
                             if let Some(pane) = this.chats.pane_mut(&pane_id) {
                                 pane.code.set_diagram_source(key, source);
+                                // Its source is selectable only while shown.
+                                pane.refresh_text();
                                 pane.remeasure(key.entry);
                             }
                             cx.notify();

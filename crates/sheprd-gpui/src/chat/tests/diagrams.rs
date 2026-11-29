@@ -135,12 +135,24 @@ fn the_switch_turned_off_shows_each_fence_as_code(cx: &mut TestAppContext) {
         cx.debug_bounds("chat-diagram-0").is_some()
     });
     view.update(cx, |view, _| view.config.features.chat_diagrams = false);
+    // An ordinary code block, and no chart kept.
     wait_until(|| {
         poll(&view, &program, cx);
-        cx.debug_bounds("chat-diagram-code-0").is_some()
+        cx.debug_bounds("chat-diagram-0").is_none() && cx.debug_bounds("chat-code-block").is_some()
     });
-    assert!(cx.debug_bounds("chat-diagram-0").is_none());
     assert!(cx.debug_bounds("chat-diagram-tab-0").is_none());
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.chats
+                .pane("w1:p1")
+                .unwrap()
+                .prepared
+                .visuals
+                .charts
+                .len(),
+            0
+        );
+    });
     view.update(cx, |view, _| view.config.features.chat_diagrams = true);
     wait_until(|| {
         poll(&view, &program, cx);

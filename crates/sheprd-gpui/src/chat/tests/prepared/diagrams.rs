@@ -165,3 +165,62 @@ fn a_user_may_paste_a_diagram_too() {
     prepared.update(&transcript, &[(EntryId(1), 1)]);
     assert_eq!(charts(&prepared).len(), 1);
 }
+
+#[test]
+fn switched_off_no_fence_is_parsed_and_on_again_each_is_drawn() {
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![agent(1, &format!("```mermaid\n{FLOW}```\n"))];
+    let keys = [(EntryId(1), 1)];
+    let mut prepared = Prepared::default();
+    assert!(prepared.set_diagrams(false));
+    assert!(!prepared.set_diagrams(false));
+    prepared.update(&transcript, &keys);
+    // Code, and never handed to the parser.
+    assert!(charts(&prepared).is_empty());
+    assert_eq!(prepared.visuals.charts.len(), 0);
+    // Turned on, the same revision is prepared again with its diagram.
+    assert!(prepared.set_diagrams(true));
+    prepared.update(&transcript, &keys);
+    assert_eq!(charts(&prepared).len(), 1);
+    // And off again, its chart is forgotten.
+    prepared.set_diagrams(false);
+    prepared.update(&transcript, &keys);
+    assert!(charts(&prepared).is_empty());
+    assert_eq!(prepared.visuals.charts.len(), 0);
+}
+
+#[test]
+fn a_diagram_source_is_selectable_only_while_shown() {
+    use crate::chat::{page::PageKey, selection::Selection};
+    use std::collections::HashSet;
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![agent(1, &format!("Before\n```mermaid\n{FLOW}```\nAfter"))];
+    let keys = [(EntryId(1), 1)];
+    let mut prepared = Prepared::default();
+    prepared.update(&transcript, &keys);
+    let all = |prepared: &Prepared| {
+        let mut selection = Selection::default();
+        selection.select_all(prepared.text());
+        selection.text(prepared.text()).unwrap_or_default()
+    };
+    let drawn = all(&prepared);
+    assert!(
+        drawn.contains("Before") && drawn.contains("After"),
+        "{drawn:?}"
+    );
+    assert!(!drawn.contains("flowchart"), "{drawn:?}");
+    // The diagram is the message's second part.
+    let shown = HashSet::from([PageKey {
+        entry: EntryId(1),
+        part: 1,
+    }]);
+    prepared.set_diagram_sources(&shown);
+    prepared.update(&transcript, &keys);
+    let source = all(&prepared);
+    assert!(source.contains("flowchart LR"), "{source:?}");
+    assert!(source.contains("B -->|yes| C[Card]"), "{source:?}");
+    assert!(source.find("Before") < source.find("flowchart"));
+    prepared.set_diagram_sources(&HashSet::new());
+    prepared.update(&transcript, &keys);
+    assert!(!all(&prepared).contains("flowchart"));
+}

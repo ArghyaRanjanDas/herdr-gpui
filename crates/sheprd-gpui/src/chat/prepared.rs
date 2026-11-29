@@ -303,7 +303,6 @@ impl Picture {
 
 /// Bodies by entry, each with the revision it was prepared at, and the
 /// pictures they draw.
-#[derive(Default)]
 pub(crate) struct Prepared {
     bodies: HashMap<EntryId, (u64, Rc<Body>)>,
     /// Files the transcript's tool calls changed, first change first, with
@@ -314,6 +313,23 @@ pub(crate) struct Prepared {
     pub(super) pictures: Vec<Picture>,
     text: super::selection::Document,
     pub(crate) visuals: Visuals,
+    /// Diagram fences are drawn rather than left as code; off, none is
+    /// parsed at all.
+    diagrams: bool,
+}
+
+impl Default for Prepared {
+    fn default() -> Self {
+        Self {
+            bodies: HashMap::new(),
+            changed: Vec::new(),
+            steps: HashMap::new(),
+            pictures: Vec::new(),
+            text: super::selection::Document::default(),
+            visuals: Visuals::default(),
+            diagrams: true,
+        }
+    }
 }
 
 impl Prepared {
@@ -357,6 +373,31 @@ impl Prepared {
     /// label/gist, never undisclosed source text between selected messages.
     pub(crate) fn set_expanded(&mut self, expanded: &HashSet<EntryId>) {
         self.text.set_expanded(expanded);
+    }
+
+    /// Apply before `update`: the diagram fences shown as their source,
+    /// whose text is selectable then.
+    pub(crate) fn set_diagram_sources(&mut self, sources: &HashSet<super::page::PageKey>) {
+        self.text.set_diagram_sources(sources);
+    }
+
+    /// Whether diagram fences are drawn, as `[features] chat_diagrams`
+    /// says. A change drops the prepared bodies, so the next [`Self::update`]
+    /// prepares every message again with or without its diagrams. Says
+    /// whether it changed.
+    #[cfg(feature = "diagram")]
+    pub(crate) fn set_diagrams(&mut self, diagrams: bool) -> bool {
+        if self.diagrams == diagrams {
+            return false;
+        }
+        self.diagrams = diagrams;
+        self.forget_text();
+        // A fence's code block shares its chart's identity, so off, the
+        // charts go now rather than when their messages do.
+        if !diagrams {
+            self.visuals.charts.retain(&HashSet::new());
+        }
+        true
     }
 
     /// Notes the formulas and code of a row the lazy list drew. A folded
@@ -415,7 +456,7 @@ impl Prepared {
                 EntryKind::User { text, files, .. } => {
                     match super::user_text_file::UserTextFile::from_prompt(text, *files) {
                         Some(file) => Body::UserTextFile(file),
-                        None => Body::Message(message(text, Author::User, visuals)),
+                        None => Body::Message(message(text, Author::User, self.diagrams, visuals)),
                     }
                 }
                 EntryKind::Notice { answers, .. } if !answers.is_empty() => {
@@ -432,7 +473,7 @@ impl Prepared {
                             }
                             Body::Summary(summary)
                         }
-                        None => Body::Message(message(text, Author::Agent, visuals)),
+                        None => Body::Message(message(text, Author::Agent, self.diagrams, visuals)),
                     }
                 }
                 EntryKind::Image { image, .. } => {
@@ -588,7 +629,7 @@ pub(super) fn answers_text(answers: &[QuestionAnswer]) -> String {
 /// but only an agent's reply can become a live card or a page preview:
 /// pasting an earlier reply must not turn the user's bubble into a form that
 /// sends prompts.
-fn message(text: &str, author: Author, visuals: &mut Visuals) -> Vec<Part> {
+fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals) -> Vec<Part> {
     let end = MESSAGE
         .clip(text)
         .split_inclusive('\n')
@@ -695,7 +736,7 @@ fn message(text: &str, author: Author, visuals: &mut Visuals) -> Vec<Part> {
             continue;
         };
         let info = fence.info;
-        let kind = if super::diagram::is_diagram(info) && diagrams < DIAGRAMS {
+        let kind = if diagrams_on && super::diagram::is_diagram(info) && diagrams < DIAGRAMS {
             Embed::Diagram
         } else if author == Author::Agent && info.eq_ignore_ascii_case("html") && pages < PAGES {
             Embed::Page

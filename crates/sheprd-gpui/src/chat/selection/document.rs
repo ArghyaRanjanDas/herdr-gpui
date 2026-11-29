@@ -3,6 +3,7 @@
 use super::{Caret, Cell, Key, Position, Region};
 use crate::{
     chat::{
+        page::PageKey,
         prepared::{Body, MESSAGE, Part, folded_thought, notice_label, tool_header},
         rich::{Block, CodeText, Inline, Kind, MAX_CODE_LINES, remote_content},
     },
@@ -107,6 +108,8 @@ pub(super) struct EntryText {
     pub(super) revision: u64,
     pub(super) version: u64,
     expanded: bool,
+    /// Its diagrams shown as their source, by part.
+    sources: Vec<usize>,
     pub(super) segments: Vec<Segment>,
     positions: HashMap<Position, usize>,
 }
@@ -126,6 +129,8 @@ pub(crate) struct Document {
     epoch: u64,
     remote_links: bool,
     expanded: HashSet<EntryId>,
+    /// Diagram fences switched to their source, whose text is then shown.
+    sources: HashSet<PageKey>,
     version: u64,
 }
 
@@ -210,6 +215,12 @@ impl Document {
         self.expanded.clone_from(expanded);
     }
 
+    /// Apply before `update`, as [`Self::set_expanded`]: a diagram's source
+    /// is selectable only while it is shown.
+    pub(in crate::chat) fn set_diagram_sources(&mut self, sources: &HashSet<PageKey>) {
+        self.sources.clone_from(sources);
+    }
+
     pub(in crate::chat) fn update(
         &mut self,
         transcript: &Transcript,
@@ -230,9 +241,18 @@ impl Document {
                 continue;
             }
             let expanded = self.expanded.contains(&id);
+            let mut sources: Vec<usize> = self
+                .sources
+                .iter()
+                .filter(|key| key.entry == id)
+                .map(|key| key.part)
+                .collect();
+            sources.sort_unstable();
             let projected = match cached.remove(&id) {
                 Some(projected)
-                    if projected.revision == revision && projected.expanded == expanded =>
+                    if projected.revision == revision
+                        && projected.expanded == expanded
+                        && projected.sources == sources =>
                 {
                     projected
                 }
@@ -245,6 +265,7 @@ impl Document {
                         bodies.get(&id).map(|(_, body)| body.as_ref()),
                         self.remote_links,
                         expanded,
+                        sources,
                     ))
                 }
             };
@@ -261,10 +282,12 @@ fn project(
     body: Option<&Body>,
     remote: bool,
     expanded: bool,
+    sources: Vec<usize>,
 ) -> EntryText {
     let mut builder = Builder {
         segments: Vec::new(),
         remote,
+        sources,
     };
     match body {
         Some(Body::Message(parts)) => builder.parts(parts),
@@ -367,6 +390,7 @@ fn project(
         revision,
         version,
         expanded,
+        sources: builder.sources,
         segments: builder.segments,
         positions,
     }
@@ -375,6 +399,8 @@ fn project(
 struct Builder {
     segments: Vec<Segment>,
     remote: bool,
+    /// The parts whose diagram shows its source.
+    sources: Vec<usize>,
 }
 
 impl Builder {
@@ -425,6 +451,13 @@ impl Builder {
                     self.blocks(region, blocks)
                 }
                 Part::Text(lines) => self.lines(region, lines),
+                // A diagram's source is text once it is shown, in place of
+                // the drawing, as the first block of its part.
+                Part::Diagram { chart, code }
+                    if self.sources.binary_search(&index).is_ok() || chart.failed() =>
+                {
+                    self.code(region, 0, &code.source)
+                }
                 // Source owned by a preview/card is not visible transcript
                 // text. A range across it must never reveal the hidden payload.
                 Part::Diagram { .. }

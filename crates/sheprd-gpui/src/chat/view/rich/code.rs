@@ -69,6 +69,7 @@ impl SheprdWindow {
         &self,
         pane_id: &str,
         code: &Code,
+        selection: Option<&Scope<'_>>,
         visuals: &Visuals,
         lead: AnyElement,
         cx: &mut Context<Self>,
@@ -80,7 +81,7 @@ impl SheprdWindow {
             source: &code.source,
             block: 0,
         };
-        self.render_code_block(view, visuals, None, (Some(lead), None), cx)
+        self.render_code_block(view, visuals, selection, (Some(lead), None), cx)
     }
 
     fn render_code_block(

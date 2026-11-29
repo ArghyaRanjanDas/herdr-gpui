@@ -30,7 +30,6 @@ pub(crate) struct CodeChoices {
     /// HTML fences whose switch was used, and whether each shows its code.
     html_code: HashMap<PageKey, bool>,
     /// Diagram fences switched to their source.
-    #[cfg(feature = "diagram")]
     diagram_source: HashSet<PageKey>,
     /// Fences `always` already loaded once. It never loads them again, so a
     /// page the user hid, or the oldest one closed for a newer, stays a card.
@@ -79,6 +78,11 @@ impl CodeChoices {
     #[cfg(feature = "diagram")]
     pub(crate) fn shows_diagram_source(&self, key: PageKey) -> bool {
         self.diagram_source.contains(&key)
+    }
+
+    /// The diagram fences switched to their source.
+    pub(crate) fn diagram_sources(&self) -> &HashSet<PageKey> {
+        &self.diagram_source
     }
 
     #[cfg(feature = "diagram")]

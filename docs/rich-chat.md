@@ -565,7 +565,10 @@ than 3,000 placed items stays a code block, as does a message's ninth
 diagram. A diagram keeps its proportions at the column's width, at most
 100 % and 480 points tall. It is parsed once per text when its message is
 prepared and laid out once per font the first time it shows; a **Diagram** |
-**Source** switch leads its header, and **Copy code** copies its source.
+**Source** switch leads its header, and **Copy code** copies its source. Its
+source is selectable text while **Source** shows it. With **Chat diagrams**
+(`[features] chat_diagrams`) off, no fence is parsed and each stays a code
+block; turning it back on prepares every open chat's messages again.
 
 An agent's `html` block starts as a card with **Show page**, unless
 **HTML blocks** (`chat.render_html`) says otherwise: `always` loads its page

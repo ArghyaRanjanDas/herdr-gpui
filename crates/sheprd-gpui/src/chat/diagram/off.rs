@@ -8,6 +8,12 @@ use std::{collections::HashSet, rc::Rc};
 #[derive(Debug)]
 pub(crate) enum Chart {}
 
+impl Chart {
+    pub(crate) fn failed(&self) -> bool {
+        match *self {}
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Charts;
 
