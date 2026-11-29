@@ -20,6 +20,8 @@ enum ChatTurn {
 /// One turn's prompt heading, brief card, or collapsible prompts-only header.
 struct ChatPromptRow: View {
     let text: String
+    /// Said aloud in voice mode, and answered aloud.
+    var spoken = false
     /// Set on the latest turn: whether its prompt has scrolled up past the
     /// top of the chat, so the chat pins it there.
     var promptAbove: Binding<Bool>?
@@ -72,6 +74,14 @@ struct ChatPromptRow: View {
     private func heading(selectable: Bool) -> some View {
         if let brief {
             BriefCard(text: text, brief: brief)
+        } else if spoken {
+            VStack(alignment: .leading, spacing: 4) {
+                PromptHeading(text: PastedEnvelope.unwrap(text), selectable: selectable)
+                Label("Spoken", systemImage: "waveform")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.leading, 13)
+                    .accessibilityLabel("Said aloud, answered aloud")
+            }
         } else {
             PromptHeading(text: PastedEnvelope.unwrap(text), selectable: selectable)
         }

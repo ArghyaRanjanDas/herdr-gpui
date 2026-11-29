@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// The device and the connection a prompt came from. The client that
 /// relays a prompt sets it, never the person typing: the remote control
-/// daemon replaces whatever a phone claims.
+/// daemon replaces whatever a phone claims, keeping only `spoken`, which
+/// only the phone knows.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct Origin {
     pub device: Device,
@@ -18,6 +19,10 @@ pub struct Origin {
     /// by the chat program, for a guest prompt the person allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guest: Option<crate::Guest>,
+    /// The person said it aloud and their client transcribed it; the
+    /// client reads the answer aloud to them. Older clients omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoken: bool,
 }
 
 impl Origin {
@@ -27,6 +32,7 @@ impl Origin {
             via,
             phone: None,
             guest: None,
+            spoken: false,
         }
     }
 

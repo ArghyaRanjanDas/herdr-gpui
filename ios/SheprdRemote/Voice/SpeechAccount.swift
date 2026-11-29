@@ -47,14 +47,16 @@ struct SpeechAccount: Codable, Equatable {
         try Keychain.write(JSONEncoder().encode(account), account: "speaking-voice", group: nil)
     }
 
-    func speechRequest(_ words: String) throws -> URLRequest {
+    /// `fast` picks the provider's quickest model where it has one, for a
+    /// conversation, where the wait before speech matters most.
+    func speechRequest(_ words: String, fast: Bool = false) throws -> URLRequest {
         guard valid, words.utf8.count <= 8000 else { throw SpeechFailure.invalid }
         let endpoint: String
         let body: [String: String]
         switch provider {
         case .elevenlabs:
             endpoint = "https://api.elevenlabs.io/v1/text-to-speech/\(voice)/stream"
-            body = ["text": words, "model_id": "eleven_multilingual_v2"]
+            body = ["text": words, "model_id": fast ? "eleven_flash_v2_5" : "eleven_multilingual_v2"]
         case .openai, .openrouter:
             endpoint = provider == .openai ? "https://api.openai.com/v1/audio/speech" : "https://openrouter.ai/api/v1/audio/speech"
             body = ["input": words, "model": provider == .openai ? "gpt-4o-mini-tts" : "mistralai/voxtral-mini-tts-2603", "voice": voice, "response_format": "mp3"]

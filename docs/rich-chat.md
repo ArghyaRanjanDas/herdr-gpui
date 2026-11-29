@@ -785,6 +785,14 @@ iPhone and iPad app's `phone-app.md` follows `phone.md`, so says it once
 through it). An older program ignores the origin field, and an older client sends none.
 Antigravity receives direct prompts without these annotations or Sheprd's
 prompt templates and memory notes.
+A message the person said aloud carries `spoken` in its origin, which the
+remote control daemon keeps from the phone's claimed origin (the one part
+only the phone knows). Its note ends with `spoken.md`, which asks for an
+answer written for the ear, the way Moltis's voice reply mode does, and its
+tag says `spoken="yes"`, so a client reading the conversation back, restored
+logs included, marks the message as spoken and its answer as read aloud. The
+iPhone and iPad app's voice mode sets it and reads the answer aloud as it
+streams in.
 The transcript shows only the person's words, and keeps what went ahead of
 them in the user entry's optional `note`: the note and, on a live prompt, a
 handed-over conversation; on a replay or a restored log, the note alone. The

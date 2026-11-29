@@ -24,16 +24,19 @@ final class VoiceListener {
     var text: String { (settled + guess).trimmingCharacters(in: .whitespaces) }
 
     /// Listens for `names` until `stop`, calling `heard` as the words come.
-    func start(names: [String], heard: @escaping @MainActor (String) -> Void) async throws {
+    /// `conversation` listens in the phone's language, for whole sentences,
+    /// rather than for commands.
+    func start(names: [String], conversation: Bool = false, heard: @escaping @MainActor (String) -> Void) async throws {
         attempt += 1
         let mine = attempt
         settled = ""
         guess = ""
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceError.noMicrophone }
-        let wanted = Locale.current.language.languageCode == .english || VoiceSettings.phoneLanguage
+        let wanted = conversation || Locale.current.language.languageCode == .english || VoiceSettings.phoneLanguage
             ? Locale.current : Locale(identifier: "en-US")
         guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: wanted) else { throw VoiceError.noLanguage }
-        let transcriber = DictationTranscriber(locale: locale, preset: .progressiveShortDictation)
+        let transcriber = DictationTranscriber(
+            locale: locale, preset: conversation ? .progressiveLongDictation : .progressiveShortDictation)
         if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await install.downloadAndInstall()
         }
