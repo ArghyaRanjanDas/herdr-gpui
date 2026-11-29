@@ -6,16 +6,20 @@
 // i18n: migrated
 
 mod cache;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use cache::WorktreeOriginCache;
 
 use crate::{
     SheprdWindow,
-    browser::{Location, Pick, Store},
+    browser::{Location, Pick, Store, WebUrl},
     config::Theme,
     i18n::fl,
     notifications::safe_text,
-    orchestrator::{Item, List, OrchestratorView, PaneQuery, Provider, WorkspaceQuery, actions},
+    orchestrator::{
+        Item, ItemKey, List, OrchestratorView, PaneQuery, Provider, WorkspaceQuery, actions,
+    },
     repo_items::{Kind, SavedContext},
     sidebar::ActivityPanel,
     window::Flash,
@@ -65,8 +69,8 @@ impl OriginKind {
 pub(crate) enum OriginTarget {
     /// An item known to the window's Orchestrator view, by canonical `ItemKey`.
     OrchestratorItem { key: String, url: Option<String> },
-    /// A worktree created from the New Worktree dialog's PR/Issues tab; tries
-    /// opening it in the Orchestrator by URL first, else opens `url`.
+    /// A worktree note or closed/unlisted forge item; tries matching a live
+    /// Orchestrator item by URL first, else opens `url` in the browser.
     ExternalItem { url: String },
 }
 
@@ -81,24 +85,36 @@ pub(crate) struct SpaceOrigin {
 
 impl SpaceOrigin {
     pub(crate) fn from_orchestrator_item(item: &Item) -> Self {
-        let kind = if item.pull_request.is_some() {
+        let is_pr = item.pull_request.is_some() || item.key.native_id.starts_with("pr/");
+        let kind = if is_pr {
             OriginKind::PullRequest
         } else if item.key.source.provider == Provider::Beads {
             OriginKind::Task
         } else {
             OriginKind::Issue
         };
-        let title = (item.state != "unlisted")
+        let unlisted = item.state == "unlisted";
+        let title = (!unlisted)
             .then(|| safe_text(&item.title, 160))
             .filter(|text| !text.is_empty());
+        let url = item.url.clone().or_else(|| derived_url(&item.key));
+        // An unlisted stand-in has no row or description in Orchestrator; prefer
+        // opening its web URL (still checking live items by URL on click) rather
+        // than an empty placeholder page. Items without a web URL (such as
+        // Beads tasks) still open their Orchestrator stand-in with run controls.
+        let target = if unlisted && let Some(url) = url {
+            OriginTarget::ExternalItem { url }
+        } else {
+            OriginTarget::OrchestratorItem {
+                key: item.key.canonical(),
+                url,
+            }
+        };
         Self {
             kind,
             identifier: safe_text(&item.identifier, 64),
             title,
-            target: OriginTarget::OrchestratorItem {
-                key: item.key.canonical(),
-                url: item.url.clone(),
-            },
+            target,
         }
     }
 
@@ -125,6 +141,33 @@ impl SpaceOrigin {
     }
 }
 
+/// Derives a validated web URL from an unlisted GitHub or GitLab [`ItemKey`]
+/// when the Orchestrator only holds a stand-in without a stored URL.
+fn derived_url(key: &ItemKey) -> Option<String> {
+    let host = key.source.host.trim();
+    let repo = key.source.repository.trim().trim_matches('/');
+    if host.is_empty() || repo.is_empty() {
+        return None;
+    }
+    let (is_pr, number) = match key.native_id.strip_prefix("pr/") {
+        Some(n) => (true, n),
+        None => (false, key.native_id.as_str()),
+    };
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let candidate = match (key.source.provider, is_pr) {
+        (Provider::Github, true) => format!("https://{host}/{repo}/pull/{number}"),
+        (Provider::Github, false) => format!("https://{host}/{repo}/issues/{number}"),
+        (Provider::Gitlab, true) => format!("https://{host}/{repo}/-/merge_requests/{number}"),
+        (Provider::Gitlab, false) => format!("https://{host}/{repo}/-/issues/{number}"),
+        (Provider::Azure | Provider::Beads, _) => return None,
+    };
+    WebUrl::try_from(candidate.as_str())
+        .ok()
+        .map(|url| url.as_str().to_owned())
+}
+
 impl SheprdWindow {
     /// Where `workspace` on `endpoint_index` was created from, if known.
     /// Read-only: uses snapshots and cached context already in memory.
@@ -136,6 +179,7 @@ impl SheprdWindow {
     ) -> Option<SpaceOrigin> {
         let endpoint = self.endpoints.get(endpoint_index)?;
         let view = self.section_view();
+        let saved = self.worktree_origins.get(&endpoint.id, &workspace.cwd);
         if let Some(view) = &view {
             let view = view.read(cx);
             let target = &endpoint.connection.target;
@@ -160,10 +204,18 @@ impl SheprdWindow {
                 terminals: &terminal_refs,
             };
             if let Some(item) = view.item_for_workspace(&query) {
+                if item.state != "unlisted" {
+                    return Some(SpaceOrigin::from_orchestrator_item(item));
+                }
+                // Saved context carries the real title, kind, and URL, so prefer
+                // it over an unlisted stand-in placeholder when available.
+                if let Some(saved) = saved {
+                    return Some(SpaceOrigin::from_saved_context(saved, Some(view)));
+                }
                 return Some(SpaceOrigin::from_orchestrator_item(item));
             }
         }
-        let saved = self.worktree_origins.get(&endpoint.id, &workspace.cwd)?;
+        let saved = saved?;
         let orchestrator = view.as_ref().map(|view| view.read(cx));
         Some(SpaceOrigin::from_saved_context(saved, orchestrator))
     }
@@ -175,6 +227,7 @@ impl SheprdWindow {
         let endpoint = self.endpoints.get(self.selected_endpoint)?;
         let sessions = self.sessions(self.selected_endpoint);
         let (_, workspace_id) = self.browser_key()?;
+        let workspace = sessions.workspace(&workspace_id);
 
         if let Some(view) = self.section_view() {
             let view = view.read(cx);
@@ -193,11 +246,19 @@ impl SheprdWindow {
                 terminals: &terminal_refs,
             };
             if let Some(item) = view.item_for_pane(&query) {
+                if item.state != "unlisted" {
+                    return Some(SpaceOrigin::from_orchestrator_item(item));
+                }
+                if let Some(saved) =
+                    workspace.and_then(|ws| self.worktree_origins.get(&endpoint.id, &ws.cwd))
+                {
+                    return Some(SpaceOrigin::from_saved_context(saved, Some(view)));
+                }
                 return Some(SpaceOrigin::from_orchestrator_item(item));
             }
         }
 
-        let workspace = sessions.workspace(&workspace_id)?;
+        let workspace = workspace?;
         self.workspace_origin(self.selected_endpoint, workspace, cx)
     }
 
@@ -284,9 +345,7 @@ impl SheprdWindow {
             }
         }
 
-        if let Some(url) =
-            fallback_url.filter(|url| crate::browser::WebUrl::try_from(url.as_str()).is_ok())
-        {
+        if let Some(url) = fallback_url.filter(|url| WebUrl::try_from(url.as_str()).is_ok()) {
             cx.open_url(&url);
             return;
         }
@@ -307,14 +366,16 @@ impl SheprdWindow {
         }
         let endpoint_id = local.id.clone();
         let sessions = self.sessions(0);
-        let candidates: Vec<(String, String)> = sessions
+        let checkouts: Vec<String> = sessions
             .workspaces()
             .filter(|workspace| {
                 !workspace.cwd.is_empty() && Path::new(&workspace.cwd).is_absolute()
             })
-            .map(|workspace| (endpoint_id.clone(), workspace.cwd.clone()))
+            .map(|workspace| workspace.cwd.clone())
             .collect();
-        let pending = self.worktree_origins.take_unprobed(candidates);
+        let pending = self
+            .worktree_origins
+            .take_unprobed(&endpoint_id, &checkouts);
         if pending.is_empty() {
             return;
         }
@@ -333,7 +394,8 @@ impl SheprdWindow {
                 let mut found_any = false;
                 for (endpoint, checkout, value) in results {
                     found_any |= value.is_some();
-                    this.worktree_origins.insert(endpoint, checkout, value);
+                    this.worktree_origins
+                        .finish_probe(endpoint, checkout, value);
                 }
                 if found_any {
                     cx.notify();

@@ -31,13 +31,15 @@ impl OrchestratorView {
     /// Which Orchestrator list shows the item named by `key`.
     pub(crate) fn tab_for_item(&self, key: &str) -> Option<Tab> {
         let item = self.item(key)?;
-        Some(if item.pull_request.is_some() {
-            Tab::PullRequests
-        } else if item.key.source.provider == Provider::Beads && self.has_tasks() {
-            Tab::Tasks
-        } else {
-            Tab::Issues
-        })
+        Some(
+            if item.pull_request.is_some() || item.key.native_id.starts_with("pr/") {
+                Tab::PullRequests
+            } else if item.key.source.provider == Provider::Beads && self.has_tasks() {
+                Tab::Tasks
+            } else {
+                Tab::Issues
+            },
+        )
     }
 
     /// Opens the item named by `key` on `tab` with its row revealed, selected,

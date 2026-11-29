@@ -175,6 +175,19 @@ fn sidebar_origin_line_renders_under_row_and_opens_orchestrator_item(
     }
 
     // Clicking the sidebar origin line navigates straight to the Issue in Orchestrator.
+    // On Linux, the in-window menu bar can push this row below the scroll viewport.
+    let viewport = cx.debug_bounds("spaces-scroll").unwrap();
+    if line.bottom() > viewport.bottom() {
+        view.update(cx, |view, cx| {
+            let scroll = &view.sidebar_scroll[0];
+            let mut offset = scroll.offset();
+            offset.y -= line.bottom() - viewport.bottom();
+            scroll.set_offset(offset);
+            cx.notify();
+        });
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    }
+    let line = cx.debug_bounds("origin-line-local-w4").unwrap();
     cx.simulate_click(line.center(), Modifiers::default());
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -464,5 +477,207 @@ fn tab_specific_run_origin_takes_precedence_over_workspace_origin(cx: &mut gpui:
             view.read(cx).active_origin(cx).map(|o| o.identifier),
             Some("#77".into())
         );
+    });
+}
+
+#[gpui::test]
+fn closed_pr_stand_in_opens_derived_web_url_instead_of_empty_placeholder(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(connected);
+    let pr_key = ItemKey {
+        source: SourceKey {
+            provider: Provider::Github,
+            host: "github.com".into(),
+            repository: "penso/app".into(),
+        },
+        native_id: "pr/321".into(),
+    }
+    .canonical();
+    let started = DateTime::parse_from_rfc3339("2026-10-05T02:00:00Z")
+        .unwrap()
+        .into();
+    let run = Run {
+        id: "run-closed-pr".into(),
+        item_key: pr_key,
+        workspace: Some(Workspace {
+            backend: Backend::Herdr,
+            id: "w4".into(),
+            host: None,
+            path: None,
+            branch: "worktree/sidebar-child".into(),
+        }),
+        agent: "claude".into(),
+        model: None,
+        state: RunState::Completed,
+        message: None,
+        session_id: None,
+        started_at: started,
+        updated_at: started,
+        owner: Owner::Sheprd,
+    };
+    let session = HerdrSession {
+        checkout_token: None,
+        adopted: None,
+        run_id: "run-closed-pr".into(),
+        host: None,
+        target: Some(ConnectTarget::Local),
+        session: None,
+        pane: Pane::Herdr1 {
+            workspace_id: "w4".into(),
+            pane_id: "p4".into(),
+        },
+        agent_name: "claude".into(),
+        updated_at: started,
+    };
+    // No listed items: Orchestrator builds an unlisted stand-in for `run-closed-pr`.
+    seed_orchestrator(&view, Vec::new(), vec![run], vec![session], cx);
+    cx.simulate_resize(size(px(1200.), px(600.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
+    cx.update(|_, cx| {
+        let origin = view.read(cx).active_origin(cx).unwrap();
+        assert_eq!(origin.kind, crate::space_origin::OriginKind::PullRequest);
+        assert_eq!(origin.identifier, "#321");
+    });
+
+    let pill = cx.debug_bounds("titlebar-origin").unwrap();
+    cx.simulate_click(pill.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/penso/app/pull/321")
+    );
+    cx.update(|_, cx| {
+        assert_eq!(view.read(cx).activity_panel(), ActivityPanel::Workspaces);
+    });
+}
+
+#[gpui::test]
+fn write_note_seeds_origin_cache_for_owning_endpoint(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(connected);
+    let note = crate::menu::Note::test(
+        crate::pull_request::Origin::Ssh("devbox".into()),
+        crate::repo_items::Item {
+            kind: Kind::PullRequest,
+            number: 88,
+            title: "Herdr 2 remote PR".into(),
+            url: "https://github.com/penso/app/pull/88".into(),
+            author: "penso".into(),
+            head: Some("feat-88".into()),
+            fork_owner: None,
+            remote: crate::pull_request::Remote::Origin,
+            draft: false,
+        },
+        crate::repo_items::Origin {
+            owner: "penso".into(),
+            repo: "app".into(),
+            ..Default::default()
+        },
+    );
+    view.update(cx, |window, cx| {
+        window.write_note(Some("ssh-devbox".into()), note, "/remote/wt-88".into(), cx);
+    });
+    cx.update(|_, cx| {
+        let saved = view
+            .read(cx)
+            .worktree_origins
+            .get("ssh-devbox", "/remote/wt-88")
+            .unwrap();
+        assert_eq!(saved.kind, Kind::PullRequest);
+        assert_eq!(saved.number, 88);
+        assert_eq!(saved.url, "https://github.com/penso/app/pull/88");
+    });
+}
+
+#[gpui::test]
+fn sidebar_origin_line_becomes_a_tab_stop_when_sidebar_region_is_focused(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(connected);
+    let issue = github_item("42", "Focusable sidebar origin", None);
+    let issue_key = issue.key.canonical();
+    let started = DateTime::parse_from_rfc3339("2026-10-05T01:00:00Z")
+        .unwrap()
+        .into();
+    let run = Run {
+        id: "run-focus".into(),
+        item_key: issue_key.clone(),
+        workspace: Some(Workspace {
+            backend: Backend::Herdr,
+            id: "w4".into(),
+            host: None,
+            path: None,
+            branch: "worktree/sidebar-child".into(),
+        }),
+        agent: "claude".into(),
+        model: None,
+        state: RunState::Running,
+        message: None,
+        session_id: None,
+        started_at: started,
+        updated_at: started,
+        owner: Owner::Sheprd,
+    };
+    let session = HerdrSession {
+        checkout_token: None,
+        adopted: None,
+        run_id: "run-focus".into(),
+        host: None,
+        target: Some(ConnectTarget::Local),
+        session: None,
+        pane: Pane::Herdr1 {
+            workspace_id: "w4".into(),
+            pane_id: "p4".into(),
+        },
+        agent_name: "claude".into(),
+        updated_at: started,
+    };
+    seed_orchestrator(&view, vec![issue], vec![run], vec![session], cx);
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    cx.run_until_parked();
+
+    // Activate Sidebar chrome focus region and verify Tab reaches the origin
+    // button and Enter activates it (GPUI fires focused clicks on key-up).
+    cx.update(|window, _| window.activate_window());
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    let mut activated = false;
+    for steps in 1..=20 {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                window.focus(&view.sidebar_search.focus(cx), cx);
+                view.chrome_region = Some(crate::window::chrome_focus::Region::Sidebar);
+                cx.notify();
+            });
+            full_draw(window, cx).clear(cx);
+        });
+        for _ in 0..steps {
+            cx.update(|window, cx| {
+                window.focus_next(cx);
+                full_draw(window, cx).clear(cx);
+            });
+        }
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: enter.clone(),
+        });
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| v.activity_panel() == ActivityPanel::Issues) {
+            activated = true;
+            break;
+        }
+    }
+    assert!(
+        activated,
+        "sidebar origin line was not reachable by Tab + Enter"
+    );
+    cx.update(|_, cx| {
+        let orch = view.read(cx).section_view().unwrap();
+        assert_eq!(orch.read(cx).open_detail_key(), Some(issue_key.as_str()));
     });
 }

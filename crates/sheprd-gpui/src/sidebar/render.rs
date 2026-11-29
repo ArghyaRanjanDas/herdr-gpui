@@ -425,12 +425,15 @@ impl SheprdWindow {
                         self.workspace_origin(endpoint_index, workspace, cx)
                             .map(|origin| {
                                 let target = origin.clone();
-                                super::origin_line::element(
-                                    &format!("{endpoint_id}-{id}"),
-                                    &origin,
-                                    (under_left, content_x),
-                                    font,
-                                    theme,
+                                self.chrome_stop(
+                                    crate::window::chrome_focus::Region::Sidebar,
+                                    super::origin_line::element(
+                                        &format!("{endpoint_id}-{id}"),
+                                        &origin,
+                                        (under_left, content_x),
+                                        font,
+                                        theme,
+                                    ),
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {

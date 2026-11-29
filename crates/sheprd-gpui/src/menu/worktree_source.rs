@@ -18,7 +18,7 @@ use sheprd_client::Method;
 
 mod note;
 
-pub(in crate::menu) use note::{Note, write_note};
+pub(crate) use note::Note;
 
 /// Which part of the new worktree dialog is showing. A closed set: the tab
 /// strip, the key routing, and the panel geometry all match on it.
