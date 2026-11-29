@@ -349,7 +349,7 @@ impl SettingsWindow {
             theme,
             shared,
             source,
-            section: Section::Theme,
+            section: Section::General,
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
             search_results: None,
