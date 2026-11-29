@@ -3,12 +3,14 @@
 //! Recovery only reads: an absent receipt never authorizes another launch.
 
 use super::{Agent, Host, Opened, Started, Step, Worktree, script};
-use sheprd_client::shell_quote;
+use serde_json::json;
+use sheprd_core_client::Method;
 use sheprd_core_client::wire::{List, TerminalState};
 use std::sync::atomic::AtomicBool;
 
 mod end;
 mod error;
+mod rpc;
 pub use end::{checkout_idle, end, end_verified};
 pub use error::{Error, Result};
 
@@ -32,9 +34,12 @@ pub struct Owner<'a> {
     pub value: &'a str,
 }
 
+const PROGRAM_LABEL: &str = "sheprd.agent.program";
+
 impl Owner<'_> {
     fn validate(self) -> Result<()> {
-        if self.key.is_empty()
+        if self.key == PROGRAM_LABEL
+            || self.key.is_empty()
             || self.key.len() > 128
             || self.value.is_empty()
             || self.value.len() > 256
@@ -72,27 +77,20 @@ pub fn start(
             cancelled,
         )?);
     }
-    let argv = command(agent);
-    let program = argv
-        .iter()
-        .map(|arg| shell_quote(arg))
-        .collect::<Vec<_>>()
-        .join(" ");
-    // Run the agent itself so a recovered live terminal cannot be a shell
-    // into which a different occupant was typed. `keep` never replays it.
-    let line = format!(
-        "core_cli run --bg --json --no-parent --keep --cwd {} --label {} -- {program}\n",
-        shell_quote(&tree.path),
-        shell_quote(&format!("{}={}", owner.key, owner.value)),
-    );
-    let output = host
-        .capture(&line, cancelled)
+    let (program, env) = host
+        .agent_launch(agent.kind.binary(), cancelled)
         .map_err(script(Step::StartAgent))?;
-    let ran: super::Ran =
-        serde_json::from_slice(output.trim_ascii()).map_err(|source| super::Error::Decode {
-            step: Step::StartAgent,
-            source,
-        })?;
+    let argv = command(&program, agent);
+    let ran: crate::work::Ran = rpc::call(
+        host,
+        Method::TerminalRun,
+        json!({
+            "argv": argv, "env": env, "cwd": tree.path, "keep": true, "no_parent": true,
+            "labels": { (owner.key): owner.value, (PROGRAM_LABEL): program },
+        }),
+        Step::StartAgent,
+        cancelled,
+    )?;
     Ok(Started::Herdr2 {
         terminal: ran.address,
     })
@@ -131,17 +129,8 @@ pub fn inspect(
     cancelled: &AtomicBool,
 ) -> Result<Started> {
     owner.validate()?;
-    let line = format!(
-        "core_cli ls --all --json --label {}\n",
-        shell_quote(&format!("{}={}", owner.key, owner.value))
-    );
-    let output = host.capture(&line, cancelled).map_err(script(Step::List))?;
-    let list: List =
-        serde_json::from_slice(output.trim_ascii()).map_err(|source| super::Error::Decode {
-            step: Step::List,
-            source,
-        })?;
-    let argv = command(agent);
+    let list = rpc::inventory(host, Some(owner), cancelled)?;
+    let argv = command(agent.kind.binary(), agent);
     select(
         list, &tree.path, owner, &argv, expected, purpose, agent.kind,
     )
@@ -167,7 +156,7 @@ fn select(
         || !(terminal.state == TerminalState::Live
             || (purpose == Purpose::End && terminal.state == TerminalState::Finished))
         || terminal.cwd != path
-        || terminal.argv != argv
+        || !matches_launch(&terminal, argv)
         // Messaging types into the agent, so it must still be in front.
         // Ending may also find the shell `--keep` left at its prompt once
         // the agent exited; a program started there since is the user's.
@@ -175,7 +164,7 @@ fn select(
             && !terminal.foreground.as_ref().is_some_and(|foreground| {
                 crate::teleport::AgentKind::identify(None, &foreground.name, &foreground.argv)
                     == Some(kind)
-                    || foreground.argv == argv
+                    || foreground.argv == terminal.argv
                     || (purpose == Purpose::End && at_prompt(&foreground.name, &foreground.argv))
             }))
         || expected.is_some_and(|expected| terminal.address != expected)
@@ -185,6 +174,18 @@ fn select(
     Ok(Started::Herdr2 {
         terminal: terminal.address,
     })
+}
+
+/// The program label and argv were saved together by terminal.run. Use
+/// that receipt even after an upgrade moves or removes the executable.
+fn matches_launch(terminal: &sheprd_core_client::wire::Terminal, expected: &[String]) -> bool {
+    let (Some((program, args)), Some((binary, expected_args))) =
+        (terminal.argv.split_first(), expected.split_first())
+    else {
+        return false;
+    };
+    let saved = terminal.labels.get(PROGRAM_LABEL).unwrap_or(binary);
+    program == saved && saved.rsplit('/').next() == Some(binary.as_str()) && args == expected_args
 }
 
 /// Whether a foreground process is a bare shell waiting at its prompt:
@@ -200,8 +201,8 @@ fn at_prompt(name: &str, argv: &[String]) -> bool {
     }
 }
 
-fn command(agent: &Agent<'_>) -> Vec<String> {
-    let mut argv = agent.kind.start_argv(None);
+fn command(program: &str, agent: &Agent<'_>) -> Vec<String> {
+    let mut argv = vec![program.to_owned()];
     if let Some(model) = agent.model.filter(|model| super::valid_model(model)) {
         argv.extend(["--model".into(), model.into()]);
     }

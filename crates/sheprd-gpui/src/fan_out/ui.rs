@@ -624,7 +624,7 @@ impl SheprdWindow {
                                     )
                                     .child(
                                         div()
-                                            .truncate()
+                                            .when(!failed, |text| text.truncate())
                                             .debug_selector(move || {
                                                 format!("fan-out-status-{index}")
                                             })

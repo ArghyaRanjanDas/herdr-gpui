@@ -392,10 +392,20 @@ exec "$herdr_core" "$@"
         idle: Duration,
         cancelled: &AtomicBool,
     ) -> sheprd_client::Result<Vec<u8>> {
+        self.capture_input(body, &[], idle, cancelled)
+    }
+
+    pub(crate) fn capture_input(
+        &self,
+        body: &str,
+        input: &[u8],
+        idle: Duration,
+        cancelled: &AtomicBool,
+    ) -> sheprd_client::Result<Vec<u8>> {
         let mut output = Vec::new();
         self.stream(
             body,
-            &[][..],
+            input,
             &mut output,
             ScriptLimits {
                 output: QUERY_OUTPUT,
@@ -531,6 +541,50 @@ exec "$herdr_core" "$@"
         local::search_path(home.as_deref(), path.as_deref())
     }
 
+    /// Resolve the launch command in the picker's search environment. Return
+    /// its tool path for shebang interpreters and preserve the terminal identity
+    /// variables that herdr-core's run CLI normally forwards.
+    pub(crate) fn agent_launch(
+        &self,
+        binary: &str,
+        cancelled: &AtomicBool,
+    ) -> sheprd_client::Result<(String, std::collections::BTreeMap<String, String>)> {
+        let search = if self.is_local() {
+            let path =
+                std::env::join_paths(self.local_search_path()).map_err(std::io::Error::other)?;
+            format!(
+                "PATH={}\n",
+                shell_quote(
+                    path.to_str()
+                        .ok_or_else(|| std::io::Error::other("agent search path is not UTF-8"))?
+                )
+            )
+        } else {
+            LOGIN_SEARCH_PATH.to_owned()
+        };
+        let lookup = format!(
+            r#"{search}program=$(command -v {binary} || :)
+case "$program" in /*) printf '%s\0' "$program" "PATH=$PATH";; *) printf '%s\0' {binary};; esac
+for key in TERM TERM_PROGRAM TERM_PROGRAM_VERSION COLORTERM; do
+    if value=$(printenv "$key"); then printf '%s\0' "$key=$value"; fi
+done
+"#,
+            binary = shell_quote(binary)
+        );
+        let output = self.capture(&lookup, cancelled)?;
+        let text = std::str::from_utf8(&output).map_err(std::io::Error::other)?;
+        let mut fields = text.split_terminator('\0');
+        let program = fields
+            .next()
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| std::io::Error::other("missing agent program"))?;
+        let env = fields
+            .filter_map(|field| field.split_once('='))
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect();
+        Ok((program.to_owned(), env))
+    }
+
     /// The script line running `herdr_cli` with `args`, each quoted.
     pub fn herdr_line(args: &[&str]) -> String {
         let command = args
@@ -622,6 +676,11 @@ exec "$herdr_core" "$@"
     }
 }
 
+// The prelude covers common installs, the login shell adds version managers.
+const LOGIN_SEARCH_PATH: &str = r#"login=$("${SHELL:-/bin/sh}" -lc 'printf %s "$PATH"' </dev/null 2>/dev/null || :)
+PATH="$PATH:$login"
+"#;
+
 /// A script printing each of `programs` the user's login shell can find on
 /// its host, one per line, for [`Host::installed_programs`] or a caller that
 /// reads it as part of a larger script. It changes `PATH`, so a caller that
@@ -635,9 +694,7 @@ pub fn installed_programs_script(programs: &[&str]) -> String {
     // The login shell sees version managers configured in the user's
     // profile; the prelude PATH covers the common install locations.
     format!(
-        r#"login=$("${{SHELL:-/bin/sh}}" -lc 'printf %s "$PATH"' </dev/null 2>/dev/null || :)
-PATH="$PATH:$login"
-for program in {names}; do
+        r#"{LOGIN_SEARCH_PATH}for program in {names}; do
     if command -v "$program" >/dev/null 2>&1; then printf '%s\n' "$program"; fi
 done
 "#

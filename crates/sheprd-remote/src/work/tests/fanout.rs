@@ -57,7 +57,27 @@ fn interrupted_creation_without_receipt_never_claims_a_matching_branch() {
 #[test]
 fn atomic_agent_run_labels_ownership_and_never_types_a_second_start() {
     let fixture = Fixture::new();
-    fixture.program("herdr-core", "echo '{\"address\":\"t9\"}'");
+    fixture.program("lane-interpreter", "exit 0");
+    crate::test_executable::write(
+        fixture.home.join(".local/bin/claude"),
+        "#!/usr/bin/env lane-interpreter\n",
+        0o755,
+    )
+    .unwrap();
+    fixture.program(
+        "herdr-core",
+        r#"[ "$1" = connect ] || exit 1
+PATH=/usr/bin:/bin exec python3 -c '
+import json, os, subprocess, sys
+request = json.load(sys.stdin)
+params = request["params"]
+assert request["method"] == "terminal.run" and params["keep"] and params["no_parent"]
+assert params["labels"]["sheprd.fanout.lane"] == "lane-a"
+assert params["argv"] == [params["labels"]["sheprd.agent.program"]]
+subprocess.run(params["argv"], env=dict(os.environ, **params["env"]), check=True)
+print(json.dumps({"id": request["id"], "result": {"address": "t9"}}))'
+"#,
+    );
     let tree = Worktree {
         path: "/work/lane".into(),
         opened: Opened::Herdr2,
@@ -80,8 +100,7 @@ fn atomic_agent_run_labels_ownership_and_never_types_a_second_start() {
     )
     .unwrap();
     let calls = fixture.calls();
-    assert_eq!(calls.len(), 1);
-    assert!(calls[0].contains("--label sheprd.fanout.lane=lane-a"));
-    assert!(calls[0].starts_with("run --bg --json --no-parent --keep"));
-    assert!(!calls.iter().any(|call| call.starts_with("send ")));
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], "connect");
+    assert!(calls[1].ends_with("/.local/bin/claude"));
 }
