@@ -47,13 +47,14 @@ fn english_matches_the_protocol() {
 }
 
 #[test]
-fn divider_shows_the_recorded_local_finish_time_before_usage() {
+fn divider_shows_the_recorded_local_finish_time_before_usage() -> anyhow::Result<()> {
+    use anyhow::Context as _;
     use chrono::TimeZone;
 
     let at = Local
         .with_ymd_and_hms(2025, 2, 12, 14, 7, 36)
         .single()
-        .unwrap();
+        .context("expected a unique local time for the recorded turn")?;
     let mut summary = TurnSummary {
         duration_ms: 98_000,
         ended_ms: Some(at.timestamp_millis() as u64),
@@ -72,6 +73,7 @@ fn divider_shows_the_recorded_local_finish_time_before_usage() {
     );
     summary.ended_ms = Some(u64::MAX);
     assert_eq!(plain(turn(&summary)), summary.describe());
+    Ok(())
 }
 
 #[test]
