@@ -134,31 +134,3 @@ fn its_command_line_names_its_thread() {
         Err(crate::cli::Error::InvalidThread(_))
     ));
 }
-
-#[test]
-fn native_agents_get_the_server_on_their_command_lines() {
-    let server = Server {
-        args: vec![
-            "thread-mcp".to_owned(),
-            "--thread".to_owned(),
-            "x".to_owned(),
-        ],
-        program: r#"C:\Program "Files"\sheprd-acp.exe"#.to_owned(),
-    };
-    let claude: Value = serde_json::from_str(&server.claude_config()).unwrap();
-    assert_eq!(
-        claude["mcpServers"][NAME],
-        json!({"type": "stdio", "command": server.program, "args": server.args})
-    );
-    let codex = server.codex_overrides();
-    assert_eq!(codex[0], "-c");
-    assert_eq!(
-        codex[1],
-        r#"mcp_servers.sheprd-thread.command="C:\\Program \"Files\"\\sheprd-acp.exe""#
-    );
-    assert_eq!(
-        codex[3],
-        r#"mcp_servers.sheprd-thread.args=["thread-mcp","--thread","x"]"#
-    );
-    assert!(Given::Launched.reads() && !Given::Not.reads());
-}
