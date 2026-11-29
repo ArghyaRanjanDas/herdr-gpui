@@ -28,6 +28,10 @@ final class Conversation {
     private(set) var heard = ""
     /// What the agent does while it has said nothing yet.
     private(set) var doing: String?
+    /// Why the provider's words were not used, the phone's going instead.
+    private(set) var notice: String?
+    /// The cloud service that writes down what was said, if one was chosen.
+    private let transcription = try? TranscriptionAccount.load()
     let listener = VoiceListener()
     let reply = SpokenReply()
     let started = Date()
@@ -51,7 +55,7 @@ final class Conversation {
         doing = nil
         phase = .starting
         do {
-            try await listener.start(names: [], conversation: true) { [weak self] words in
+            try await listener.start(names: [], conversation: true, record: transcription != nil) { [weak self] words in
                 self?.hear(words)
             }
             if phase == .starting { phase = .listening }
@@ -77,10 +81,22 @@ final class Conversation {
         pause.cancel()
         phase = .working
         await listener.stop()
-        let words = listener.text
+        var words = listener.text
         guard !words.isEmpty, !ended else {
             await listen()
             return
+        }
+        notice = nil
+        if let transcription, let audio = listener.recorded {
+            // The phone's words show while the provider's are on their way.
+            heard = words
+            do {
+                let better = try await transcription.transcribe(audio)
+                if !better.isEmpty { words = better }
+            } catch {
+                notice = "\(transcription.provider.name) could not transcribe, so the phone's words were sent. \(error.localizedDescription)"
+            }
+            guard !ended else { return }
         }
         heard = words
         turn = SpokenTurn(after: lastEntry)

@@ -1,7 +1,9 @@
 import CryptoKit
+import SheprdVoice
 import SwiftUI
 
 struct SpeakingVoiceSettings: View {
+    @Environment(AppModel.self) private var model
     @State private var saved: SpeechAccount?
     @State private var provider: SpeechProvider?
     @State private var showingProviders = false
@@ -138,28 +140,38 @@ struct SpeakingVoiceSettings: View {
                 if let provider {
                     SecureField("API key", text: $key)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if provider == .elevenlabs && ElevenLabsKey.looksLikeID(key) {
+                        Label(ElevenLabsKey.notTheID, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     if provider == .openrouter {
                         Button("Sign in with OpenRouter") { beginSignIn() }
                         if verifier != nil {
                             SecureField("Authorization code from OpenRouter", text: $code)
-                            Button("Finish Sign In") { run { try await finishSignIn() } }
+                            Button("Finish Sign In") { run("sign in") { try await finishSignIn() } }
                                 .disabled(code.isEmpty)
                         }
                     }
                     if provider == .elevenlabs {
-                        Button("Load My Voices") { run { choices = try await account?.choices() ?? [] } }
+                        Button("Load My Voices") { run("load voices") { choices = try await account?.choices() ?? [] } }
                             .disabled(account?.valid != true)
                     }
-                    Menu("Choose Voice") {
-                        ForEach(provider.voices, id: \.self) { id in Button(id) { voice = id } }
+                    Menu {
+                        ForEach(provider.voices, id: \.self) { id in Button(SpeechAccount.voiceName(id) ?? id) { voice = id } }
                         ForEach(choices) { choice in Button(choice.name) { voice = choice.id } }
+                    } label: {
+                        LabeledContent("Voice", value: choices.first { $0.id == voice }?.name
+                            ?? SpeechAccount.voiceName(voice) ?? "Custom")
                     }
-                    TextField("Voice ID", text: $voice).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    LabeledContent("Voice ID") {
+                        TextField("Voice ID", text: $voice).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+                    }
                 }
                 Button("Preview") {
                     let selected = account
                     previewing = true
-                    run {
+                    run("preview") {
                         defer { previewing = false }
                         guard try await speaker.play("Two chats need you. Would you like to open the first?", account: selected)
                         else { throw SpeechFailure.playback }
@@ -171,7 +183,7 @@ struct SpeakingVoiceSettings: View {
                         saved = account
                         showingProviders = false
                         message = "Using \(provider?.name ?? "Apple")"
-                    } catch { message = error.localizedDescription }
+                    } catch { fail(error, "save") }
                 }
                 .disabled(account == saved || (provider != nil && account?.valid != true))
                 if let savedProvider = saved?.provider, savedProvider == provider {
@@ -188,7 +200,10 @@ struct SpeakingVoiceSettings: View {
                 if busy { ProgressView() }
                 if !message.isEmpty { Text(message).font(.footnote) }
             } footer: {
-                Text("Cloud voices are AI-generated. Spoken text goes to the selected provider and uses your credits. Pairing copies the active voice and API key to a device without a voice account.")
+                VStack(alignment: .leading, spacing: 6) {
+                    if provider == .elevenlabs { Text(ElevenLabsKey.speakingPermissions) }
+                    Text("Cloud voices are AI-generated. Spoken text goes to the selected provider and uses your credits. Pairing copies the active voice and API key to a device without a voice account.")
+                }
             }
         }
         .toolbar(.visible, for: .navigationBar)
@@ -221,13 +236,19 @@ struct SpeakingVoiceSettings: View {
         }
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+    private func run(_ action: String, _ operation: @escaping @MainActor () async throws -> Void) {
         busy = true
         message = ""
         Task {
             defer { busy = false }
-            do { try await operation() } catch { message = error.localizedDescription }
+            do { try await operation() } catch { fail(error, action) }
         }
+    }
+
+    /// Shows `error` here and writes it to the computers' logs.
+    private func fail(_ error: Error, _ action: String) {
+        message = error.localizedDescription
+        model.fleet.reportVoice("speaking voice \(provider?.name ?? "Apple") \(action): \(error.localizedDescription)")
     }
 
     private func beginSignIn() {

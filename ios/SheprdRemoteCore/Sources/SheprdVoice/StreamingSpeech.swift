@@ -6,10 +6,11 @@ import Foundation
 @MainActor
 public final class StreamingSpeech {
     public enum Failure: LocalizedError {
-        case response(Int), invalid, audio(OSStatus)
+        /// The provider refused, saying why when it did.
+        case response(Int, String?), invalid, audio(OSStatus)
         public var errorDescription: String? {
             switch self {
-            case let .response(code): "The voice provider returned HTTP \(code)."
+            case let .response(code, said): "The voice provider returned HTTP \(code)" + (said.map { ": \($0)" } ?? ".")
             case .invalid: "The voice provider returned invalid or oversized audio."
             case let .audio(status): "Speech playback failed (\(status))."
             }
@@ -75,7 +76,7 @@ public final class StreamingSpeech {
             do {
                 let (bytes, response) = try await session.bytes(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard (200..<300).contains(status) else { throw Failure.response(status) }
+                guard (200..<300).contains(status) else { throw Failure.response(status, await ProviderMessage.read(bytes)) }
                 let limit = 8 * 1024 * 1024
                 guard response.expectedContentLength <= limit else { throw Failure.invalid }
                 var chunk = Data()
@@ -120,7 +121,7 @@ public final class StreamingSpeech {
         try await withTaskCancellationHandler {
             let (bytes, response) = try await session.bytes(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(status) else { throw Failure.response(status) }
+            guard (200..<300).contains(status) else { throw Failure.response(status, await ProviderMessage.read(bytes)) }
             let limit = 8 * 1024 * 1024
             guard response.expectedContentLength <= limit else { throw Failure.invalid }
             var chunk = Data()

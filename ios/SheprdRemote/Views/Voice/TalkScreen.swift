@@ -32,6 +32,16 @@ struct TalkScreen: View {
             if let transcript = store.transcript { conversation.update(transcript) }
             await conversation.listen()
         }
+        // What went wrong goes to the computers' logs too.
+        .onChange(of: conversation?.notice) { _, notice in
+            if let notice { model.fleet.reportVoice("voice mode: \(notice)") }
+        }
+        .onChange(of: conversation?.reply.problem) { _, problem in
+            if let problem { model.fleet.reportVoice("voice mode speech: \(problem)") }
+        }
+        .onChange(of: conversation?.phase) { _, phase in
+            if case let .failed(problem) = phase { model.fleet.reportVoice("voice mode: \(problem)") }
+        }
         .onChange(of: store.transcript) { _, transcript in
             if let transcript { conversation?.update(transcript) }
         }
@@ -164,6 +174,11 @@ private struct TalkStage: View {
                 .frame(height: 170, alignment: .top)
                 .opacity(captions ? 1 : 0)
                 .animation(.snappy, value: conversation.phase)
+            if let notice = conversation.notice {
+                Text(notice).font(.footnote).foregroundStyle(.orange)
+                    .multilineTextAlignment(.center).lineLimit(3)
+                    .padding(.horizontal, 28)
+            }
         }
     }
 

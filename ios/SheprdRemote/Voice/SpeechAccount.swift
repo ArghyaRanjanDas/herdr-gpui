@@ -1,4 +1,5 @@
 import Foundation
+import SheprdVoice
 
 enum SpeechProvider: String, CaseIterable, Codable {
     case elevenlabs, openai, deepgram, openrouter
@@ -71,6 +72,19 @@ struct SpeechAccount: Codable, Equatable {
         return request
     }
 
+    /// The name of a built-in voice, for a voice ID that would mean
+    /// nothing to the person. Others are named once their list loads.
+    static func voiceName(_ id: String) -> String? {
+        switch id {
+        case "JBFqnCBsd6RMkjVDRZzb": "George"
+        case "marin", "cedar", "coral", "alloy", "nova", "sage": id.capitalized
+        case "aura-2-thalia-en": "Thalia"
+        case "aura-2-apollo-en": "Apollo"
+        case "en_paul_neutral": "Paul"
+        default: nil
+        }
+    }
+
     struct Choice: Decodable, Identifiable {
         let voice_id: String
         let name: String
@@ -94,12 +108,14 @@ struct SpeechAccount: Codable, Equatable {
 }
 
 enum SpeechFailure: LocalizedError {
-    case invalid, playback, response(Int)
+    /// The provider refused, saying why when it did.
+    case invalid, playback, response(Int, String?)
     var errorDescription: String? {
         switch self {
         case .invalid: "Check the voice ID, API key, and text length."
         case .playback: "Speech playback was interrupted."
-        case let .response(status): "The voice provider returned HTTP \(status). Check the account’s key and available credits."
+        case let .response(status, said):
+            "The voice provider returned HTTP \(status)" + (said.map { ": \($0)" } ?? ". Check the account’s key and available credits.")
         }
     }
 }
@@ -117,7 +133,7 @@ final class SpeechHTTP: NSObject, URLSessionTaskDelegate {
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw SpeechFailure.response(status) }
+        guard (200..<300).contains(status) else { throw SpeechFailure.response(status, await ProviderMessage.read(bytes)) }
         guard response.expectedContentLength <= limit else { throw SpeechFailure.invalid }
         var data = Data()
         for try await byte in bytes {
