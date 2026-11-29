@@ -357,7 +357,11 @@ Server-Sent Events. It changes nothing.
 ### Logs
 
 One line at start (addresses, limits, whether the dashboard is on) and one
-per failed dashboard login. No addresses, routes, sessions, or payloads.
+per failed dashboard login. Busy dial refusals also log a reason and a
+process-local count at doubling milestones (1, 2, 4, 8, …): per-route,
+total-session, per-key, per-dialer-address, listener-queue-full, or
+listener-unavailable. These warnings include no addresses, keys, routes,
+session ids, or payloads. Counters reset when the relay restarts.
 
 Routes and session ids are in URL paths (`/v1/dial/{route}`,
 `/v1/accept/{session}`), so whatever sits in front could log them.
