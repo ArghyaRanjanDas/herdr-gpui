@@ -50,6 +50,32 @@ fn late_none_probe_does_not_overwrite_seeded_origin() {
 }
 
 #[test]
+fn local_cache_pressure_evicts_local_misses_before_remote_origins() {
+    let mut cache = WorktreeOriginCache::default();
+    let remote_path = "/remote/worktree".to_owned();
+    cache.insert("ssh-devbox".into(), remote_path.clone(), Some(saved(500)));
+
+    // Fill every remaining slot with active local misses.
+    let mut active_local: Vec<String> = (0..(MAX_ENTRIES - 1))
+        .map(|i| format!("/local/ws-{i}"))
+        .collect();
+    for path in &active_local {
+        cache.finish_probe("local".into(), path.clone(), None);
+    }
+
+    // Adding one more active local checkout exceeds capacity; eviction must
+    // drop a recoverable local miss rather than the seeded remote origin.
+    let extra = "/local/ws-extra".to_owned();
+    active_local.push(extra.clone());
+    let pending = cache.take_unprobed("local", &active_local);
+    assert_eq!(pending, vec![("local".to_owned(), extra)]);
+    assert_eq!(
+        cache.get("ssh-devbox", &remote_path).map(|c| c.number),
+        Some(500)
+    );
+}
+
+#[test]
 fn unlisted_pull_request_stand_in_preserves_pr_kind_and_derives_web_url() {
     let gh_pr = Item::stand_in(ItemKey {
         source: SourceKey {

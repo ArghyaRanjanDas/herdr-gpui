@@ -120,7 +120,7 @@ impl WorktreeOriginCache {
                 continue;
             }
             if self.entries.len() + self.in_flight.len() > MAX_ENTRIES {
-                self.evict_one_outside(&active);
+                self.evict_one_outside(endpoint, &active);
             }
             if self.entries.len() + self.in_flight.len() > MAX_ENTRIES {
                 // Every slot is currently occupied by active workspaces or
@@ -149,16 +149,19 @@ impl WorktreeOriginCache {
         }
     }
 
-    /// Evicts one cached entry, strongly preferring entries outside `active`,
-    /// then `None` misses, then oldest `touched`.
-    fn evict_one_outside(&mut self, active: &HashSet<&str>) {
+    /// Evicts one cached entry, always preferring recoverable `None` misses
+    /// over `Some(...)` hits and entries on the polled `endpoint` over remote
+    /// endpoints that cannot be re-probed from local disk.
+    fn evict_one_outside(&mut self, endpoint: &str, active: &HashSet<&str>) {
         if let Some(victim) = self
             .entries
             .iter()
-            .min_by_key(|((_, path), entry)| {
+            .min_by_key(|((entry_endpoint, path), entry)| {
+                let on_polled = entry_endpoint == endpoint;
                 (
-                    active.contains(path.as_str()),
                     entry.value.is_some(),
+                    !on_polled,
+                    on_polled && active.contains(path.as_str()),
                     entry.touched,
                 )
             })
