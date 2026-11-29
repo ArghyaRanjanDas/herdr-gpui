@@ -3,7 +3,7 @@
 use std::process::Command;
 
 fn binary() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_sheprd-acp"))
+    sheprd_client::new_command(env!("CARGO_BIN_EXE_sheprd-acp"))
 }
 
 #[test]
