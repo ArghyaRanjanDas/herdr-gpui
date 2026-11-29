@@ -161,9 +161,8 @@ document.addEventListener("DOMContentLoaded", function () {
       Windows: { cmd: "irm https://sheprd.org/install.ps1 | iex", req: "x86_64 and ARM64, in PowerShell. No admin rights needed." }
     };
     var current = /Windows/.test(ua) ? "Windows" : /Linux|X11/.test(ua) && !/Android/.test(ua) ? "Linux" : "macOS";
-    var os = el("div", "ins-os");
-    os.setAttribute("role", "group");
-    os.setAttribute("aria-label", "Your system");
+    var os = root.querySelector(".ins-os");
+    var iosLink = os.querySelector("a");
     var cmd = el("div", "ins-cmd");
     var code = el("code");
     var copy = el("button", "ins-copy", "Copy");
@@ -185,7 +184,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var b = el("button", null, name);
       b.type = "button";
       b.addEventListener("click", function () { current = name; draw(); });
-      os.appendChild(b);
+      os.insertBefore(b, iosLink);
       return b;
     });
     function draw() {
@@ -203,8 +202,7 @@ document.addEventListener("DOMContentLoaded", function () {
         setTimeout(function () { copy.textContent = "Copy"; }, 1500);
       }, function () { status.textContent = "Copy failed; select the command instead."; });
     });
-    root.textContent = "";
-    root.appendChild(os);
+    root.querySelector(".ins-fallback").remove();
     root.appendChild(cmd);
     root.appendChild(req);
     draw();
