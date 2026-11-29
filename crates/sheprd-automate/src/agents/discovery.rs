@@ -134,12 +134,19 @@ fn is_core_idle(status: Option<StatusState>) -> bool {
 /// matches `pr` either by its tracked PR rail `(repo, number)` or by its git
 /// branch inside the exact same repository. Never matches across repositories
 /// or when repository identity cannot be verified.
+///
+/// Fork pull requests never match: anyone can open one with a head branch named
+/// like a local agent's branch, and its title and checks would then reach a
+/// trusted agent as a prompt.
 pub(crate) fn find_agent_for_pr<'a>(
     open: &'a [OpenAgent],
     pr: &PullRequest,
     repo_slug: &str,
     repo_common: Option<&Path>,
 ) -> Option<&'a OpenAgent> {
+    if !pr.is_same_repository() {
+        return None;
+    }
     if let Some(agent) = open.iter().find(|agent| {
         agent.pull_requests.iter().any(|(tracked_repo, num)| {
             *num == pr.number && tracked_repo.eq_ignore_ascii_case(repo_slug)
