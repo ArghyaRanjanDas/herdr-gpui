@@ -11,6 +11,13 @@
 # Only when that is not enough is the whole directory dropped.
 set -euo pipefail
 
+# Runner service updates can replace .path, hiding the toolchain installed
+# by guest-setup.sh. GITHUB_PATH applies to all later steps in this job.
+cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+if [[ -n "${GITHUB_PATH:-}" && -x "$cargo_bin/rustup" ]] && ! command -v rustup >/dev/null; then
+  printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
+fi
+
 git clean -ffdx -e /target/
 git reset --hard --quiet HEAD
 

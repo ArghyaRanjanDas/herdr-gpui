@@ -661,14 +661,7 @@ private struct ChatTitleRibbon: View {
         HStack(spacing: 10) {
             Button(action: openSession) {
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        if canOpenSession {
-                            Image(systemName: "chevron.down.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     if !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.caption)
@@ -680,6 +673,7 @@ private struct ChatTitleRibbon: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-session-title")
             .disabled(!canOpenSession)
             .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
 
