@@ -4,24 +4,34 @@
 //! owner receipt, so only the core's inventory decides.
 
 use super::*;
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 
 /// This computer with `HOME` at `home`, whose `herdr-core` logs each call
-/// and answers `ls` with `terminals`.
+/// and answers `terminal.list` with `terminals`.
 fn host(home: &Path, terminals: &str) -> Host {
+    let script = r#"#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+home = Path(os.environ["HOME"])
+inventory = home / "inventory"
+args = sys.argv[1:]
+with (home / "calls.log").open("a") as log:
+    print(" ".join(args), file=log)
+
+if args == ["connect"]:
+    request = json.load(sys.stdin)
+    assert request["method"] == "terminal.list" and request["params"]["all"]
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": json.loads(inventory.read_text())}))
+elif args == ["kill", "--json", "--", "t9"]:
+    inventory.write_text('{"terminals":[]}')
+elif args != ["keep", "--off", "--json", "--", "t9"]:
+    sys.exit(1)
+"#;
     let bin = home.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let log = home.join("calls.log");
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\nls) cat '{}' ;;\nkill) echo '{{\"terminals\":[]}}' > '{}' ;;\nesac\n",
-        log.display(),
-        home.join("inventory").display(),
-        home.join("inventory").display(),
-    );
+    crate::test_executable::write(bin.join("herdr-core"), script, 0o755).unwrap();
     std::fs::write(home.join("inventory"), terminals).unwrap();
-    let core = bin.join("herdr-core");
-    std::fs::write(&core, script).unwrap();
-    std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut host = origin().host;
     host.env = vec![("HOME".into(), home.display().to_string())];
     host
@@ -115,7 +125,7 @@ fn a_shell_in_the_lane_keeps_its_checkout_and_nothing_is_killed() {
     let host = host(&home, &shell);
     let removed = remove(&host, &tree);
     assert!(matches!(removed, Err(Error::AgentUncertain)), "{removed:?}");
-    assert!(calls(&home).iter().all(|call| call.starts_with("ls ")));
+    assert_eq!(calls(&home), ["connect"]);
     assert!(Path::new(&tree.path).exists());
 }
 
