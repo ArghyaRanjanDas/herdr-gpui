@@ -137,6 +137,8 @@ Limits:
 
 The header shows how long the running turn has taken, how full the context window is (yellow past 75%, red past 90%), and what the session has cost when the agent reports it. It also stops a turn and switches back to the pane's terminal. Buttons under it pick the agent's model, thinking level, and mode; the gear lists the rest. In the prompt box, `/` completes the agent's commands and Up recalls earlier prompts. During a turn, Enter or Send queues your message for the next turn. To steer an agent that supports it, click the curved arrow on the queued message. Hover over the arrow to see what it does, or click × to withdraw the message.
 
+When a turn finishes, its divider shows how long it took. If the chat recorded a finish time, the divider also shows that time in your local time zone and how long ago it was, such as `1h01 ago`.
+
 ### What the agent is doing
 
 While a turn runs, the row above the composer says what the agent is doing, such as `Editing server/purpose.ts… · 42s +1 more 11m 10s`. Click it to list the running steps, each with its own time.

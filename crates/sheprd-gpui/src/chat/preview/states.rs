@@ -7,12 +7,12 @@ use sheprd_chat_protocol::{
     Tokens, Transcript, Turn, TurnEnd, TurnSummary,
 };
 
-fn ended(end: TurnEnd) -> Entry {
+fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
     Entry {
         id: EntryId(3),
         kind: EntryKind::Turn(TurnSummary {
             duration_ms: 42_000,
-            ended_ms: None,
+            ended_ms: Some(ended_ms),
             end,
             tokens: Some(Tokens {
                 input: 18_600,
@@ -49,5 +49,7 @@ pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
         }
     };
     transcript.status = Status::Idle;
-    transcript.entries.push(ended(end));
+    transcript
+        .entries
+        .push(ended(end, now_ms.saturating_sub(61 * 60_000)));
 }

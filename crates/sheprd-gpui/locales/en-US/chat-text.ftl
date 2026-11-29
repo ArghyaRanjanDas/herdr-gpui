@@ -15,6 +15,8 @@ chat-text-turn-limit = Stopped at its limit after { $duration }
 chat-text-turn-refused = Refused after { $duration }
 chat-text-turn-failed = Failed after { $duration }
 chat-text-turn-other = Ended after { $duration }
+chat-text-hours-ago = { $hours }h{ $minutes } ago
+chat-text-turn-time = { $turn } · { $time }
 # The same with the tokens the turn used. $turn is one of the lines above;
 # $input, $output, and $thought are counts such as "3.2k".
 chat-text-turn-tokens = { $turn } · { $input } in · { $output } out

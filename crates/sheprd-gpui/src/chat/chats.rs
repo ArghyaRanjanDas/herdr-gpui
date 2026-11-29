@@ -692,6 +692,7 @@ pub(crate) struct Chats {
     released: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// Chats being continued in the panes Herdr restored.
     pub(super) restore: super::restore::Restore,
+    pub(super) age_clock: super::text::AgeClock,
     /// The second a running turn's timer last redrew at.
     pub(crate) ticked: u64,
     /// A new chat whose tab is being made.

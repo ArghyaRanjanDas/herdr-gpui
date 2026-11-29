@@ -3,6 +3,7 @@
 //! for herdr-acp's own view; the window writes them in its language.
 
 use crate::i18n::fl;
+use chrono::{DateTime, Local};
 use sheprd_chat_protocol::{TurnEnd, TurnSummary, display};
 
 /// `950ms`, `12s`, `3m 4s`, or `1h 2m`.
@@ -24,8 +25,6 @@ pub(crate) fn duration(ms: u64) -> String {
     }
 }
 
-/// `Worked 12s · 3.2k in · 450 out`: how a turn ended, how long it took,
-/// and the tokens it used when the agent reports them.
 /// The divider where another agent took over the conversation.
 pub(crate) fn handoff(handoff: &sheprd_chat_protocol::HandedOver) -> String {
     let agent = handoff.to.display_name();
@@ -44,6 +43,51 @@ pub(crate) fn handoff(handoff: &sheprd_chat_protocol::HandedOver) -> String {
     )
 }
 
+const MINUTE_MS: u64 = 60_000;
+
+/// One deadline shared by the turn dividers drawn in a window. Only rendering
+/// an age arms it, so a hidden transcript stops requesting refreshes.
+#[derive(Default)]
+pub(super) struct AgeClock {
+    next_ms: std::cell::Cell<Option<u64>>,
+}
+
+impl AgeClock {
+    pub(super) fn label(&self, ended_ms: Option<u64>, now_ms: u64) -> Option<String> {
+        let ended_ms = ended_ms?;
+        finished_at(ended_ms)?;
+        let elapsed = now_ms.saturating_sub(ended_ms);
+        let minutes = elapsed / MINUTE_MS;
+        let next = now_ms
+            .max(ended_ms)
+            .saturating_add(MINUTE_MS - elapsed % MINUTE_MS);
+        self.next_ms
+            .set(Some(self.next_ms.get().map_or(next, |old| old.min(next))));
+        Some(match minutes {
+            0 => fl!("ago-now"),
+            1..60 => fl!("ago-minutes", count = minutes),
+            _ => fl!(
+                "chat-text-hours-ago",
+                hours = minutes / 60,
+                minutes = format!("{:02}", minutes % 60)
+            ),
+        })
+    }
+
+    pub(super) fn refresh_due(&self, now_ms: u64) -> bool {
+        if self.next_ms.get().is_some_and(|at| now_ms >= at) {
+            self.next_ms.set(None);
+            return true;
+        }
+        false
+    }
+}
+
+fn finished_at(ms: u64) -> Option<DateTime<chrono::Utc>> {
+    DateTime::from_timestamp_millis(i64::try_from(ms).ok()?)
+}
+
+/// The turn divider includes the local finish time when the transcript records it.
 pub(crate) fn turn(summary: &TurnSummary) -> String {
     let duration = duration(summary.duration_ms);
     let ended = match summary.end {
@@ -53,6 +97,14 @@ pub(crate) fn turn(summary: &TurnSummary) -> String {
         TurnEnd::Refused => fl!("chat-text-turn-refused", duration = duration),
         TurnEnd::Failed => fl!("chat-text-turn-failed", duration = duration),
         TurnEnd::Other => fl!("chat-text-turn-other", duration = duration),
+    };
+    let ended = match summary.ended_ms.and_then(finished_at) {
+        Some(at) => fl!(
+            "chat-text-turn-time",
+            turn = ended,
+            time = at.with_timezone(&Local).format("%H:%M").to_string()
+        ),
+        None => ended,
     };
     let Some(tokens) = &summary.tokens else {
         return ended;

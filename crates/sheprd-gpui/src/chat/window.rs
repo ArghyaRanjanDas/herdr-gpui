@@ -285,7 +285,9 @@ impl SheprdWindow {
         }
         // A running turn's timer moves once a second, and so does the time
         // of a shell that outlives its turn.
-        let second = super::now_ms() / 1000;
+        let now_ms = super::now_ms();
+        changed |= self.chats.age_clock.refresh_due(now_ms);
+        let second = now_ms / 1000;
         if self.chats.panes().any(|pane| {
             let transcript = pane.session.transcript();
             transcript.turn.is_some() || transcript.running().total() > 0
