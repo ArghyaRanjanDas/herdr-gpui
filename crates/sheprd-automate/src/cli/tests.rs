@@ -13,8 +13,8 @@ fn output(command: &Command, paths: &Paths) -> (ExitCode, String) {
 }
 
 const NIGHTLY: &str = r#"
-herdr.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = "3h" }
-herdr.at("03:00", { tz = "Europe/Paris" }, function(fire)
+sheprd.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = "3h" }
+sheprd.at("03:00", { tz = "Europe/Paris" }, function(fire)
   pull("main")
   sh("just ci")
   agent { harness = "claude", worktree = "nightly-" .. fire.date, prompt = "Review main." }
@@ -209,7 +209,7 @@ fn errors_are_json_when_asked() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::under(dir.path());
     let file = dir.path().join("broken.luau");
-    fs::write(&file, "herdr.manual(function() end)").unwrap();
+    fs::write(&file, "sheprd.manual(function() end)").unwrap();
     let (code, text) = output(&Command::Check { file, json: true }, &paths);
     assert_eq!(code, ExitCode::FAILURE);
     let value = serde_json::from_str::<serde_json::Value>(&text).unwrap();
@@ -262,7 +262,7 @@ fn a_script_is_approved_by_hash_then_can_be_run_by_hand() {
     let script = fixture.script(
         &repo,
         "deploy",
-        "herdr.manual(function() notify(\"go\") end)\n",
+        "sheprd.manual(function() notify(\"go\") end)\n",
     );
     let paths = &fixture.paths;
     let repo_add = Command::Repo {

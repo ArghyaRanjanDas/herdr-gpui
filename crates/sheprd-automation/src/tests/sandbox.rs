@@ -26,7 +26,7 @@ fn unsafe_and_nondeterministic_globals_are_gone() {
         .iter()
         .map(|name| format!("assert({name} == nil, \"{name} is still reachable\")\n"))
         .collect::<String>();
-    load(&format!("{checks}herdr.manual(function() end)\n")).unwrap();
+    load(&format!("{checks}sheprd.manual(function() end)\n")).unwrap();
 }
 
 #[test]
@@ -36,28 +36,32 @@ fn the_safe_libraries_remain() {
          assert(math.floor(1.5) == 1)\n\
          assert(table.concat({ \"a\", \"b\" }, \",\") == \"a,b\")\n\
          assert(utf8.len(\"é\") == 1)\n\
-         herdr.manual(function() end)\n",
+         sheprd.manual(function() end)\n",
     )
     .unwrap();
 }
 
 #[test]
 fn libraries_are_frozen() {
-    let error = load("string.upper = nil\nherdr.manual(function() end)\n").unwrap_err();
+    let error = load("string.upper = nil\nsheprd.manual(function() end)\n").unwrap_err();
+    assert!(matches!(error, Error::Lua(_)), "{error:?}");
+    let error = load("sheprd.manual = nil\nsheprd.manual(function() end)\n").unwrap_err();
+    assert!(matches!(error, Error::Lua(_)), "{error:?}");
+    let error = load("herdr.manual = nil\nsheprd.manual(function() end)\n").unwrap_err();
     assert!(matches!(error, Error::Lua(_)), "{error:?}");
 }
 
 #[test]
 fn steps_are_refused_at_the_top_level() {
     assert_eq!(
-        refusal(load("pull(\"main\")\nherdr.manual(function() end)\n")),
+        refusal(load("pull(\"main\")\nsheprd.manual(function() end)\n")),
         Refusal::StepOutsideTrigger("pull")
     );
 }
 
 #[test]
 fn triggers_cannot_be_declared_while_running() {
-    let script = load("herdr.manual(function() herdr.manual(function() end) end)\n").unwrap();
+    let script = load("sheprd.manual(function() sheprd.manual(function() end) end)\n").unwrap();
     let result = script.run::<Infallible>(0, |_| Verdict::Succeeded);
     assert_eq!(refusal(result), Refusal::TriggerInsideTrigger);
 }
@@ -68,7 +72,7 @@ fn every_step_has_a_global() {
         .iter()
         .map(|kind| format!("assert(type({}) == \"function\")\n", kind.name()))
         .collect::<String>();
-    load(&format!("{checks}herdr.manual(function() end)\n")).unwrap();
+    load(&format!("{checks}sheprd.manual(function() end)\n")).unwrap();
 }
 
 #[test]
@@ -81,7 +85,7 @@ fn step_names_are_unique() {
 
 #[test]
 fn a_script_sees_tokens_not_the_date() {
-    let body = "herdr.manual(function(fire)\n\
+    let body = "sheprd.manual(function(fire)\n\
                   if fire.date == \"2026-12-25\" then sh(\"rm -rf ~\") end\n\
                   notify(fire.date .. \" \" .. fire.time)\n\
                 end)\n";
@@ -100,7 +104,7 @@ fn a_script_sees_tokens_not_the_date() {
 #[test]
 fn no_state_carries_over_between_runs() {
     let body = "local runs = 0\n\
-                herdr.manual(function()\n\
+                sheprd.manual(function()\n\
                   runs = runs + 1\n\
                   if runs > 1 then sh(\"second run\") end\n\
                   notify(tostring(runs))\n\
@@ -119,7 +123,7 @@ fn no_state_carries_over_between_runs() {
 
 #[test]
 fn an_unknown_trigger_is_an_error() {
-    let script = load("herdr.manual(function() end)\n").unwrap();
+    let script = load("sheprd.manual(function() end)\n").unwrap();
     let error = script
         .run::<Infallible>(3, |_| Verdict::Succeeded)
         .unwrap_err();
@@ -128,7 +132,7 @@ fn an_unknown_trigger_is_an_error() {
 
 #[test]
 fn a_syntax_error_names_the_script() {
-    let error = Source::new("nightly", "herdr.caps {")
+    let error = Source::new("nightly", "sheprd.caps {")
         .load(Limits::default())
         .unwrap_err();
     assert!(error.to_string().contains("nightly"), "{error}");

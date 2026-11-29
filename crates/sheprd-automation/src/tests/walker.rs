@@ -39,7 +39,7 @@ fn a_run_on_its_plan_passes() {
 
 #[test]
 fn a_call_the_plan_lacks_is_refused() {
-    let approved = plan("herdr.manual(function() notify(\"approved\") end)");
+    let approved = plan("sheprd.manual(function() notify(\"approved\") end)");
     let mut walker = Walker::new(approved.triggers.first().unwrap());
     let other = Call {
         step: Step::Sh {
@@ -66,7 +66,7 @@ fn a_call_the_plan_lacks_is_refused() {
 
 #[test]
 fn nothing_follows_a_stopping_failure() {
-    let approved = plan("herdr.manual(function() pull(\"main\") notify(\"after\") end)");
+    let approved = plan("sheprd.manual(function() pull(\"main\") notify(\"after\") end)");
     let trigger = approved.triggers.first().unwrap();
     let mut walker = Walker::new(trigger);
     walker.record(false);

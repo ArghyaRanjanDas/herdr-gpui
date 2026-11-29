@@ -24,7 +24,7 @@ pub enum Error {
     NoHome,
     #[error("{} is not in a personal or repository automations folder", .0.display())]
     NotAutomation(PathBuf),
-    #[error("{0} is not approved on this host in its current form; run `herdr-automate approve`")]
+    #[error("{0} is not approved on this host in its current form; run `sheprd-automate approve`")]
     NotApproved(String),
     #[error("{} is not a git repository", .0.display())]
     NotRepository(PathBuf),
@@ -37,7 +37,7 @@ pub enum Error {
     #[error("sample script already exists at {}", .0.display())]
     SampleExists(PathBuf),
     #[error(
-        "the state database has schema {found}; this herdr-automate reads schema {} and older",
+        "the state database has schema {found}; this sheprd-automate reads schema {} and older",
         crate::store::SCHEMA_VERSION
     )]
     Schema { found: i64 },
@@ -47,7 +47,9 @@ pub enum Error {
     Settings(#[from] crate::settings::Error),
     #[error("state database: {0}")]
     Store(#[from] rusqlite::Error),
-    #[error("the daemon did not start within {seconds} seconds; see `herdr-automate log --daemon`")]
+    #[error(
+        "the daemon did not start within {seconds} seconds; see `sheprd-automate log --daemon`"
+    )]
     StartTimeout { seconds: u64 },
     #[error("unknown sample `{0}`; run `sheprd-automate samples` to list available samples")]
     UnknownSample(String),

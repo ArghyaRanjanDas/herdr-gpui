@@ -34,12 +34,12 @@ fn shell_commands_get_output_through_variables() {
     let (command, env) = values(&tails, &[]).fill_shell("echo {log_tail:1} {log_tail:1} on {date}");
     assert_eq!(
         command,
-        "echo \"$HERDR_LOG_TAIL_1\" \"$HERDR_LOG_TAIL_1\" on 2026-10-22"
+        "echo \"$SHEPRD_LOG_TAIL_1\" \"$SHEPRD_LOG_TAIL_1\" on 2026-10-22"
     );
     assert_eq!(
         env,
         [(
-            "HERDR_LOG_TAIL_1".to_owned(),
+            "SHEPRD_LOG_TAIL_1".to_owned(),
             "$(rm -rf ~); `id`".to_owned()
         )]
     );
@@ -85,19 +85,19 @@ fn output_references_are_quoted_for_where_they_sit() {
     let fill = |command: &str| values(&tails, &[]).fill_shell(command).0;
     assert_eq!(
         fill(r#"printf '%s\n' "{log_tail:1}""#),
-        r#"printf '%s\n' "${HERDR_LOG_TAIL_1}""#
+        r#"printf '%s\n' "${SHEPRD_LOG_TAIL_1}""#
     );
     assert_eq!(
         fill("echo 'said: {log_tail:1}!'"),
-        r#"echo 'said: '"$HERDR_LOG_TAIL_1"'!'"#
+        r#"echo 'said: '"$SHEPRD_LOG_TAIL_1"'!'"#
     );
     assert_eq!(
         fill(r#"echo "$(printf %s {log_tail:1})""#),
-        r#"echo "$(printf %s "$HERDR_LOG_TAIL_1")""#
+        r#"echo "$(printf %s "$SHEPRD_LOG_TAIL_1")""#
     );
     assert_eq!(
         fill("echo `echo {log_tail:1}` \"x\" {log_tail:1}"),
-        "echo `echo \"$HERDR_LOG_TAIL_1\"` \"x\" \"$HERDR_LOG_TAIL_1\""
+        "echo `echo \"$SHEPRD_LOG_TAIL_1\"` \"x\" \"$SHEPRD_LOG_TAIL_1\""
     );
     assert_eq!(fill(r"echo \{log_tail:1}"), r"echo \{log_tail:1}");
     assert_eq!(fill("echo \"it's {date}\""), "echo \"it's 2026-10-22\"");

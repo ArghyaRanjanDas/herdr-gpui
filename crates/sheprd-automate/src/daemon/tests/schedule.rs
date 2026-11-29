@@ -27,7 +27,7 @@ fn an_interval_fires_once_its_interval_has_passed_since_it_was_turned_on() {
     let script = fixture.script(
         &repo,
         "often",
-        "herdr.every(\"1m\", function() notify(\"tick\") end)\n",
+        "sheprd.every(\"1m\", function() notify(\"tick\") end)\n",
     );
     let (mut daemon, finished) = daemon(&fixture);
     daemon.store.add_repo(&repo.to_string_lossy(), 1).unwrap();
@@ -71,7 +71,7 @@ fn run_now_reads_a_script_approved_since_the_last_scan() {
     let script = fixture.script(
         &repo,
         "fresh",
-        "herdr.manual(function() notify(\"hi\") end)\n",
+        "sheprd.manual(function() notify(\"hi\") end)\n",
     );
     let path = script.to_string_lossy().into_owned();
     let hash = Source::read(&script).unwrap().hash;

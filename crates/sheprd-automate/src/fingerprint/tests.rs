@@ -1,7 +1,7 @@
 use super::*;
 use sheprd_automation::Limits;
 
-const CAPS: &str = "herdr.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"1h\" }\n";
+const CAPS: &str = "sheprd.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"1h\" }\n";
 
 fn plan(body: &str) -> (Source, Plan) {
     let source = Source::new("s", format!("{CAPS}{body}"));
@@ -22,7 +22,7 @@ fn repo(run: &str) -> tempfile::TempDir {
 
 #[test]
 fn a_script_without_run_is_pinned_to_itself() {
-    let (source, plan) = plan("herdr.manual(function() sh(\"x\") end)");
+    let (source, plan) = plan("sheprd.manual(function() sh(\"x\") end)");
     let dir = repo("just ci");
     let found = Fingerprint::of(&source, &plan, Some(dir.path()));
     assert_eq!(found.hash, source.hash);
@@ -32,7 +32,7 @@ fn a_script_without_run_is_pinned_to_itself() {
 
 #[test]
 fn a_script_that_runs_worktree_scripts_is_pinned_to_them_too() {
-    let (source, plan) = plan("herdr.manual(function() run(\"run\") end)");
+    let (source, plan) = plan("sheprd.manual(function() run(\"run\") end)");
     let first = repo("just ci");
     let pinned = Fingerprint::of(&source, &plan, Some(first.path()));
     assert_ne!(pinned.hash, source.hash);
@@ -63,7 +63,7 @@ fn a_script_that_runs_worktree_scripts_is_pinned_to_them_too() {
 #[test]
 fn a_run_only_on_a_failure_path_counts() {
     let (source, plan) = plan(
-        "herdr.manual(function()\n  if not sh(\"x\", { check = false }).ok then run(\"setup\") end\nend)",
+        "sheprd.manual(function()\n  if not sh(\"x\", { check = false }).ok then run(\"setup\") end\nend)",
     );
     let dir = repo("just ci");
     assert_ne!(
@@ -74,13 +74,13 @@ fn a_run_only_on_a_failure_path_counts() {
 
 #[test]
 fn a_personal_script_has_no_worktree_scripts() {
-    let (source, plan) = plan("herdr.manual(function() run(\"run\") end)");
+    let (source, plan) = plan("sheprd.manual(function() run(\"run\") end)");
     assert_eq!(Fingerprint::of(&source, &plan, None).hash, source.hash);
 }
 
 #[test]
 fn hidden_characters_are_shown_and_nothing_is_cut() {
-    let (source, plan) = plan("herdr.manual(function() run(\"run\") end)");
+    let (source, plan) = plan("sheprd.manual(function() run(\"run\") end)");
     let long = format!("echo {} \\u001b[2Kgone \\u202eevil", "x".repeat(10_000));
     let dir = repo(&long);
     let shown = Fingerprint::of(&source, &plan, Some(dir.path()))
@@ -98,7 +98,7 @@ fn hidden_characters_are_shown_and_nothing_is_cut() {
 
 #[test]
 fn a_missing_script_and_an_empty_one_differ() {
-    let (source, plan) = plan("herdr.manual(function() run(\"run\") end)");
+    let (source, plan) = plan("sheprd.manual(function() run(\"run\") end)");
     let with_run = repo("x");
     let base = Fingerprint::of(&source, &plan, Some(with_run.path())).hash;
     let dir = tempfile::tempdir().unwrap();

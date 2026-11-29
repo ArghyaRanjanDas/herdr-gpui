@@ -244,7 +244,8 @@ fn wait_on_busy_chat_waits_for_queued_prompts_own_turn() {
             },
         )
         .unwrap();
-        write_frame(
+        // The client may finish and drop its socket as soon as `Turn { turn: None }` arrives.
+        match write_frame(
             &mut server,
             &ServerMessage::Change {
                 cursor,
@@ -252,8 +253,15 @@ fn wait_on_busy_chat_waits_for_queued_prompts_own_turn() {
                     status: Status::Idle,
                 },
             },
-        )
-        .unwrap();
+        ) {
+            Ok(()) => {}
+            Err(sheprd_chat_protocol::Error::Io(err))
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                ) => {}
+            Err(err) => panic!("unexpected server write error: {err}"),
+        }
     });
 
     let stop = Arc::new(AtomicBool::new(false));

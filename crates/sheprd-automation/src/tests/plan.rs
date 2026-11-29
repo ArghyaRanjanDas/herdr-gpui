@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) const NIGHTLY: &str = r#"
-herdr.at("03:00", { tz = "Europe/Paris" }, function(fire)
+sheprd.at("03:00", { tz = "Europe/Paris" }, function(fire)
   pull("main")
   local v = sh("just ci", { check = false })
   if not v.ok then
@@ -68,7 +68,7 @@ test
 #[test]
 fn a_long_or_multiline_command_is_shown_whole() {
     let text = plan(
-        "herdr.manual(function()\n\
+        "sheprd.manual(function()\n\
            sh(\"echo safe\\nrm -rf build\")\n\
            sh(\"short\")\n\
          end)",
@@ -88,7 +88,7 @@ fn a_long_or_multiline_command_is_shown_whole() {
 #[test]
 fn ignoring_a_failure_continues() {
     let plan =
-        plan("herdr.manual(function() run(\"run\", { check = false }) notify(\"done\") end)");
+        plan("sheprd.manual(function() run(\"run\", { check = false }) notify(\"done\") end)");
     let steps = &plan.triggers.first().unwrap().steps;
     assert_eq!(steps.first().unwrap().on_failure, Failure::Continues);
 }
@@ -96,7 +96,7 @@ fn ignoring_a_failure_continues() {
 #[test]
 fn returning_on_failure_ends_the_run() {
     let plan = plan(
-        "herdr.manual(function()\n\
+        "sheprd.manual(function()\n\
            if not run(\"run\", { check = false }).ok then return end\n\
            notify(\"clean\")\n\
          end)",
@@ -113,7 +113,7 @@ fn returning_on_failure_ends_the_run() {
 fn combined_failures_are_planned_too() {
     // Only both failing reaches the alarm; single failures would not show it.
     let plan = plan(
-        "herdr.manual(function()\n\
+        "sheprd.manual(function()\n\
            local a = sh(\"first\", { check = false })\n\
            local b = sh(\"second\", { check = false })\n\
            if not a.ok and not b.ok then notify(\"both failed\") end\n\
@@ -133,7 +133,7 @@ fn combined_failures_are_planned_too() {
 #[test]
 fn too_many_paths_are_refused() {
     let body = format!(
-        "herdr.manual(function()\n{}end)",
+        "sheprd.manual(function()\n{}end)",
         "sh(\"x\", { check = false })\n".repeat(9)
     );
     let error = Plan::build(&source(&body), Limits::default()).unwrap_err();
@@ -145,7 +145,7 @@ fn too_many_paths_are_refused() {
 
 #[test]
 fn a_manual_trigger_plans_by_name() {
-    let plan = plan("herdr.manual({ name = \"deploy\" }, function() notify(\"go\") end)");
+    let plan = plan("sheprd.manual({ name = \"deploy\" }, function() notify(\"go\") end)");
     assert!(plan.to_string().contains("deploy: manual only"));
 }
 
