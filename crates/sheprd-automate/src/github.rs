@@ -40,6 +40,9 @@ const OPEN_PRS_QUERY: &str = r#"query($owner: String!, $repo: String!, $after: S
         url
         headRefName
         headRefOid
+        isCrossRepository
+        headRepositoryOwner { login }
+        baseRepository { owner { login } }
         reviewDecision
         mergeStateStatus
         commits(last: 1) {
@@ -183,10 +186,29 @@ pub struct PullRequest {
     pub url: String,
     pub head_branch: String,
     pub head_sha: String,
+    /// GitHub's `isCrossRepository`; `true` when unknown so parsing fails closed.
+    pub cross_repository: bool,
+    /// Login owning the head repository; `None` when GitHub omits it (deleted fork).
+    pub head_owner: Option<String>,
+    /// Login owning the base repository the pull request targets.
+    pub base_owner: Option<String>,
     pub review_decision: Option<String>,
     pub merge_state: Option<String>,
     pub failed_checks: Vec<String>,
     pub greptile: Option<GreptileReview>,
+}
+
+impl PullRequest {
+    /// Whether the head branch lives in the base repository itself, so only
+    /// people with push access to it could have written the branch. Fork pull
+    /// requests, and any whose ownership GitHub did not report, are untrusted.
+    pub fn is_same_repository(&self) -> bool {
+        !self.cross_repository
+            && matches!(
+                (self.head_owner.as_deref(), self.base_owner.as_deref()),
+                (Some(head), Some(base)) if head.eq_ignore_ascii_case(base)
+            )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -527,6 +549,18 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
     let url = node.get("url")?.as_str()?.to_owned();
     let head_branch = node.get("headRefName")?.as_str()?.to_owned();
     let head_sha = node.get("headRefOid")?.as_str()?.to_owned();
+    let cross_repository = node
+        .get("isCrossRepository")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let head_owner = node
+        .pointer("/headRepositoryOwner/login")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let base_owner = node
+        .pointer("/baseRepository/owner/login")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let review_decision = node
         .get("reviewDecision")
         .and_then(Value::as_str)
@@ -632,6 +666,9 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
         url,
         head_branch,
         head_sha,
+        cross_repository,
+        head_owner,
+        base_owner,
         review_decision,
         merge_state,
         failed_checks,

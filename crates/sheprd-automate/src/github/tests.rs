@@ -42,6 +42,9 @@ fn parses_greptile_scores_and_rejects_impersonators() {
                             "url": "https://github.com/org/app/pull/10",
                             "headRefName": "feat/a",
                             "headRefOid": "abc123",
+                            "isCrossRepository": false,
+                            "headRepositoryOwner": { "login": "org" },
+                            "baseRepository": { "owner": { "login": "org" } },
                             "reviewDecision": "REVIEW_REQUIRED",
                             "mergeStateStatus": "CLEAN",
                             "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": [
@@ -83,6 +86,10 @@ fn parses_greptile_scores_and_rejects_impersonators() {
     assert!(matches_pr_condition(&prs[0], PrCondition::GreptileBelow5).is_some());
     assert!(matches_pr_condition(&prs[0], PrCondition::CiFailed).is_some());
     assert_eq!(prs[0].failed_checks, vec!["ci / test"]);
+    assert!(prs[0].is_same_repository());
+    // Missing repository fields fail closed as a fork.
+    assert!(prs[1].cross_repository);
+    assert!(!prs[1].is_same_repository());
 
     assert_eq!(prs[1].greptile.as_ref().map(|g| g.score), Some(5));
     assert!(matches_pr_condition(&prs[1], PrCondition::GreptileBelow5).is_none());
