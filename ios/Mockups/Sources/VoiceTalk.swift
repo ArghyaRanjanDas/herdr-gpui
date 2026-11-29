@@ -299,9 +299,9 @@ struct TalkFullScreen: View {
                 .frame(height: 150, alignment: .top)
                 Spacer()
                 HStack(spacing: 22) {
-                    RoundControl(symbol: phase == .listening ? "mic.fill" : "mic.slash")
-                    RoundControl(symbol: "captions.bubble")
-                    RoundControl(symbol: phase == .speaking ? "hand.raised.fill" : "pause.fill")
+                    RoundControl(symbol: "mic.fill")
+                        .opacity(phase == .listening ? 1 : 0.45)
+                    RoundControl(symbol: phase == .speaking ? "hand.raised.fill" : (phase == .working ? "stop.fill" : "arrow.up"))
                     RoundControl(symbol: "xmark", prominent: true, tint: .red)
                 }
                 .padding(.bottom, 24)

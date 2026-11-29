@@ -69,7 +69,6 @@ pub(crate) struct Talk {
     /// When voice mode opened, for its clock and to tell it from a later one.
     opened: Instant,
     closing: bool,
-    captions: bool,
     /// The transcript as last followed.
     seen: (u64, u64),
     /// What was drawn last, so a tick redraws only when it changed.
@@ -89,7 +88,6 @@ impl Talk {
             focus,
             opened: Instant::now(),
             closing: false,
-            captions: true,
             seen: (0, 0),
             drawn: 0,
             waves: waves::Waves::default(),

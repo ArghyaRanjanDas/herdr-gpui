@@ -10,14 +10,13 @@ struct TalkScreen: View {
     let store: ChatStore
     let title: String
     @State private var conversation: Conversation?
-    @State private var captions = true
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Spacer()
             if let conversation {
-                TalkStage(conversation: conversation, captions: captions)
+                TalkStage(conversation: conversation)
             }
             Spacer()
             controls
@@ -75,9 +74,6 @@ struct TalkScreen: View {
                 await conversation?.toggleMute()
             }
             .disabled(phase != .listening && phase != .muted && phase != .starting)
-            round(captions ? "captions.bubble.fill" : "captions.bubble", label: captions ? "Hide captions" : "Show captions") {
-                captions.toggle()
-            }
             switch phase {
             case .speaking:
                 round("hand.raised.fill", label: "Interrupt") { await conversation?.interrupt() }
@@ -117,7 +113,6 @@ struct TalkScreen: View {
 /// The waves, who is talking, and the caption.
 private struct TalkStage: View {
     let conversation: Conversation
-    let captions: Bool
 
     private var tint: Color {
         switch conversation.phase {
@@ -172,7 +167,6 @@ private struct TalkStage: View {
                 .lineLimit(5)
                 .padding(.horizontal, 28).padding(.top, 14)
                 .frame(height: 170, alignment: .top)
-                .opacity(captions ? 1 : 0)
                 .animation(.snappy, value: conversation.phase)
             if let notice = conversation.notice {
                 Text(notice).font(.footnote).foregroundStyle(.orange)

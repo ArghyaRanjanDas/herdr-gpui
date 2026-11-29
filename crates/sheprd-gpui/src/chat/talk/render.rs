@@ -20,7 +20,7 @@ const SAID: usize = 160;
 const MAX_CAPTION: usize = 600;
 const WAVES_WIDTH: f32 = 640.;
 const WAVES_HEIGHT: f32 = 200.;
-const GLOW: f32 = 260.;
+const GLOW: f32 = 140.;
 const CONTROL: f32 = 52.;
 const END: f32 = 60.;
 
@@ -164,7 +164,14 @@ impl SheprdWindow {
             .absolute()
             .size(px(GLOW))
             .rounded_full()
-            .bg(rgba((tint << 8) | 0x1c));
+            .bg(rgba((tint << 8) | 0x08))
+            .shadow(vec![BoxShadow {
+                color: rgba((tint << 8) | 0x28).into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(64.),
+                spread_radius: px(24.),
+                inset: false,
+            }]);
         let waves = div()
             .relative()
             .w_full()
@@ -205,9 +212,6 @@ impl SheprdWindow {
                     .justify_center()
                     .text_center()
                     .text_size(px(self.chat_text_size() + 4.))
-                    .when(!talk.captions && look != Look::Unavailable, |caption| {
-                        caption.opacity(0.)
-                    })
                     .child(self.render_chat_voice_caption(talk, look, cx)),
             )
             .children(self.render_chat_voice_notice(talk));
@@ -276,6 +280,8 @@ impl SheprdWindow {
         let conversation = &talk.conversation;
         let quiet = |text: String| {
             div()
+                .w_full()
+                .min_w_0()
                 .text_color(rgb(theme.subtext()))
                 .child(text)
                 .into_any_element()
@@ -292,6 +298,7 @@ impl SheprdWindow {
             Look::Listening | Look::Muted => quiet(safe_text(conversation.heard(), MAX_CAPTION)),
             Look::Working => match conversation.doing() {
                 Some(doing) => div()
+                    .max_w_full()
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -306,6 +313,8 @@ impl SheprdWindow {
                     .child(div().min_w_0().truncate().child(safe_text(doing, 200)))
                     .into_any_element(),
                 None => div()
+                    .w_full()
+                    .min_w_0()
                     .text_color(rgb(theme.muted))
                     .child(safe_text(conversation.heard(), MAX_CAPTION))
                     .into_any_element(),
@@ -320,6 +329,8 @@ impl SheprdWindow {
                 };
                 let dimmed = text.len() - now.len();
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_color(rgb(theme.foreground))
                     .child(StyledText::new(text).with_highlights([(
                         0..dimmed,
@@ -402,7 +413,7 @@ impl SheprdWindow {
         )
     }
 
-    /// Mute, captions, the control for the moment, and the end button.
+    /// Mute, the control for the moment, and the end button.
     fn render_chat_voice_controls(
         &self,
         chat: &ChatPane,
@@ -434,33 +445,6 @@ impl SheprdWindow {
                 move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.chat_voice_step(&pane, |talk| talk.toggle_mute(), cx);
-                }
-            }));
-        let captions = self
-            .chat_voice_control(
-                "chat-voice-captions",
-                "icons/captions.svg",
-                if talk.captions {
-                    fl!("chat-voice-hide-captions")
-                } else {
-                    fl!("chat-voice-show-captions")
-                },
-                true,
-            )
-            .when(talk.captions, |button| button.bg(rgb(theme.active)))
-            .on_click(cx.listener({
-                let pane = pane.clone();
-                move |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(talk) = this
-                        .chats
-                        .pane_mut(&pane)
-                        .and_then(|pane| pane.voice.as_deref_mut())
-                    {
-                        talk.captions = !talk.captions;
-                        this.redraw_terminal(cx);
-                        cx.notify();
-                    }
                 }
             }));
         let context = self.render_chat_voice_context(&pane, talk, look, cx);
@@ -496,7 +480,6 @@ impl SheprdWindow {
             .pt(px(12.))
             .pb(px(24.))
             .child(mute)
-            .child(captions)
             .children(context)
             .child(end)
     }

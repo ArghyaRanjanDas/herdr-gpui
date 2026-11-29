@@ -111,7 +111,7 @@ desktop margins must not be baked into these images. The paw fits both masks.
 `chevron-down.svg`, `collapse-all.svg`, `expand-all.svg`, `git-branch.svg`, `sessions.svg`, `file.svg`, `teleport.svg`,
 `teleport-back.svg`, `zoom.svg`, the `window-*.svg` controls, `pull-request.svg`,
 `issue.svg`, `beads.svg`, `user.svg`, `cpu.svg`, `brain.svg`, and voice mode's
-`waveform.svg`, `mic.svg`, `mic-off.svg`, `captions.svg`, `hand.svg`, and
+`waveform.svg`, `mic.svg`, `mic-off.svg`, `hand.svg`, and
 `stop.svg` are original interface artwork.
 GPUI renders these as masks tinted by the current theme.
 

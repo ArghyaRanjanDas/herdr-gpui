@@ -757,7 +757,7 @@ that chat pane, or `sheprd chat voice [on|off|toggle] [--pane ID]`
 ([CLI](cli.md)). It covers the pane, not the window: the agent's name, how
 long voice mode has been open, big layered waves coloured for the moment
 (blue listening, orange working, terracotta speaking, grey muted, red after a
-failure), what is going on, and round controls for the microphone, captions,
+failure), what is going on, and round controls for the microphone,
 the step at hand (send now, interrupt, stop the agent, try again), and a red
 button that ends it. Escape ends it too, and so does the pane leaving the
 screen or turning back to its terminal.

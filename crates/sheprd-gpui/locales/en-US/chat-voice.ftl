@@ -27,8 +27,6 @@ chat-voice-system-voice = The system voice reads instead. { $problem }
 # Tooltips of voice mode's round controls.
 chat-voice-mute = Mute
 chat-voice-unmute = Turn the microphone on
-chat-voice-hide-captions = Hide captions
-chat-voice-show-captions = Show captions
 chat-voice-send = Send now
 chat-voice-interrupt = Interrupt
 chat-voice-stop = Stop the agent

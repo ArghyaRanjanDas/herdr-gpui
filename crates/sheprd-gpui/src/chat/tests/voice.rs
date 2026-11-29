@@ -93,7 +93,7 @@ fn the_waveform_opens_voice_mode_over_the_chat_and_escape_ends_it(cx: &mut TestA
     assert!(cx.debug_bounds("chat-voice-clock").is_some());
     // Without a provider it asks for one and offers Settings > Voice.
     assert!(cx.debug_bounds("chat-voice-settings").is_some());
-    for control in ["chat-voice-mute", "chat-voice-captions", "chat-voice-end"] {
+    for control in ["chat-voice-mute", "chat-voice-end"] {
         assert!(cx.debug_bounds(control).is_some(), "{control}");
     }
     assert!(cx.debug_bounds("chat-voice-send").is_none());

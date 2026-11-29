@@ -208,7 +208,7 @@ Every part of the note is a template you can replace. Copy the built-in file fro
 
 Click the waveform button beside a chat's send button to talk with its agent. Voice mode covers that chat with big waves, coloured for who is talking: blue while it listens, orange while the agent works, terracotta while it reads the answer, grey when muted. Speak, then pause: what you said is written down by your transcription provider and sent as a prompt, the answer is read aloud as it arrives, and the microphone listens again. Everything stays in the chat as text, and your prompts are marked **Spoken**.
 
-The buttons under the waves mute the microphone, hide or show captions, and do what fits the moment: send now without waiting for a pause, interrupt the answer being read, stop the agent while it works, or try again after a problem. The red button or Escape ends voice mode. Without a transcription provider, voice mode asks you to choose one and opens Settings > Voice. Agents can open it with `sheprd chat voice`.
+The buttons under the waves mute the microphone and do what fits the moment: send now without waiting for a pause, interrupt the answer being read, stop the agent while it works, or try again after a problem. The red button or Escape ends voice mode. Without a transcription provider, voice mode asks you to choose one and opens Settings > Voice. Agents can open it with `sheprd chat voice`.
 
 ## Voice settings
 

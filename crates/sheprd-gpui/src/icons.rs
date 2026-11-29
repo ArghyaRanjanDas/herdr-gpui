@@ -287,7 +287,6 @@ embedded_icons! {
     "bell-off.svg",
     "bell.svg",
     "brain.svg",
-    "captions.svg",
     "chart.svg",
     "chat.svg",
     "check.svg",
