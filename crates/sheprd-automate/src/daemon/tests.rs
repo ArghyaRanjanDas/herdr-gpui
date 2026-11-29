@@ -24,7 +24,7 @@ fn the_daemon_runs_an_approved_script_on_request_and_shuts_down() {
     let script = fixture.script(
         &repo,
         "hello",
-        "herdr.manual({ name = \"greet\" }, function(fire) notify(\"hello on \" .. fire.date) end)\n",
+        "sheprd.manual({ name = \"greet\" }, function(fire) notify(\"hello on \" .. fire.date) end)\n",
     );
     let store = fixture.store();
     store.add_repo(&repo.to_string_lossy(), 1).unwrap();
@@ -89,7 +89,7 @@ fn an_unapproved_script_never_runs() {
     let script = fixture.script(
         &repo,
         "sneaky",
-        "herdr.manual(function() notify(\"x\") end)\n",
+        "sheprd.manual(function() notify(\"x\") end)\n",
     );
     let store = fixture.store();
     store.add_repo(&repo.to_string_lossy(), 1).unwrap();
@@ -123,10 +123,10 @@ fn an_unapproved_script_never_runs() {
 fn manual_runs_pick_their_trigger() {
     let source = Source::new(
         "t",
-        "herdr.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"1h\" }\n\
-         herdr.every(\"1h\", function() end)\n\
-         herdr.manual({ name = \"deploy\" }, function() end)\n\
-         herdr.manual(function() end)\n",
+        "sheprd.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"1h\" }\n\
+         sheprd.every(\"1h\", function() end)\n\
+         sheprd.manual({ name = \"deploy\" }, function() end)\n\
+         sheprd.manual(function() end)\n",
     );
     let plan = Plan::build(&source, sheprd_automation::Limits::default()).unwrap();
     assert_eq!(

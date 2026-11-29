@@ -1,7 +1,7 @@
 use crate::chat::{
     prepared::{Body, Part, Prepared},
     tests::{Program, agent, cursor, overlay, snapshot},
-    visual::{self, DiagramStyle, Shown, Source, VisualId, Visuals},
+    visual::{self, MathStyle, Shown, Source, VisualId, Visuals},
 };
 use crate::{
     config::{Config, Theme},
@@ -21,18 +21,17 @@ fn file() -> FileLink {
     }
 }
 
-#[gpui::test]
-fn thumbnails_share_worker_and_retention_limits_and_cache_failures(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
-    let style = DiagramStyle::of(&Theme::default(), &Config::default().ui);
+#[test]
+fn thumbnails_share_worker_and_retention_limits_and_cache_failures() {
+    let style = MathStyle::of(&Theme::default(), &Config::default().ui);
     let mut visuals = Visuals::default();
     for n in 0..visual::MAX_RICH_VISUALS + 10 {
         visuals.want(VisualId::of(n), Source::Thumbnail(file()));
     }
     assert_eq!(visuals.rich_budget().0, visual::MAX_RICH_VISUALS);
-    let jobs = visuals.jobs(&style, &renderer);
+    let jobs = visuals.jobs(&style);
     assert_eq!(jobs.len(), visual::MAX_RUNNING);
-    assert!(visuals.jobs(&style, &renderer).is_empty());
+    assert!(visuals.jobs(&style).is_empty());
     let mut completed = Vec::new();
     for job in jobs {
         let (id, ticket, result) = job.run();
@@ -40,14 +39,13 @@ fn thumbnails_share_worker_and_retention_limits_and_cache_failures(cx: &mut Test
         assert!(matches!(visuals.shown(id), Shown::Failed(_)));
         completed.push(id);
     }
-    let next = visuals.jobs(&style, &renderer);
+    let next = visuals.jobs(&style);
     assert!(next.iter().all(|job| !completed.contains(&job.id)));
 }
 
-#[gpui::test]
-fn thumbnail_survives_transcript_refresh_and_leaves_with_its_card(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
-    let style = DiagramStyle::of(&Theme::default(), &Config::default().ui);
+#[test]
+fn thumbnail_survives_transcript_refresh_and_leaves_with_its_card() {
+    let style = MathStyle::of(&Theme::default(), &Config::default().ui);
     let mut transcript = Transcript::new("Codex");
     transcript.entries = vec![agent(1, "[report](/missing-thumbnail.pdf)")];
     let mut prepared = Prepared::default();
@@ -63,14 +61,14 @@ fn thumbnail_survives_transcript_refresh_and_leaves_with_its_card(cx: &mut TestA
     prepared
         .visuals
         .request_visible(id, Source::Thumbnail(file()));
-    for job in prepared.visuals.jobs(&style, &renderer) {
+    for job in prepared.visuals.jobs(&style) {
         let (id, ticket, result) = job.run();
         prepared.visuals.finish(id, ticket, result);
     }
     prepared.update(&transcript, &[(EntryId(1), 1)]);
     assert!(matches!(prepared.visuals.shown(id), Shown::Failed(_)));
     assert_eq!(prepared.drawing(id).collect::<Vec<_>>(), [EntryId(1)]);
-    assert!(prepared.visuals.jobs(&style, &renderer).is_empty());
+    assert!(prepared.visuals.jobs(&style).is_empty());
     transcript.entries.clear();
     prepared.update(&transcript, &[]);
     assert!(!prepared.visuals.wants(id));

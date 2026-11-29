@@ -73,7 +73,7 @@ fn a_nightly_run_pulls_validates_and_starts_an_agent() {
         &repo,
         "nightly",
         r#"
-herdr.manual(function(fire)
+sheprd.manual(function(fire)
   local v = sh("echo validating on {date}; exit 1", { check = false })
   agent {
     harness = "claude",
@@ -132,7 +132,7 @@ fn pull_refuses_a_dirty_checkout() {
     let script = fixture.script(
         &repo,
         "pull",
-        "herdr.manual(function() pull(\"main\") notify(\"never\") end)\n",
+        "sheprd.manual(function() pull(\"main\") notify(\"never\") end)\n",
     );
     let (run, ended) = run_script(&fixture, &script, &repo, false);
     assert_eq!(ended.state, RunState::Stopped);
@@ -167,7 +167,7 @@ fn pull_fast_forwards_a_clean_checkout() {
     let script = fixture.script(
         &clone,
         "pull",
-        "herdr.manual(function() pull(\"main\") end)\n",
+        "sheprd.manual(function() pull(\"main\") end)\n",
     );
     let (_, ended) = run_script(&fixture, &script, &clone, false);
     assert_eq!(ended.state, RunState::Completed, "{:?}", ended.detail);
@@ -181,7 +181,7 @@ fn the_agents_per_run_cap_halts_the_run() {
     let script = fixture.script(
         &repo,
         "many",
-        "herdr.manual(function()\n  for i = 1, 3 do agent { harness = \"claude\", prompt = \"go\" } end\nend)\n",
+        "sheprd.manual(function()\n  for i = 1, 3 do agent { harness = \"claude\", prompt = \"go\" } end\nend)\n",
     );
     let (run, ended) = run_script(&fixture, &script, &repo, false);
     assert_eq!(ended.state, RunState::Halted);
@@ -196,7 +196,7 @@ fn a_spent_token_budget_halts_and_pauses() {
     let script = fixture.script(
         &repo,
         "budget",
-        "herdr.manual(function() agent { harness = \"claude\", prompt = \"go\" } end)\n",
+        "sheprd.manual(function() agent { harness = \"claude\", prompt = \"go\" } end)\n",
     );
     let path = script.to_string_lossy().into_owned();
     let store = fixture.store();
@@ -229,7 +229,7 @@ fn a_stop_request_halts_before_the_next_step() {
     let script = fixture.script(
         &repo,
         "stop",
-        "herdr.manual(function() notify(\"x\") end)\n",
+        "sheprd.manual(function() notify(\"x\") end)\n",
     );
     let (_, ended) = run_script(&fixture, &script, &repo, true);
     assert_eq!(ended.state, RunState::Halted);
@@ -243,7 +243,7 @@ fn a_step_timeout_fails_the_step() {
     let script = fixture.script(
         &repo,
         "slow",
-        "herdr.manual(function() sh(\"sleep 30\", { timeout = \"1s\" }) end)\n",
+        "sheprd.manual(function() sh(\"sleep 30\", { timeout = \"1s\" }) end)\n",
     );
     let (run, ended) = run_script(&fixture, &script, &repo, false);
     assert_eq!(ended.state, RunState::Stopped);
@@ -267,7 +267,7 @@ fn run_uses_the_worktree_scripts_read_when_the_run_started() {
     let script = fixture.script(
         &repo,
         "validate",
-        "herdr.manual(function() run(\"run\") end)\n",
+        "sheprd.manual(function() run(\"run\") end)\n",
     );
     let snapshot = WorktreeScripts {
         setup: None,
@@ -297,8 +297,8 @@ fn a_host_slot_is_reserved_until_its_agent_is_recorded_or_fails() {
     let store = fixture.store();
     let source = Source::new(
         "t",
-        "herdr.caps { agents_per_run = 2, tokens_per_day = 1_000, wall_time = \"1h\" }\n\
-         herdr.manual(function() end)\n",
+        "sheprd.caps { agents_per_run = 2, tokens_per_day = 1_000, wall_time = \"1h\" }\n\
+         sheprd.manual(function() end)\n",
     );
     let plan = Plan::build(&source, Limits::default()).unwrap();
     let slots = Arc::default();

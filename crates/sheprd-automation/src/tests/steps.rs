@@ -1,11 +1,11 @@
 use super::*;
 
 fn calls(handler: &str) -> Vec<Call> {
-    record(&format!("herdr.manual(function(fire)\n{handler}\nend)"), 0).0
+    record(&format!("sheprd.manual(function(fire)\n{handler}\nend)"), 0).0
 }
 
 fn run_refusal(handler: &str) -> Refusal {
-    let script = load(&format!("herdr.manual(function(fire)\n{handler}\nend)")).unwrap();
+    let script = load(&format!("sheprd.manual(function(fire)\n{handler}\nend)")).unwrap();
     refusal(script.run::<Infallible>(0, |_| Verdict::Succeeded))
 }
 
@@ -185,7 +185,7 @@ fn run_takes_only_worktree_scripts() {
 
 #[test]
 fn a_checked_failure_stops_the_run() {
-    let script = load("herdr.manual(function() pull(\"main\") notify(\"never\") end)").unwrap();
+    let script = load("sheprd.manual(function() pull(\"main\") notify(\"never\") end)").unwrap();
     let mut seen = 0;
     let end = script
         .run::<Infallible>(0, |_| {
@@ -200,7 +200,7 @@ fn a_checked_failure_stops_the_run() {
 #[test]
 fn an_unchecked_failure_reaches_the_script_as_tokens() {
     let script = load(
-        "herdr.manual(function()\n\
+        "sheprd.manual(function()\n\
            local v = run(\"run\", { check = false })\n\
            assert(v.exit == nil and v.duration == nil)\n\
            if not v.ok then notify(\"failed: \" .. v.log_tail) end\n\
@@ -223,7 +223,7 @@ fn an_unchecked_failure_reaches_the_script_as_tokens() {
 
 #[test]
 fn the_runner_can_halt_a_run() {
-    let script = load("herdr.manual(function() notify(\"a\") notify(\"b\") end)").unwrap();
+    let script = load("sheprd.manual(function() notify(\"a\") notify(\"b\") end)").unwrap();
     let end = script
         .run(0, |call| match &call.step {
             Step::Notify { text } if text == "b" => Verdict::Halt("over the cap"),

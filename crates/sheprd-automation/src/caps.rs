@@ -21,7 +21,7 @@ pub struct Caps {
 impl Caps {
     pub(crate) fn read(table: &Table) -> mlua::Result<Self> {
         let site = Site {
-            function: "herdr.caps",
+            function: "sheprd.caps",
         };
         site.only(table, &["agents_per_run", "tokens_per_day", "wall_time"])?;
         let agents = site.whole(

@@ -8,9 +8,8 @@ fn code(n: usize) -> Source {
     }
 }
 
-#[gpui::test]
-fn exact_screenshot_math_and_later_code_render_and_scrollback_recovers(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
+#[test]
+fn exact_screenshot_math_and_later_code_render_and_scrollback_recovers() {
     let mut transcript = Transcript::new("Codex");
     transcript.entries = (0..visual::MAX_RICH_VISUALS)
         .map(|n| agent(n as u64 + 1, &format!("$x_{{{n}}}$")))
@@ -34,7 +33,7 @@ fn exact_screenshot_math_and_later_code_render_and_scrollback_recovers(cx: &mut 
     prepared.visuals.begin_frame();
     prepared.request_visible(latest, false);
     for _ in 0..3 {
-        let jobs = prepared.visuals.jobs(&styled(0xffffff), &renderer);
+        let jobs = prepared.visuals.jobs(&styled(0xffffff));
         assert!(jobs.len() <= 2);
         for job in jobs {
             let (id, ticket, output) = job.run();
@@ -64,7 +63,7 @@ fn exact_screenshot_math_and_later_code_render_and_scrollback_recovers(cx: &mut 
     let old = VisualId::of(("math", rich::MathMode::Inline, format!("x_{{{missing}}}")));
     prepared.visuals.begin_frame();
     prepared.request_visible(EntryId(missing as u64 + 1), false);
-    let jobs = prepared.visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = prepared.visuals.jobs(&styled(0xffffff));
     assert!(jobs.iter().any(|job| job.id == old));
     for job in jobs {
         let (id, ticket, output) = job.run();
@@ -73,15 +72,14 @@ fn exact_screenshot_math_and_later_code_render_and_scrollback_recovers(cx: &mut 
     assert!(matches!(prepared.visuals.shown(old), Shown::Ready(_)));
 }
 
-#[gpui::test]
-fn viewport_overflow_is_stable_and_evicted_running_tickets_stay_occupied(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
+#[test]
+fn viewport_overflow_is_stable_and_evicted_running_tickets_stay_occupied() {
     let mut visuals = Visuals::default();
     let ids: Vec<_> = (0..visual::MAX_RICH_VISUALS).map(VisualId::of).collect();
     for (n, id) in ids.iter().enumerate() {
         visuals.want(*id, code(n));
     }
-    let running = visuals.jobs(&styled(0xffffff), &renderer);
+    let running = visuals.jobs(&styled(0xffffff));
     assert_eq!(running.len(), 2);
     visuals.begin_frame();
     for (n, id) in ids
@@ -97,7 +95,7 @@ fn viewport_overflow_is_stable_and_evicted_running_tickets_stay_occupied(cx: &mu
     }
     let overflow = VisualId::of("overflow");
     visuals.request_visible(overflow, code(501));
-    assert!(visuals.jobs(&styled(0xffffff), &renderer).is_empty());
+    assert!(visuals.jobs(&styled(0xffffff)).is_empty());
     assert!(fresh.iter().all(|id| visuals.wants(*id)));
     assert!(!visuals.wants(overflow));
     assert!(running.iter().all(|job| !visuals.wants(job.id)));
@@ -105,12 +103,12 @@ fn viewport_overflow_is_stable_and_evicted_running_tickets_stay_occupied(cx: &mu
     let old = running[0].id;
     visuals.begin_frame();
     visuals.request_visible(old, code(700));
-    assert!(visuals.jobs(&styled(0xffffff), &renderer).is_empty());
+    assert!(visuals.jobs(&styled(0xffffff)).is_empty());
     for job in running {
         assert!(!visuals.finish(job.id, job.ticket, Ok(Output::Code(Vec::new()))));
     }
     assert!(visuals.code(old).is_none());
-    let jobs = visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = visuals.jobs(&styled(0xffffff));
     assert_eq!(jobs.len(), 2);
     assert!(jobs.iter().any(|job| job.id == old));
     for job in jobs {
@@ -120,11 +118,8 @@ fn viewport_overflow_is_stable_and_evicted_running_tickets_stay_occupied(cx: &mu
     assert_eq!(visuals.rich_budget().0, visual::MAX_RICH_VISUALS);
 }
 
-#[gpui::test]
-fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_room_exists(
-    cx: &mut TestAppContext,
-) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
+#[test]
+fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_room_exists() {
     let mut visuals = Visuals::default();
     let texture = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
         image::RgbaImage::new(1024, 1024),
@@ -148,7 +143,7 @@ fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_
         visuals.want(*id, source.clone());
     }
     loop {
-        let jobs = visuals.jobs(&styled(0xffffff), &renderer);
+        let jobs = visuals.jobs(&styled(0xffffff));
         if jobs.is_empty() {
             break;
         }
@@ -165,12 +160,12 @@ fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_
         visuals.request_visible(*id, source.clone());
     }
     assert!(
-        visuals.jobs(&styled(0xffffff), &renderer).is_empty(),
+        visuals.jobs(&styled(0xffffff)).is_empty(),
         "no repeated retry while every texture remains visible"
     );
     visuals.begin_frame();
     visuals.request_visible(refused, source.clone());
-    let jobs = visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = visuals.jobs(&styled(0xffffff));
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].id, refused);
     for job in jobs {
@@ -180,7 +175,7 @@ fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_
     let fresh = VisualId::of("fresh visible math");
     visuals.begin_frame();
     visuals.request_visible(fresh, source);
-    let jobs = visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = visuals.jobs(&styled(0xffffff));
     for job in jobs {
         assert!(visuals.finish(job.id, job.ticket, Ok(Output::Image(drawn.clone()))));
     }
@@ -189,9 +184,8 @@ fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_
     assert!(!visuals.take_released().is_empty());
 }
 
-#[gpui::test]
-fn a_formula_past_the_whole_budget_evicts_nothing_and_is_not_retried(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
+#[test]
+fn a_formula_past_the_whole_budget_evicts_nothing_and_is_not_retried() {
     let mut visuals = Visuals::default();
     let drawn = |side| visual::Drawn {
         texture: Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
@@ -207,12 +201,12 @@ fn a_formula_past_the_whole_budget_evicts_nothing_and_is_not_retried(cx: &mut Te
     };
     let (small, huge) = (VisualId::of("small"), VisualId::of("huge"));
     visuals.want(small, source.clone());
-    for job in visuals.jobs(&styled(0xffffff), &renderer) {
+    for job in visuals.jobs(&styled(0xffffff)) {
         assert!(visuals.finish(job.id, job.ticket, Ok(Output::Image(drawn(1)))));
     }
     visuals.begin_frame();
     visuals.request_visible(huge, source.clone());
-    let jobs = visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = visuals.jobs(&styled(0xffffff));
     assert_eq!(jobs.len(), 1);
     for job in jobs {
         assert!(visuals.finish(job.id, job.ticket, Ok(Output::Image(drawn(4_200)))));
@@ -222,13 +216,12 @@ fn a_formula_past_the_whole_budget_evicts_nothing_and_is_not_retried(cx: &mut Te
         Shown::Failed(Error::MathLimit)
     ));
     assert!(matches!(visuals.shown(small), Shown::Ready(_)));
-    assert!(visuals.jobs(&styled(0xffffff), &renderer).is_empty());
+    assert!(visuals.jobs(&styled(0xffffff)).is_empty());
     assert!(matches!(visuals.shown(small), Shown::Ready(_)));
 }
 
-#[gpui::test]
-fn visible_rehydration_preserves_open_fence_and_per_message_code_limits(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
+#[test]
+fn visible_rehydration_preserves_open_fence_and_per_message_code_limits() {
     let text = (0..33)
         .map(|n| format!("```rust\nlet value_{n} = {n};\n```\n\n"))
         .collect::<String>()
@@ -236,7 +229,7 @@ fn visible_rehydration_preserves_open_fence_and_per_message_code_limits(cx: &mut
     let (mut prepared, _) = message(&text);
     prepared.visuals.clear();
     prepared.request_visible(EntryId(1), false);
-    let jobs = prepared.visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = prepared.visuals.jobs(&styled(0xffffff));
     assert_eq!(jobs.len(), 2);
     assert_eq!(prepared.visuals.rich_budget().0, 32);
     assert!(
@@ -251,11 +244,8 @@ fn visible_rehydration_preserves_open_fence_and_per_message_code_limits(cx: &mut
     );
 }
 
-#[gpui::test]
-fn collapsed_tools_request_no_code_jobs_and_table_math_keeps_display_style(
-    cx: &mut TestAppContext,
-) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
+#[test]
+fn collapsed_tools_request_no_code_jobs_and_table_math_keeps_display_style() {
     let mut transcript = Transcript::new("Test");
     transcript.entries.push(Entry {
         id: EntryId(1),
@@ -278,12 +268,12 @@ fn collapsed_tools_request_no_code_jobs_and_table_math_keeps_display_style(
     prepared.update(&transcript, &[(EntryId(1), 1)]);
     prepared.visuals.clear();
     prepared.request_visible(EntryId(1), false);
-    let jobs = prepared.visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = prepared.visuals.jobs(&styled(0xffffff));
     assert!(jobs.is_empty());
     assert_eq!(prepared.visuals.rich_budget().0, 0);
     prepared.visuals.begin_frame();
     prepared.request_visible(EntryId(1), true);
-    prepared.visuals.jobs(&styled(0xffffff), &renderer);
+    prepared.visuals.jobs(&styled(0xffffff));
     assert_eq!(prepared.visuals.rich_budget().0, 16);
 
     let (mut prepared, _) = message("| Formula |\n|---|\n| $$\\frac{a}{b}$$ |\n");
@@ -294,7 +284,7 @@ fn collapsed_tools_request_no_code_jobs_and_table_math_keeps_display_style(
     assert!(parts.iter().any(|part| matches!(part, Part::Rich(blocks) if blocks.iter().any(|block| matches!(block, rich::Block::Table { rows, .. } if rows.iter().flatten().flatten().any(|inline| matches!(inline, rich::Inline::Math { mode: rich::MathMode::Display, .. })))))));
     prepared.visuals.clear();
     prepared.request_visible(EntryId(1), false);
-    let jobs = prepared.visuals.jobs(&styled(0xffffff), &renderer);
+    let jobs = prepared.visuals.jobs(&styled(0xffffff));
     assert_eq!(jobs.len(), 1);
     let (id, ticket, result) = jobs.into_iter().next().unwrap().run();
     let height = match &result {

@@ -97,7 +97,6 @@ fn every_chat_page_variant_has_a_message() {
 #[test]
 fn every_chat_visual_variant_has_a_message() {
     use base64::Engine;
-    let boxed = || -> Box<dyn std::error::Error + Send + Sync> { "bad".into() };
     let base64 = base64::engine::general_purpose::STANDARD
         .decode("!")
         .unwrap_err();
@@ -105,14 +104,12 @@ fn every_chat_visual_variant_has_a_message() {
     assert_localized(&[
         visual::Error::Base64(base64),
         visual::Error::Decode(image::ImageError::IoError(io::Error::other("short"))),
-        visual::Error::Diagram(boxed()),
         visual::Error::Fetch(Box::new(ureq::Error::ConnectionFailed)),
         visual::Error::MathParse(parse),
         visual::Error::Math("unknown command".into()),
         visual::Error::MathLimit,
         visual::Error::NotAnImage,
         visual::Error::Panicked,
-        visual::Error::Raster(boxed()),
     ]);
 }
 

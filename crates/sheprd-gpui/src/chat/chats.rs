@@ -3,6 +3,8 @@
 
 mod connect;
 mod diagnostics;
+#[cfg(feature = "diagram")]
+mod diagrams;
 mod retry;
 mod room;
 
@@ -595,6 +597,8 @@ impl ChatPane {
     /// entries whose visible content changed are reprojected.
     pub(crate) fn refresh_text(&mut self) {
         self.prepared.set_expanded(&self.expanded);
+        self.prepared
+            .set_diagram_sources(self.code.diagram_sources());
         self.prepared
             .update(self.session.transcript(), &self.list_keys);
         self.selection.validate(self.prepared.text());

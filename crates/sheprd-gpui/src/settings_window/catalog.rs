@@ -396,6 +396,8 @@ pub(super) const CATALOG: &[Entry] = &[
     // One per `[features]` flag; a test checks none is missing.
     // keep-sorted start
     feature(Feature::AcpChats),
+    #[cfg(feature = "diagram")]
+    feature(Feature::ChatDiagrams),
     #[cfg(feature = "azure")]
     feature(Feature::CloudAzure),
     #[cfg(feature = "boat")]

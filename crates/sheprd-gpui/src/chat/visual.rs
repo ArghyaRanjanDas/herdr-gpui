@@ -1,17 +1,18 @@
-//! Pictures and diagrams a chat draws: the agent's images and its Mermaid
-//! fences, turned into textures off the UI thread. Both come from the
-//! program and are untrusted: an image is decoded with the same pixel and
-//! memory caps as a pane's graphics, and a diagram's source is bounded and
-//! drawn by a renderer that loads nothing it names.
+//! Pictures and formulas a chat draws: the agent's images, web pictures, and
+//! math, turned into textures off the UI thread, and the grammars of its
+//! code. Images come from the program and are untrusted: one is decoded with
+//! the same pixel and memory caps as a pane's graphics.
 //!
 //! Each visual is keyed by a hash of what it draws, so a message that keeps
-//! streaming does not redraw a diagram it already finished. Diagrams follow
+//! streaming does not redraw a formula it already finished. Formulas follow
 //! the theme: a theme change redraws them while the old texture stays up.
+//! Diagrams are drawn by the view from their charts, kept here by the same
+//! identity ([`super::diagram`]).
 
 use super::rich::MathMode;
 use crate::config::{FontConfig, Theme};
 use base64::Engine as _;
-use gpui::{RenderImage, SvgRenderer};
+use gpui::RenderImage;
 use image::{ImageFormat, ImageReader, Limits};
 use sheprd_chat_protocol::{Image, ImageType};
 mod remote;
@@ -28,22 +29,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Bytes of Mermaid source drawn; a longer fence stays code.
-pub(crate) const MAX_DIAGRAM_SOURCE: usize = 16 * 1024;
 /// Decoded bytes one image may allocate.
 const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 /// Pixels on a side of a decoded image.
 const MAX_IMAGE_SIDE: u32 = 8_192;
-/// Textures are scaled to fit this side, which every GPUI atlas accepts.
-const MAX_TEXTURE_SIDE: f32 = 4_096.;
-/// Device pixels per diagram point, so labels stay sharp on dense screens.
-const DIAGRAM_SCALE: f32 = 2.;
 /// Visuals a window prepares at once, across all its chats; the rest wait
 /// their turn.
 pub(crate) const MAX_RUNNING: usize = 2;
 /// Rich entries admitted per pane, including queued work and failures.
 pub(crate) const MAX_RICH_VISUALS: usize = 128;
-/// Retained formula textures per pane; images/diagrams keep their own limits.
+/// Retained formula textures per pane; images keep their own limits.
 pub(crate) const MAX_MATH_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
 
 pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
@@ -55,8 +50,6 @@ pub(crate) enum Error {
     Base64(#[source] base64::DecodeError),
     #[error("the image could not be decoded")]
     Decode(#[source] image::ImageError),
-    #[error("the diagram could not be read")]
-    Diagram(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("the picture could not be fetched")]
     Fetch(#[source] Box<ureq::Error>),
     #[error("the formula could not be drawn: {0}")]
@@ -67,10 +60,8 @@ pub(crate) enum Error {
     MathParse(#[source] ratex_parser::ParseError),
     #[error("the address does not answer with a picture")]
     NotAnImage,
-    #[error("the diagram renderer failed")]
+    #[error("the formula renderer failed")]
     Panicked,
-    #[error("the diagram could not be drawn")]
-    Raster(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error(transparent)]
     Thumbnail(#[from] thumbnail::Error),
     // keep-sorted end
@@ -100,7 +91,6 @@ pub(crate) enum Source {
         source: Arc<str>,
         mode: MathMode,
     },
-    Diagram(Arc<str>),
     /// A picture on the web, asked for by the user.
     Remote(crate::browser::WebUrl),
     Thumbnail(crate::window::FileLink),
@@ -114,7 +104,7 @@ impl Source {
             Self::Code { .. } => Kind::Code,
             Self::Math { .. } => Kind::Math,
             Self::Thumbnail(_) => Kind::Thumbnail,
-            Self::Image(_) | Self::Diagram(_) | Self::Remote(_) => Kind::Other,
+            Self::Image(_) | Self::Remote(_) => Kind::Other,
         }
     }
 }
@@ -176,82 +166,20 @@ pub(crate) enum Shown<'a> {
     Failed(&'a Error),
 }
 
-/// The theme a diagram is drawn in, as the colors and font it uses.
+/// The theme formulas are drawn in: their size and ink.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct DiagramStyle {
-    background: u32,
-    border: u32,
-    dark: bool,
-    family: String,
-    fill: u32,
-    line: u32,
-    note: u32,
+pub(crate) struct MathStyle {
     size: f32,
     text: u32,
 }
 
-impl DiagramStyle {
+impl MathStyle {
     pub(crate) fn of(theme: &Theme, font: &FontConfig) -> Self {
         Self {
-            background: theme.background,
-            border: theme.muted,
-            dark: luminance(theme.background) < 0.5,
-            family: font.family.clone(),
-            fill: theme.surface,
-            line: theme.subtext(),
-            note: theme.active,
             size: font.size,
             text: theme.foreground,
         }
     }
-
-    fn theme(&self) -> mermaid_rs_renderer::Theme {
-        let hex = |color: u32| format!("#{:06x}", color & 0x00ff_ffff);
-        let mut theme = if self.dark {
-            mermaid_rs_renderer::Theme::dark()
-        } else {
-            mermaid_rs_renderer::Theme::modern()
-        };
-        // GPUI's own aliases such as `.SystemUIFont` mean nothing to the SVG
-        // font database, so named sans faces follow the UI font.
-        let family = self.family.replace(['"', '\'', '<', '>', '&'], "");
-        let named = (!family.starts_with('.')).then(|| format!("'{family}', "));
-        theme.font_family = format!(
-            // i18n: data
-            "{}'Helvetica Neue', 'Segoe UI', 'Noto Sans', 'IBM Plex Sans', Arial, sans-serif",
-            named.unwrap_or_default()
-        );
-        theme.font_size = self.size.clamp(10., 24.);
-        theme.background = hex(self.background);
-        theme.primary_color = hex(self.fill);
-        theme.primary_text_color = hex(self.text);
-        theme.primary_border_color = hex(self.border);
-        theme.line_color = hex(self.line);
-        theme.secondary_color = hex(self.note);
-        theme.tertiary_color = hex(self.fill);
-        theme.edge_label_background = hex(self.background);
-        theme.cluster_background = hex(self.background);
-        theme.cluster_border = hex(self.border);
-        theme.sequence_actor_fill = hex(self.fill);
-        theme.sequence_actor_border = hex(self.border);
-        theme.sequence_actor_line = hex(self.line);
-        theme.sequence_note_fill = hex(self.note);
-        theme.sequence_note_border = hex(self.border);
-        theme.sequence_activation_fill = hex(self.note);
-        theme.sequence_activation_border = hex(self.border);
-        theme.text_color = hex(self.text);
-        theme.pie_title_text_color = hex(self.text);
-        theme.pie_section_text_color = hex(self.text);
-        theme.pie_legend_text_color = hex(self.text);
-        theme.pie_stroke_color = hex(self.background);
-        theme.pie_outer_stroke_color = hex(self.border);
-        theme
-    }
-}
-
-fn luminance(color: u32) -> f32 {
-    let channel = |shift: u32| ((color >> shift) & 0xff) as f32 / 255.;
-    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
 }
 
 /// One visual to prepare in the background, and the ticket its result
@@ -265,8 +193,7 @@ pub(crate) struct Job {
 enum Work {
     Image(Image),
     Code(String, Arc<str>),
-    Math(Arc<str>, MathMode, Arc<DiagramStyle>),
-    Diagram(Arc<str>, Arc<DiagramStyle>, SvgRenderer),
+    Math(Arc<str>, MathMode, Arc<MathStyle>),
     Remote(crate::browser::WebUrl),
     Thumbnail(crate::window::FileLink, Option<thumbnail::Preview>),
 }
@@ -287,13 +214,6 @@ impl Job {
             Work::Remote(url) => remote::fetch(&url).map(Output::Image),
             Work::Thumbnail(file, previous) => {
                 Ok(Output::Thumbnail(thumbnail::refresh(&file, previous)))
-            }
-            Work::Diagram(source, style, renderer) => {
-                // The renderer is a third-party parser fed untrusted text; a
-                // panic in it fails this diagram rather than the app.
-                catch_unwind(AssertUnwindSafe(|| diagram(&source, &style, &renderer)))
-                    .unwrap_or(Err(Error::Panicked))
-                    .map(Output::Image)
             }
         };
         (self.id, self.ticket, drawn)
@@ -333,35 +253,6 @@ fn decode_bytes(bytes: Vec<u8>, format: ImageFormat) -> Result<Drawn> {
     })
 }
 
-/// Lays out a Mermaid diagram and rasterizes its SVG at [`DIAGRAM_SCALE`].
-fn diagram(source: &str, style: &DiagramStyle, renderer: &SvgRenderer) -> Result<Drawn> {
-    use mermaid_rs_renderer as mermaid;
-    // The lenient parser, as Mermaid itself accepts participants and nodes
-    // a diagram never declared.
-    let parsed = mermaid::parse_mermaid(source).map_err(|error| Error::Diagram(error.into()))?;
-    let theme = style.theme();
-    let config = mermaid::LayoutConfig::default();
-    let layout = mermaid::compute_layout(&parsed.graph, &theme, &config);
-    let size = mermaid::measure_svg_dimensions(&layout, &config, None);
-    let (width, height) = (size.width.max(1.), size.height.max(1.));
-    let svg = mermaid::render::render_svg_with_dimensions(
-        &layout,
-        &theme,
-        &config,
-        Some((width, height)),
-    );
-    let scale = DIAGRAM_SCALE.min(MAX_TEXTURE_SIDE / width.max(height));
-    let texture = renderer
-        .render_single_frame(svg.as_bytes(), scale)
-        .map_err(|error| Error::Raster(Box::new(error)))?;
-    Ok(Drawn {
-        texture,
-        width,
-        height,
-        baseline: None,
-    })
-}
-
 enum Phase {
     Queued,
     Running(u64),
@@ -380,9 +271,9 @@ struct Item {
     checked_at: Option<Instant>,
     kind: Kind,
     phase: Phase,
-    /// What is drawn now; a diagram keeps its old texture while it redraws.
+    /// What is drawn now; a formula keeps its old texture while it redraws.
     shown: Option<Result<Output>>,
-    /// Kept for a diagram, which redraws with the theme; an image's bytes
+    /// Kept for a formula, which redraws with the theme; an image's bytes
     /// leave with its job.
     source: Option<Source>,
     /// Bytes of a valid formula the texture budget refused. It is drawn again
@@ -417,7 +308,9 @@ pub(crate) struct Visuals {
     // work is still in flight and must continue to occupy its worker slot.
     running: HashSet<u64>,
     rich_count: usize,
-    style: Option<Arc<DiagramStyle>>,
+    style: Option<Arc<MathStyle>>,
+    /// Diagram fences parsed, by the same identity as the rest.
+    pub(crate) charts: super::diagram::Charts,
     tickets: u64,
     /// What the lazy list drew last frame, which goes first and may push out
     /// history. Its sources share the prepared bodies' text.
@@ -541,6 +434,7 @@ impl Visuals {
 
     /// Forgets the visuals no entry draws any more.
     pub(crate) fn retain(&mut self, live: &HashSet<VisualId>) {
+        self.charts.retain(live);
         self.visible.get_mut().retain(|id, _| live.contains(id));
         let released = &mut self.released;
         let math_bytes = &mut self.math_bytes;
@@ -600,29 +494,18 @@ impl Visuals {
 
     /// [`Self::jobs_within`] with the whole budget to itself.
     #[cfg(test)]
-    pub(crate) fn jobs(&mut self, style: &DiagramStyle, renderer: &SvgRenderer) -> Vec<Job> {
-        self.jobs_within(MAX_RUNNING, style, renderer)
+    pub(crate) fn jobs(&mut self, style: &MathStyle) -> Vec<Job> {
+        self.jobs_within(MAX_RUNNING, style)
     }
 
     /// The jobs to start now: queued visuals, what is on screen first, at
     /// most `capacity` of them and [`MAX_RUNNING`] running here at once, with
-    /// every diagram queued again when the style changed.
-    pub(crate) fn jobs_within(
-        &mut self,
-        capacity: usize,
-        style: &DiagramStyle,
-        renderer: &SvgRenderer,
-    ) -> Vec<Job> {
-        self.jobs_at(capacity, style, renderer, Instant::now())
+    /// every formula queued again when the style changed.
+    pub(crate) fn jobs_within(&mut self, capacity: usize, style: &MathStyle) -> Vec<Job> {
+        self.jobs_at(capacity, style, Instant::now())
     }
 
-    fn jobs_at(
-        &mut self,
-        capacity: usize,
-        style: &DiagramStyle,
-        renderer: &SvgRenderer,
-        now: Instant,
-    ) -> Vec<Job> {
+    fn jobs_at(&mut self, capacity: usize, style: &MathStyle, now: Instant) -> Vec<Job> {
         let visible = self.visible.take();
         self.admit_visible(&visible);
         // Only visible thumbnails are polled, and only metadata is read unless
@@ -639,7 +522,7 @@ impl Visuals {
                 item.source = Some(source.clone());
             }
         }
-        let jobs = self.start_jobs(capacity, &visible, style, renderer);
+        let jobs = self.start_jobs(capacity, &visible, style);
         self.visible.replace(visible);
         jobs
     }
@@ -648,13 +531,12 @@ impl Visuals {
         &mut self,
         capacity: usize,
         visible: &HashMap<VisualId, Source>,
-        style: &DiagramStyle,
-        renderer: &SvgRenderer,
+        style: &MathStyle,
     ) -> Vec<Job> {
         if self.style.as_deref() != Some(style) {
             self.style = Some(Arc::new(style.clone()));
             for item in self.items.values_mut() {
-                if matches!(item.source, Some(Source::Diagram(_) | Source::Math { .. })) {
+                if matches!(item.source, Some(Source::Math { .. })) {
                     item.phase = Phase::Queued;
                 }
             }
@@ -673,11 +555,6 @@ impl Visuals {
                     continue;
                 }
                 let work = match item.source.take() {
-                    Some(Source::Diagram(source)) => {
-                        let work = Work::Diagram(source.clone(), style.clone(), renderer.clone());
-                        item.source = Some(Source::Diagram(source));
-                        work
-                    }
                     Some(Source::Math { source, mode }) => {
                         let work = Work::Math(source.clone(), mode, style.clone());
                         item.source = Some(Source::Math { source, mode });

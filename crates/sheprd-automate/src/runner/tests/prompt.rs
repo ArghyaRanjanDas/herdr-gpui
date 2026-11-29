@@ -7,7 +7,7 @@ fn a_refused_prompt_fails_its_step_but_keeps_the_agents_pane() {
     let script = fixture.script(
         &repo,
         "refused",
-        "herdr.manual(function()\n  agent { harness = \"claude\", prompt = \"refuse-me\", check = false }\nend)\n",
+        "sheprd.manual(function()\n  agent { harness = \"claude\", prompt = \"refuse-me\", check = false }\nend)\n",
     );
     let (run, _) = run_script(&fixture, &script, &repo, false);
     let steps = fixture.store().steps(run).unwrap();

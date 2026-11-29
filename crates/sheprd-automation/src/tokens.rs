@@ -218,10 +218,10 @@ impl Quoting {
     }
 }
 
-/// `{log_tail:2}` as `HERDR_LOG_TAIL_2`.
+/// `{log_tail:2}` as `SHEPRD_LOG_TAIL_2`.
 fn variable(token: &str) -> String {
     let inner = token.trim_start_matches('{').trim_end_matches('}');
-    format!("HERDR_{}", inner.replace(':', "_").to_ascii_uppercase())
+    format!("SHEPRD_{}", inner.replace(':', "_").to_ascii_uppercase())
 }
 
 /// A call with its tokens filled in, ready to hand to the host.

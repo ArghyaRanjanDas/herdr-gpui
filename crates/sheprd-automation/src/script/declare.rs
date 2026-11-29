@@ -1,4 +1,4 @@
-//! `herdr.at`, `herdr.every`, `herdr.cron`, `herdr.manual` and `herdr.caps`:
+//! `sheprd.at`, `sheprd.every`, `sheprd.cron`, `sheprd.manual` and `sheprd.caps`:
 //! what a script declares at its top level. Declaring is refused once the
 //! load is over, so a handler cannot add triggers while it runs.
 
@@ -11,7 +11,7 @@ use mlua::{Function, Lua, MultiValue, Value};
 use serde::Serialize;
 use std::{cell::RefCell, fmt, rc::Rc, time::Duration};
 
-/// The shortest and longest interval `herdr.every` accepts.
+/// The shortest and longest interval `sheprd.every` accepts.
 const EVERY_MIN: Duration = Duration::from_secs(60);
 const EVERY_MAX: Duration = Duration::from_secs(30 * 86_400);
 
@@ -83,9 +83,10 @@ impl Declared {
     }
 }
 
-/// Adds the `herdr` table to the state's globals.
+/// Adds the `sheprd` table to the state's globals, keeping `herdr` as a
+/// compatibility alias for scripts written before the rename.
 pub(super) fn install(lua: &Lua, declared: &Rc<RefCell<Declared>>) -> mlua::Result<()> {
-    let herdr = lua.create_table()?;
+    let sheprd = lua.create_table()?;
     for kind in [
         Declare::At,
         Declare::Caps,
@@ -101,9 +102,11 @@ pub(super) fn install(lua: &Lua, declared: &Rc<RefCell<Declared>>) -> mlua::Resu
             }
             kind.apply(lua, &mut declared, args)
         })?;
-        herdr.raw_set(kind.name(), function)?;
+        sheprd.raw_set(kind.name(), function)?;
     }
-    lua.globals().raw_set("herdr", herdr)
+    let globals = lua.globals();
+    globals.raw_set("sheprd", sheprd.clone())?;
+    globals.raw_set("herdr", sheprd)
 }
 
 #[derive(Clone, Copy)]
@@ -129,11 +132,11 @@ impl Declare {
     fn site(self) -> Site {
         Site {
             function: match self {
-                Self::At => "herdr.at",
-                Self::Caps => "herdr.caps",
-                Self::Cron => "herdr.cron",
-                Self::Every => "herdr.every",
-                Self::Manual => "herdr.manual",
+                Self::At => "sheprd.at",
+                Self::Caps => "sheprd.caps",
+                Self::Cron => "sheprd.cron",
+                Self::Every => "sheprd.every",
+                Self::Manual => "sheprd.manual",
             },
         }
     }
@@ -144,7 +147,7 @@ impl Declare {
             let Some(Value::Table(table)) = args.into_iter().next() else {
                 return Err(site.refuse(Problem::Type {
                     field: "argument",
-                    expected: "a table, as in herdr.caps { ... }",
+                    expected: "a table, as in sheprd.caps { ... }",
                 }));
             };
             if declared.caps.is_some() {
@@ -175,7 +178,7 @@ impl Declare {
                 return Err(site.refuse(Problem::Type {
                     field: "arguments",
                     expected: match self {
-                        Self::Manual => "herdr.manual([options,] function)",
+                        Self::Manual => "sheprd.manual([options,] function)",
                         _ => "a schedule, then optional options, then a function",
                     },
                 }));

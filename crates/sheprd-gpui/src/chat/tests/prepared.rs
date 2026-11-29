@@ -3,6 +3,8 @@ use crate::chat::prepared::{Body, DiffSummary, Part, Prepared, summarize};
 use sheprd_chat_protocol::{Tool, ToolContent, ToolKind, ToolStatus};
 
 mod cut;
+#[cfg(feature = "diagram")]
+mod diagrams;
 mod fences;
 
 #[test]
