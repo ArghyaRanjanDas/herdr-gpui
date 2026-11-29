@@ -264,6 +264,12 @@ class WebsiteTests(unittest.TestCase):
                 self.assertIn(command, script)
                 self.assertIn(command, html)
 
+    def test_hero_platform_bar_links_to_the_ios_share_page(self):
+        html = (WEBSITE / "index.html").read_text()
+        bar = re.search(r'<div class="ins-os"[^>]*>(.*?)</div>', html, re.S)
+        self.assertIsNotNone(bar)
+        self.assertRegex(bar.group(1), r'<a href="/ios/"[^>]*>iOS</a>')
+
 
 if __name__ == "__main__":
     unittest.main()
