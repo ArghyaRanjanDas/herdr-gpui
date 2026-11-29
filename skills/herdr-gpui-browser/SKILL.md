@@ -532,6 +532,7 @@ what Sheprd shows or keeps.
 | Check whether iPhone pushes go out (off, or through the push relay) and whether the last ones worked, here and on each linked host; read-only, the user turns the push relay off or on in Settings | `sheprd remote push-status --json` |
 | Check that iPhone notifications arrive: send each paired phone a test alert through the push relay | `sheprd remote test-push --json` |
 | See the user's fleet of computers and phones and which hosts each reaches, ask to remove one, invite the computers this Sheprd reaches, or join another computer's fleet (the user confirms in Settings > Fleet) | `sheprd fleet status --json`, `sheprd fleet remove MEMBER`, `sheprd fleet invite --all`, `sheprd fleet join [MACHINE]` |
+| Link a screencast or document in a conversation for iPhone or iPad | Run `sheprd phone share FILE` on the computer serving the chat. Put the returned URL in a Markdown link. Opening it downloads the file. |
 | Bring the user to a screen in the Sheprd phone app (your chat, a terminal, a workspace or its changes, a tab), read which screen it shows, or put a note in front of them there; only while the app is open and they allowed agents on this computer | `sheprd phone open`, `sheprd phone open changes`, `sheprd phone state --json`, `sheprd phone show TEXT` |
 | Change a Luau screen of the phone app while it runs and check it landed (a debug build of the app only) | `sheprd phone luau ios/Luau/pull-requests --watch`, `sheprd phone luau DIR --reset`, `sheprd phone snapshot --out /tmp/phone.jpg` then read the picture |
 | Add another computer running Sheprd on any network from its pairing link (piped on stdin, never an argument); the user clicks Pair | `sheprd remote add-link < FILE` |
@@ -543,7 +544,7 @@ what Sheprd shows or keeps.
 | Keep the machine awake during a long job | `sheprd caffeine on --for 2h` |
 | Check whether the app runs, and which windows and hosts it has | `sheprd status` |
 
-Phone commands accept `--device ID` (or a unique name). Each native phone
+Phone control commands accept `--device ID` (or a unique name). Each native phone
 message's Sheprd note gives its authenticated device ID: pass that ID on
 every phone control command. A later message can come from
 a different phone or the desktop; use the latest message's target, never

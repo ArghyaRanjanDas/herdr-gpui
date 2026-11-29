@@ -43,7 +43,7 @@ public enum Refusal {
 public enum PathFailure {
     /// Path segments followed by an identifier, which logs leave out: a
     /// pairing claim's is a secret, and the daemon's log keeps none either.
-    private static let identified: Set<String> = ["chat", "claim", "hosts", "term", "workspaces"]
+    private static let identified: Set<String> = ["chat", "claim", "files", "hosts", "term", "workspaces"]
 
     /// Whether nothing came back from the address. An answer of any kind,
     /// a refused certificate, or a cancelled call says the path still works.

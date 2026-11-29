@@ -28,6 +28,7 @@ pub(crate) mod prompt;
 mod read;
 mod relay;
 mod render;
+mod shared_files;
 mod shortcuts;
 mod stream;
 mod tags;
@@ -294,6 +295,7 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/v2/pair/voice", post(api::pair_voice))
         .route("/api/v2/github/token", get(crate::native::github::token))
+        .route("/api/v2/files/{key}", get(shared_files::download))
         .route("/api/v2/home", get(crate::native::get_home))
         .route("/api/v2/hosts", get(hosts::list))
         .route(

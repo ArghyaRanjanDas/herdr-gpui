@@ -17,6 +17,13 @@ mod luau;
 
 pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<Output> {
     let (ask, asked) = match command {
+        PhoneCommand::Share(path) => {
+            let url = sheprd_remote_control::app::shared_files::publish(
+                &crate::remote::state_dir()?,
+                &path,
+            )?;
+            return Output::data(&url, &serde_json::json!({"url": url}));
+        }
         PhoneCommand::Luau {
             device,
             dir,

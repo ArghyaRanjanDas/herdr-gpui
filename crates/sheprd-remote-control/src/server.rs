@@ -391,6 +391,10 @@ fn sweep(state: &State, now_ms: u64, idle_ms: Option<u64>) {
     // Pictures expire on their own schedule, whether or not another
     // upload comes to sweep them.
     state.uploads.prune(now_ms);
+    let dir = state.auth().state_dir().to_owned();
+    if let Err(error) = crate::app::shared_files::prune(&dir) {
+        tracing::warn!(%error, "Could not prune shared phone files");
+    }
     if let Some(idle_ms) = idle_ms {
         let _ = state.auth().expire_idle(now_ms, idle_ms);
     }

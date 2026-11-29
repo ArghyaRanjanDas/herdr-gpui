@@ -43,6 +43,7 @@ mod pull_requests;
 mod rename;
 mod routes;
 mod service_worker;
+mod shared_files;
 mod shortcuts;
 mod stream;
 #[cfg(unix)]

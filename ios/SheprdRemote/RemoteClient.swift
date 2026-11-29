@@ -178,6 +178,23 @@ final class RemoteClient: Sendable {
         try await send("GET", "/api/v2/chat/\(Self.segment(pane))", bearer: bearer)
     }
 
+    /// Download directly to disk through the same pinned session as the chat.
+    func download(_ file: SharedFileLink, bearer: String) async throws -> URL {
+        guard let url = URL(string: origin + "/api/v2/files/" + file.id) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (temporary, response) = try await session.download(for: Self.tagged(request))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            try? FileManager.default.removeItem(at: temporary)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            throw RemoteError.status(status, status == 404
+                ? "This file is unavailable. Ask the agent for a fresh link."
+                : "The computer couldn’t send this file (HTTP \(status)).")
+        }
+        return temporary
+    }
+
     /// Sends a chat command; answers why the chat refused it, if it did.
     func command(_ command: ChatCommand, pane: String, bearer: String) async throws -> String? {
         struct Answer: Decodable { let rejected: String? }
