@@ -118,6 +118,64 @@ fn scope_filter_pills_and_inline_search_toggle_work_without_leaving_results(
 }
 
 #[gpui::test]
+fn scope_filters_lay_out_as_a_balanced_two_by_two_grid(cx: &mut TestAppContext) {
+    let (_view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(780.)));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+
+    let all = cx.debug_bounds("settings-filter-all").unwrap();
+    let modified = cx.debug_bounds("settings-filter-modified").unwrap();
+    let herdr = cx.debug_bounds("settings-filter-herdr").unwrap();
+    let sheprd = cx.debug_bounds("settings-filter-sheprd").unwrap();
+
+    assert!((all.top() - modified.top()).abs() < px(1.));
+    assert!((herdr.top() - sheprd.top()).abs() < px(1.));
+    assert!(herdr.top() >= all.bottom());
+    assert!((all.size.width - modified.size.width).abs() < px(1.));
+    assert!((herdr.size.width - sheprd.size.width).abs() < px(1.));
+    assert!((all.left() - herdr.left()).abs() < px(1.));
+    assert!((modified.right() - sheprd.right()).abs() < px(1.));
+}
+
+#[gpui::test]
+fn wide_segmented_chat_rows_stack_controls_below_full_width_descriptions(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(1200.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.config.features.acp_chats = true;
+            view.select_section(Section::Chat, window, cx);
+        });
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+
+    for (row_id, desc_id, control_id) in [
+        (
+            "chat-layout",
+            "chat-layout-description",
+            "chat-layout-control-0",
+        ),
+        (
+            "chat-launcher",
+            "chat-launcher-description",
+            "chat-launcher-control-0",
+        ),
+    ] {
+        let row = cx.debug_bounds(row_id).unwrap();
+        let desc = cx.debug_bounds(desc_id).unwrap();
+        let first_segment = cx.debug_bounds(control_id).unwrap();
+        assert!(
+            desc.size.width >= row.size.width - px(4.),
+            "{desc_id} should span full row width: desc={desc:?} row={row:?}"
+        );
+        assert!(
+            first_segment.top() >= desc.bottom(),
+            "{control_id} should sit below {desc_id}: seg={first_segment:?} desc={desc:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn modified_reports_individual_padding_sides_and_changed_shared_settings(cx: &mut TestAppContext) {
     use crate::config::Sides;
     let (view, cx) = cx.add_window_view(skill_fixture);

@@ -133,7 +133,7 @@ impl SettingsWindow {
     }
 
     /// Under the Add row, once a relay is listed.
-    pub(super) fn relay_deploy_row(&self) -> impl IntoElement {
+    pub(super) fn relay_deploy_row(&self) -> ui::Row {
         let theme = &self.theme;
         ui::row(theme, "remote-relay-deploy-row", fl!("relay-deploy-row"))
             .description(fl!("relay-deploy-row-note"))

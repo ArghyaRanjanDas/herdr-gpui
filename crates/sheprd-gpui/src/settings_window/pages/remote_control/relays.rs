@@ -381,27 +381,34 @@ impl SettingsWindow {
             .debug_selector(|| "remote-relay-address".into())
             .children(self.remote.relay.clone());
         let none = relays.is_empty();
-        let list = div()
-            .flex()
-            .flex_col()
-            .child(
-                ui::row(theme, "remote-relays", fl!("settings-remote-relays")).description(
-                    if none {
-                        fl!("settings-remote-relays-none")
-                    } else {
-                        fl!("settings-remote-relays-note")
-                    },
-                ),
-            )
-            .children(linked);
         // No relay yet: deploying one and adding one sit side by side.
         // Once one is listed, Add keeps its row and deploying moves under it.
         let list = if none {
+            let mut summary_rows = vec![
+                ui::row(theme, "remote-relays", fl!("settings-remote-relays"))
+                    .description(fl!("settings-remote-relays-none")),
+            ];
+            if let Some(linked) = linked {
+                summary_rows.push(linked);
+            }
             // A relay just added may ask for its token before the list
             // the daemon restarts with names it.
-            list.child(self.relay_start(field, add)).children(token_row)
+            if let Some(token_row) = token_row {
+                summary_rows.push(token_row);
+            }
+            div()
+                .flex()
+                .flex_col()
+                .child(ui::rows_card(theme, summary_rows))
+                .child(self.relay_start(field, add))
         } else {
-            list.children(rows)
+            ui::card(theme)
+                .child(
+                    ui::row(theme, "remote-relays", fl!("settings-remote-relays"))
+                        .description(fl!("settings-remote-relays-note")),
+                )
+                .children(linked)
+                .children(rows)
                 .children(token_row)
                 .child(
                     ui::row(theme, "remote-relay-add", fl!("settings-remote-relay-add"))
@@ -413,7 +420,7 @@ impl SettingsWindow {
                         .control(field.w(px(260.)).flex_none())
                         .control(add),
                 )
-                .child(self.relay_deploy_row())
+                .child(self.relay_deploy_row().last())
         };
         div()
             .flex()
@@ -472,6 +479,7 @@ impl SettingsWindow {
             Offered::Listed(listed) => listed.relays.as_slice(),
             _ => &[],
         };
+        let total = offered.len();
         let rows = offered.iter().enumerate().map(|(index, relay)| {
             let added = self.lists_relay(&relay.address);
             let title = public_title(relay);
@@ -494,9 +502,13 @@ impl SettingsWindow {
             });
             ui::row(theme, format!("remote-public-relay-{index}"), title)
                 .description(crate::notifications::safe_text(&relay.address, 200))
+                .when(index + 1 == total, ui::Row::last)
                 .control(button)
                 .into_any_element()
         });
-        div().flex().flex_col().child(header).children(rows)
+        ui::card(theme)
+            .mt(px(10.))
+            .child(header.when(total == 0, ui::Row::last))
+            .children(rows)
     }
 }

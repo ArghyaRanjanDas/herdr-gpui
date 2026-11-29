@@ -94,47 +94,108 @@ impl SettingsWindow {
 
     fn search_filter_pills(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
+        let is_light = crate::contrast::luminance(theme.background)
+            > crate::contrast::luminance(theme.foreground);
+        let track_bg = if is_light {
+            mix(theme.active, theme.surface, 50)
+        } else {
+            mix(theme.background, theme.surface, 55)
+        };
+        let neutral_thumb_bg = if is_light {
+            theme.background
+        } else {
+            theme.active
+        };
+        let neutral_thumb_border = if is_light {
+            theme.active
+        } else {
+            mix(theme.active, theme.foreground, 14)
+        };
+        let active_filter_border = mix(theme.active, theme.primary(), 45);
         div()
             .debug_selector(|| "settings-search-filters".into())
-            .row()
-            .flex_wrap()
-            .gap(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(px(2.))
+            .mt(px(2.))
             .mb(px(4.))
-            .children(Filter::ALL.iter().copied().map(|filter| {
-                let active = self.search_filter == filter;
-                let id = format!("settings-filter-{}", filter.slug());
-                let selector = id.clone();
+            .rounded(px(corners::CONTROL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(track_bg))
+            .children(Filter::ALL.chunks(2).map(|pair| {
                 div()
-                    .id(ElementId::Name(id.into()))
-                    .debug_selector(move || selector.clone())
-                    .role(Role::Button)
-                    .aria_label(filter.label())
-                    .px(px(7.))
-                    .py(px(2.))
-                    .rounded(px(99.))
-                    .border_1()
-                    .border_color(rgb(if active {
-                        theme.primary()
-                    } else {
-                        theme.active
-                    }))
-                    .when(active, |pill| pill.bg(rgb(theme.primary_wash())))
-                    .text_size(px(10.))
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(rgb(if active {
-                        theme.primary()
-                    } else {
-                        theme.subtext()
-                    }))
-                    .cursor_pointer()
-                    .hover(|pill| pill.bg(rgb(theme.active)))
-                    .child(filter.label())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_search_filter(filter, cx);
+                    .row()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .children(pair.iter().copied().map(|filter| {
+                        let active = self.search_filter == filter;
+                        let accented = active && filter != Filter::All;
+                        let id = format!("settings-filter-{}", filter.slug());
+                        let selector = id.clone();
+                        let dot = match filter {
+                            Filter::Herdr => Some(ui::source_color(theme, ui::Source::Herdr)),
+                            Filter::Sheprd => Some(ui::source_color(theme, ui::Source::Sheprd)),
+                            Filter::All | Filter::Modified => None,
+                        };
+                        div()
+                            .id(ElementId::Name(id.into()))
+                            .debug_selector(move || selector.clone())
+                            .role(Role::Button)
+                            .aria_label(filter.label())
+                            .aria_toggled(if active {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .min_h(px(22.))
+                            .px(px(6.))
+                            .py(px(3.))
+                            .row()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(5.))
+                            .rounded(px(corners::CONTROL - 2.))
+                            .border_1()
+                            .border_color(if accented {
+                                rgb(active_filter_border).into()
+                            } else if active {
+                                rgb(neutral_thumb_border).into()
+                            } else {
+                                transparent_black()
+                            })
+                            .when(accented, |pill| pill.bg(rgb(theme.primary_wash())))
+                            .when(active && !accented, |pill| pill.bg(rgb(neutral_thumb_bg)))
+                            .text_size(px(11.))
+                            .line_height(px(14.))
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(rgb(if accented {
+                                theme.primary()
+                            } else if active {
+                                theme.foreground
+                            } else {
+                                theme.subtext()
+                            }))
+                            .cursor_pointer()
+                            .when(!active, |pill| {
+                                pill.hover(|pill| {
+                                    pill.bg(rgb(theme.active)).text_color(rgb(theme.foreground))
+                                })
+                            })
+                            .children(dot.map(|color| {
+                                div().flex_none().size(px(5.)).rounded_full().bg(rgb(color))
+                            }))
+                            .child(div().min_w_0().text_center().child(filter.label()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_search_filter(filter, cx);
+                            }))
                     }))
             }))
     }
