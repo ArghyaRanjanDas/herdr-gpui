@@ -153,14 +153,45 @@ fn cleanup_can_end_the_kept_shell_a_finished_agent_left() {
 
 #[test]
 fn recovery_accepts_the_resolved_agent_and_legacy_name_with_the_same_arguments() {
-    let expected = ["/home/me/.local/bin/claude", "--model", "opus"].map(String::from);
-    for (program, model, accepted) in [
-        ("/home/me/.local/bin/claude", "opus", true),
-        ("claude", "opus", true),
-        ("/other/claude", "opus", false),
-        ("/home/me/.local/bin/claude", "other", false),
-    ] {
-        let recorded = [program, "--model", model].map(String::from);
-        assert_eq!(matches_launch(&recorded, &expected, "claude"), accepted);
+    let executable = "/home/me/.local/bin/claude";
+    let expected = [executable, "--model", "opus"].map(String::from);
+    let owner = Owner {
+        key: OWNER,
+        value: "lane-a",
+    };
+    let cases: &[(&[&str], bool)] = &[
+        (&[executable, "--model", "opus"], true),
+        (&["claude", "--model", "opus"], true),
+        (&["/other/claude", "--model", "opus"], false),
+        (&[executable, "--model", "other"], false),
+        (&[executable], false),
+        (&["claude", "--model", "opus", "--verbose"], false),
+        (
+            &["/usr/bin/env", "PATH=/other", "claude", "--model", "opus"],
+            false,
+        ),
+    ];
+    for &(recorded, accepted) in cases {
+        for purpose in [Purpose::Message, Purpose::End] {
+            let mut saved = terminal(owner.value, "/work/a", "t7");
+            saved["argv"] = serde_json::json!(recorded);
+            let result = crate::work::owned_agent::select(
+                list(serde_json::json!([saved])),
+                "/work/a",
+                owner,
+                &expected,
+                Some("t7"),
+                purpose,
+                crate::teleport::AgentKind::Claude,
+            );
+            if accepted {
+                assert!(matches!(result, Ok(Started::Herdr2 { terminal }) if terminal == "t7"));
+            } else {
+                assert!(
+                    matches!(result, Err(Error::Uncertain)),
+                    "{recorded:?} {purpose:?}"
+                );
+            }
+        }
     }
 }
