@@ -313,6 +313,8 @@ pub(crate) struct Prepared {
     pub(super) pictures: Vec<Picture>,
     text: super::selection::Document,
     pub(crate) visuals: Visuals,
+    /// The rule a sent message meets to show as a file; `None` never does.
+    long_message: Option<crate::config::chat::LongText>,
     /// Diagram fences are drawn rather than left as code; off, none is
     /// parsed at all.
     diagrams: bool,
@@ -327,6 +329,7 @@ impl Default for Prepared {
             pictures: Vec::new(),
             text: super::selection::Document::default(),
             visuals: Visuals::default(),
+            long_message: None,
             diagrams: true,
         }
     }
@@ -373,6 +376,18 @@ impl Prepared {
     /// label/gist, never undisclosed source text between selected messages.
     pub(crate) fn set_expanded(&mut self, expanded: &HashSet<EntryId>) {
         self.text.set_expanded(expanded);
+    }
+
+    /// Sets the rule a sent message meets to show as a file. When it moved,
+    /// forgets the bodies so the next [`Self::update`] prepares them again,
+    /// and says so.
+    pub(crate) fn set_long_message(&mut self, rule: Option<crate::config::chat::LongText>) -> bool {
+        if self.long_message == rule {
+            return false;
+        }
+        self.long_message = rule;
+        self.forget_text();
+        true
     }
 
     /// Apply before `update`: the diagram fences shown as their source,
@@ -454,7 +469,10 @@ impl Prepared {
             let visuals = &mut self.visuals;
             let body = match &entry.kind {
                 EntryKind::User { text, files, .. } => {
-                    match super::user_text_file::UserTextFile::from_prompt(text, *files) {
+                    let file = self.long_message.and_then(|rule| {
+                        super::user_text_file::UserTextFile::from_prompt(text, *files, rule)
+                    });
+                    match file {
                         Some(file) => Body::UserTextFile(file),
                         None => Body::Message(message(text, Author::User, self.diagrams, visuals)),
                     }
