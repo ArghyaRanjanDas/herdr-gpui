@@ -211,7 +211,17 @@ impl SheprdWindow {
                     crate::chat::text::turn(summary),
                     cx,
                 );
-                layout_for(self.config.chat.layout).turn(text.into_any_element(), &self.chat_look())
+                let age = self
+                    .chats
+                    .age_clock
+                    .label(summary.ended_ms, crate::chat::now_ms());
+                let label = div()
+                    .flex()
+                    .items_center()
+                    .child(text)
+                    .when_some(age, |row, age| row.gap(px(4.)).child("·").child(age));
+                layout_for(self.config.chat.layout)
+                    .turn(label.into_any_element(), &self.chat_look())
             }
             // Drawn as a divider, as a turn's end is, never as a message.
             EntryKind::Handoff(handoff) => {
