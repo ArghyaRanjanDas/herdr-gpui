@@ -92,8 +92,13 @@ Every trigger can also be run by hand. Each takes `{ name = "..." }`
 | `run("setup")`, `run("run")` | The `.herdr/worktree.toml` setup or run script |
 | `sh("command")` | A shell command in the repository |
 | `worktree { name, base }` | Create a worktree |
-| `agent { harness, prompt, worktree, base, wait }` | Start an agent in a new worktree and send the prompt |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree and send its prompt(s) |
+| `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent or native chat |
+| `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open PRs with an opened agent (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, `any`) and prompt matching idle agents |
+| `issue_agents { harness, mode?, prompt\|prompts, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open issues, rank by `importance`/`newest`/`oldest`/`most_commented`, and start agent chats in new worktrees |
 | `notify("text")` | A notification |
+
+Built-in samples are available via `sheprd-automate samples`, `sheprd-automate install-sample ID --repo PATH`, and the **Samples** tab in Sheprd's Automations section.
 
 A failing step stops the run. With `{ check = false }` a step returns
 `{ ok, log_tail }` (and `run_id` for `agent`) and the script decides. Steps

@@ -10,7 +10,8 @@ use sheprd_automation::report::{
 pub(super) const RUN_COLUMNS: &str = "id, path, name, trigger, trigger_name, reason, scheduled, hash, started_at, finished_at, state, detail, steps";
 pub(super) const STEP_COLUMNS: &str = "run, position, kind, summary, started_at, finished_at, state, exit, log_tail, worktree, pane, cpu_ms, peak_memory, terminals";
 pub(super) const AGENT_COLUMNS: &str = "run, position, path, harness, pane, cwd, started_at, done_at, \
-     input, output, cache_read, cache_write, cpu_ms, peak_memory, sampled_at, terminals";
+     input, output, cache_read, cache_write, cpu_ms, peak_memory, sampled_at, terminals, \
+     existing, base_input, base_output, base_cache_read, base_cache_write";
 
 /// A script as the daemon last loaded it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -177,6 +178,12 @@ pub struct AgentRow {
     pub peak_memory: Option<u64>,
     pub sampled_at: Option<i64>,
     pub terminals: Terminals,
+    /// True when the automation prompted an already-opened agent rather than
+    /// launching a fresh worktree session.
+    pub existing: bool,
+    /// Cumulative session tokens already spent before this prompt, subtracted
+    /// from subsequent session samples so earlier work is never billed again.
+    pub base_tokens: Tokens,
 }
 
 impl AgentRow {
@@ -190,6 +197,12 @@ impl AgentRow {
                 cache_write: count(row, 11)?.unwrap_or(0),
             })
         });
+        let base_tokens = Tokens {
+            input: count(row, 17)?.unwrap_or(0),
+            output: count(row, 18)?.unwrap_or(0),
+            cache_read: count(row, 19)?.unwrap_or(0),
+            cache_write: count(row, 20)?.unwrap_or(0),
+        };
         Ok(Self {
             run: row.get(0)?,
             position: row.get(1)?,
@@ -204,6 +217,8 @@ impl AgentRow {
             peak_memory: count(row, 13)?,
             sampled_at: row.get(14)?,
             terminals: terminals(row, 15)?,
+            existing: row.get(16)?,
+            base_tokens,
         })
     }
 }

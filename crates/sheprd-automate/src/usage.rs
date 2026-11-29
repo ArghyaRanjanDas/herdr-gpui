@@ -18,6 +18,34 @@ use std::{
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// The most files looked at for one agent.
 const MAX_FILES: usize = 64;
+/// How far back to scan session files for an already-opened agent when no
+/// explicit session path is reported. Kept to 5 days so `days_since` (8-day
+/// bound) covers the entire 24-hour sampling lifetime of the tracked row.
+const EXISTING_WINDOW_SECS: i64 = 5 * 86_400;
+
+/// Lower bound timestamp used when reading session files for an existing agent.
+pub fn existing_window(started_at: i64) -> i64 {
+    started_at.saturating_sub(EXISTING_WINDOW_SECS)
+}
+
+/// Component-wise saturating subtraction so pre-existing session tokens are
+/// never billed to a later automation prompt.
+pub fn subtract_tokens(total: Tokens, baseline: Tokens) -> Tokens {
+    Tokens {
+        input: total.input.saturating_sub(baseline.input),
+        output: total.output.saturating_sub(baseline.output),
+        cache_read: total.cache_read.saturating_sub(baseline.cache_read),
+        cache_write: total.cache_write.saturating_sub(baseline.cache_write),
+    }
+}
+
+/// User home directory used to locate Claude and Codex session transcripts.
+pub fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
 
 /// The tokens an agent of `harness` working in `cwd` since `since` used.
 pub fn tokens(
@@ -27,6 +55,9 @@ pub fn tokens(
     session: Option<&Session>,
     home: &Path,
 ) -> Option<Tokens> {
+    if cwd.is_empty() && session.is_none() {
+        return None;
+    }
     match harness {
         "claude" => claude(cwd, since, session, home),
         "codex" => codex(cwd, since, session, home),

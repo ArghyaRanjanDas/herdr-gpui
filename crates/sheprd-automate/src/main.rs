@@ -3,12 +3,15 @@
 //! commands read and change its state, as text for people or JSON for
 //! Sheprd.
 
+mod agents;
 mod approve;
+mod chat;
 mod cli;
 mod daemon;
 mod drive;
 mod error;
 mod fingerprint;
+mod github;
 mod herdr;
 mod herdr_core;
 mod logbook;

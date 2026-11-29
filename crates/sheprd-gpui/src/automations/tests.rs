@@ -18,6 +18,7 @@ mod notify;
 mod parse;
 mod review;
 mod rows;
+mod samples;
 mod section;
 mod stale;
 mod timeline;
@@ -103,6 +104,7 @@ pub(crate) fn status() -> Status {
             cache_read: 0,
             cache_write: 0,
         },
+        repos: vec!["/repo".to_owned()],
         scripts: vec![running, failing, waiting, paused],
         runs: vec![
             run(128, "nightly", RunState::Running, NOW - 12 * 60),

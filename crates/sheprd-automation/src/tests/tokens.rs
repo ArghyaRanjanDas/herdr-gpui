@@ -53,7 +53,9 @@ fn resolving_a_call_fills_every_field() {
     let call = Call {
         step: Step::Agent {
             harness: "claude".to_owned(),
+            mode: AgentMode::Terminal,
             prompt: "Failed with {log_tail:1}; see {run_id:1}".to_owned(),
+            follow_ups: Vec::new(),
             worktree: Some("fix-{date}".to_owned()),
             base: None,
             wait: false,
@@ -66,7 +68,9 @@ fn resolving_a_call_fills_every_field() {
         resolved.call.step,
         Step::Agent {
             harness: "claude".to_owned(),
+            mode: AgentMode::Terminal,
             prompt: "Failed with boom; see pane-7".to_owned(),
+            follow_ups: Vec::new(),
             worktree: Some("fix-2026-10-22".to_owned()),
             base: None,
             wait: false,

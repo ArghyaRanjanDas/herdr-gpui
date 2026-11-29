@@ -19,6 +19,11 @@ pub(crate) enum Action {
         path: String,
         hash: String,
     },
+    /// Copy a built-in sample into `repo/.herdr/automations` and register it.
+    InstallSample {
+        id: String,
+        repo: String,
+    },
     Pause {
         path: String,
     },
@@ -41,6 +46,7 @@ impl Action {
     pub(crate) fn args(&self) -> Vec<String> {
         let words: Vec<&str> = match self {
             Self::Approve { path, hash } => vec!["approve", path, "--hash", hash],
+            Self::InstallSample { id, repo } => vec!["install-sample", id, "--repo", repo],
             Self::Pause { path } => vec!["pause", path],
             Self::PauseAll => vec!["pause", "--all"],
             Self::Resume { path } => vec!["resume", path],
@@ -56,6 +62,7 @@ impl Action {
     pub(crate) fn doing(&self) -> String {
         match self {
             Self::Approve { .. } => fl!("automations-doing-approve"),
+            Self::InstallSample { .. } => fl!("automations-doing-install-sample"),
             Self::Pause { .. } | Self::PauseAll => fl!("automations-doing-pause"),
             Self::Resume { .. } | Self::ResumeAll => fl!("automations-doing-resume"),
             Self::RunNow { .. } => fl!("automations-doing-run"),

@@ -22,7 +22,6 @@ use sheprd_automation::report::Terminals;
 use sheprd_core_client::wire::{StatusState, Terminal, TerminalState};
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -38,10 +37,7 @@ const AT_MOST: i64 = 86_400;
 /// Samples until `stop` is set; checks it every second.
 pub fn run(paths: &Paths, drive: &Drive, log: &Logbook, stop: &Arc<AtomicBool>) {
     let mut sampler = Sampler::default();
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = usage::home_dir();
     loop {
         match Store::open(&paths.database()) {
             Ok(store) => {
@@ -111,14 +107,19 @@ impl Sampler {
                 // nothing here can see it, so only the day's limit ends it.
                 (Terminals::Herdr, Drive::HerdrCore(_)) => Look::default(),
             };
+            let since = if agent.existing {
+                usage::existing_window(agent.started_at)
+            } else {
+                agent.started_at
+            };
             if let Some(tokens) = usage::tokens(
                 &agent.harness,
                 &agent.cwd,
-                agent.started_at,
+                since,
                 look.session.as_ref(),
                 home,
             ) {
-                agent.tokens = Some(tokens);
+                agent.tokens = Some(usage::subtract_tokens(tokens, agent.base_tokens));
             }
             if let Some(root) = look.root {
                 let meter = self.meters.entry(key).or_insert_with(|| Meter::new(root));
@@ -140,7 +141,9 @@ impl Sampler {
                 agent.done_at = Some(now);
                 self.forget(key);
             }
-            store.sample_agent(&agent, day)?;
+            if !store.sample_agent(&agent, day)? {
+                self.forget(key);
+            }
         }
         Ok(())
     }

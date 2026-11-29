@@ -34,6 +34,8 @@ pub enum Error {
     NoRun(i64),
     #[error("no script {} is known; is its repository added with `repo add`?", .0.display())]
     NoScript(PathBuf),
+    #[error("sample script already exists at {}", .0.display())]
+    SampleExists(PathBuf),
     #[error(
         "the state database has schema {found}; this herdr-automate reads schema {} and older",
         crate::store::SCHEMA_VERSION
@@ -47,6 +49,8 @@ pub enum Error {
     Store(#[from] rusqlite::Error),
     #[error("the daemon did not start within {seconds} seconds; see `herdr-automate log --daemon`")]
     StartTimeout { seconds: u64 },
+    #[error("unknown sample `{0}`; run `sheprd-automate samples` to list available samples")]
+    UnknownSample(String),
 }
 
 impl Error {

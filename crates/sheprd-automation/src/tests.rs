@@ -7,6 +7,7 @@ mod budgets;
 mod declare;
 mod next;
 mod plan;
+mod samples;
 mod sandbox;
 mod schedule;
 mod steps;

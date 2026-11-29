@@ -99,3 +99,127 @@ fn a_herdr_1_agent_outlives_a_switch_to_herdr_core_until_its_day_ends() {
         .collect();
     assert_eq!(live, [1]);
 }
+
+#[test]
+fn existing_agent_counts_only_new_tokens_and_never_double_counts_overlapping_steps() {
+    if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let home = fixture.root();
+    let cwd = "/work/existing-pr";
+    let session_dir = home
+        .join(".claude/projects")
+        .join(usage::claude_project_dir(cwd));
+    std::fs::create_dir_all(&session_dir).unwrap();
+    let session_file = session_dir.join("session.jsonl");
+    let line = |id: &str, input: u64, output: u64| {
+        serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "id": id,
+                "usage": { "input_tokens": input, "output_tokens": output }
+            }
+        })
+        .to_string()
+    };
+
+    // Pre-existing user conversation already spent 500,000 tokens before any automation.
+    std::fs::write(
+        &session_file,
+        format!("{}\n", line("prior", 400_000, 100_000)),
+    )
+    .unwrap();
+    let started = now();
+    let today = start_of_day();
+
+    // Step 1 prompts the existing pane; baseline captures the 500,000 prior tokens.
+    let base1 = usage::tokens("claude", cwd, usage::existing_window(started), None, &home);
+    assert_eq!(base1.unwrap().total(), 500_000);
+    store
+        .track_existing_agent(
+            &AgentRow {
+                run: 1,
+                position: 1,
+                path: "/repo/.herdr/automations/pr.luau".to_owned(),
+                harness: "claude".to_owned(),
+                pane: "w1p1".to_owned(),
+                cwd: cwd.to_owned(),
+                started_at: started,
+                existing: true,
+                base_tokens: base1.unwrap(),
+                ..AgentRow::default()
+            },
+            base1,
+            today,
+        )
+        .unwrap();
+
+    // The agent spends 300 new tokens handling Step 1.
+    std::fs::write(
+        &session_file,
+        format!(
+            "{}\n{}\n",
+            line("prior", 400_000, 100_000),
+            line("step1", 200, 100),
+        ),
+    )
+    .unwrap();
+
+    // Step 2 targets the SAME pane while Step 1's row is still live: Step 1 is
+    // handed off with 300 tokens and closed, and Step 2 starts at the 500,300 baseline.
+    let base2 = usage::tokens("claude", cwd, usage::existing_window(started), None, &home);
+    assert_eq!(base2.unwrap().total(), 500_300);
+    store
+        .track_existing_agent(
+            &AgentRow {
+                run: 1,
+                position: 2,
+                path: "/repo/.herdr/automations/pr.luau".to_owned(),
+                harness: "claude".to_owned(),
+                pane: "w1p1".to_owned(),
+                cwd: cwd.to_owned(),
+                started_at: started + 1,
+                existing: true,
+                base_tokens: base2.unwrap(),
+                ..AgentRow::default()
+            },
+            base2,
+            today,
+        )
+        .unwrap();
+
+    // Only Step 2 remains live, so the sampler never samples the same pane twice.
+    let live = store.agents(true).unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].position, 2);
+
+    // The agent spends 700 new tokens handling Step 2.
+    std::fs::write(
+        &session_file,
+        format!(
+            "{}\n{}\n{}\n",
+            line("prior", 400_000, 100_000),
+            line("step1", 200, 100),
+            line("step2", 500, 200),
+        ),
+    )
+    .unwrap();
+
+    Sampler::default()
+        .sample(&store, &fixture.drive, &home)
+        .unwrap();
+
+    let all = store.run_agents(1).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].tokens.unwrap().total(), 300);
+    assert!(all[0].done_at.is_some());
+    assert_eq!(all[1].tokens.unwrap().total(), 700);
+    // Daily total is 300 + 700 = 1,000 — neither the 500,000 prior tokens nor
+    // double-counted overlapping session work.
+    assert_eq!(
+        store.tokens_on(None, today).unwrap().unwrap().total(),
+        1_000
+    );
+}
