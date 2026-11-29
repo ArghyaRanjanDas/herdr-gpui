@@ -111,7 +111,7 @@ Add `-rounded` to `normal`, `compact`, or `comfortable` for inset rows with roun
 layout = "compact"
 ```
 
-Settings > Sidebar also covers spacing sliders, **Show agents**, **Show search**, **Show repository icons**, **Show device icons**, the device footer, and a color per host (`[sidebar.hosts]`).
+Settings > Sidebar also covers spacing sliders, **Show agents**, **Show search**, **Show repository icons**, **Show device icons**, the device footer, and a color per host (`[sidebar.hosts]`). Host colors appear when the current device scope includes at least two enabled hosts. With one enabled host, its worktrees use the sidebar background.
 
 ### Status indicators
 

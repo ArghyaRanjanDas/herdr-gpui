@@ -6,9 +6,7 @@
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
-    sidebar::{
-        Indicators, agents::listed::listed_agents, cell::RowContext, layout::SidebarLook, wash,
-    },
+    sidebar::{agents::listed::listed_agents, cell::RowContext},
 };
 use gpui::{prelude::*, *};
 
@@ -43,14 +41,11 @@ impl SheprdWindow {
     /// Appends endpoint `index`'s agents, nested under its header, and
     /// returns the list with how many rows it added and which of them is
     /// the focused agent, for the reveal.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn append_device_agents(
         &self,
         mut list: Stateful<Div>,
         index: usize,
-        indicators: Indicators,
-        look: SidebarLook,
-        width: f32,
+        row_cx: RowContext,
         cx: &mut Context<Self>,
     ) -> (Stateful<Div>, usize, Option<usize>) {
         let Some(endpoint) = self.endpoints.get(index) else {
@@ -73,22 +68,12 @@ impl SheprdWindow {
         let offline = crate::state::LiveState::default();
         let host = if connected { live } else { &offline };
         let agents = listed_agents(vec![(index, host)], core, self.agent_sort);
-        let theme = &self.theme;
+        // The device header above these agents already names their host.
+        let look = row_cx.look;
         let row_cx = RowContext {
-            indicators,
-            font: &self.config.sidebar,
-            theme,
-            look,
-            width,
-            nest: look.nest_indent(),
-            mark: wash::HostMark::resolve(
-                &self.config.sidebar_style,
-                &endpoint.label,
-                selected,
-                theme,
-            ),
-            // The header above already names the host.
             host: None,
+            nest: look.nest_indent(),
+            ..row_cx
         };
         let mut count = 0;
         let mut focused = None;
@@ -109,7 +94,7 @@ impl SheprdWindow {
             list = list.child(
                 div()
                     .pl(px(look.content_x() + look.nest_indent()))
-                    .text_color(rgb(theme.muted))
+                    .text_color(rgb(self.theme.muted))
                     .child(crate::sidebar::label_text(&fl!("sidebar-no-agents"))),
             );
             count = 1;

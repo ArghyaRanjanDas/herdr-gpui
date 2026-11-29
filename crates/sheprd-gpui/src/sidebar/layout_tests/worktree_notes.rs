@@ -33,6 +33,7 @@ fn a_flat_worktree_list_carries_the_host_tint_through_notes_and_gaps(
     let (_fixture, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
             let mut view = connected(window, cx);
+            view.endpoints.push(fixture_remote());
             view.config.layout.mode = crate::config::LayoutMode::default();
             view.config
                 .sidebar_style
@@ -49,17 +50,15 @@ fn a_flat_worktree_list_carries_the_host_tint_through_notes_and_gaps(
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
 
-    let first = cx.debug_bounds("row-herdr").unwrap();
-    let second = cx
-        .debug_bounds("row-herdr-gpui-sidebar-rendering-regression-investigation")
-        .unwrap();
+    let first = cx.debug_bounds("workspace-local-w0").unwrap();
+    let second = cx.debug_bounds("workspace-local-w1").unwrap();
     let gap = Bounds::from_corners(
         point(first.left(), first.bottom()),
         point(second.right(), second.top()),
     );
     assert!(gap.size.height > px(0.));
     let note = cx.debug_bounds("note-line-local-w4").unwrap();
-    let row = cx.debug_bounds("row-sidebar-child").unwrap();
+    let row = cx.debug_bounds("workspace-local-w4").unwrap();
     let wash = gpui::Background::from(gpui::rgba((TINT << 8) | super::super::wash::REST_ALPHA));
     cx.update(|window, _| {
         let quads = window.painted_quads();

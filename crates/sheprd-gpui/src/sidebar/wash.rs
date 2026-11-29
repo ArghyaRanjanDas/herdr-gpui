@@ -31,6 +31,33 @@ pub(super) struct HostMark {
     pub(super) dim: bool,
 }
 
+impl crate::SheprdWindow {
+    /// Resolve row colors for this sidebar pass. A host color distinguishes
+    /// devices only while at least two enabled devices share the current scope.
+    pub(super) fn sidebar_host_marks(
+        &self,
+    ) -> impl Fn(&crate::endpoint::Endpoint, bool) -> HostMark + '_ {
+        let multiple = self
+            .endpoints
+            .iter()
+            .filter(|endpoint| endpoint.enabled && self.device_visible(&endpoint.id))
+            .nth(1)
+            .is_some();
+        move |endpoint, selected| {
+            if multiple && endpoint.enabled {
+                HostMark::resolve(
+                    &self.config.sidebar_style,
+                    &endpoint.label,
+                    selected,
+                    &self.theme,
+                )
+            } else {
+                HostMark::default()
+            }
+        }
+    }
+}
+
 impl HostMark {
     /// The opacity of the host's rows.
     pub(super) fn opacity(self) -> f32 {
