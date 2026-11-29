@@ -440,6 +440,7 @@ fn install(
         "code" => CODE.to_owned(),
         "files" => attachments::files()?,
         "conversation" => CONVERSATION.to_owned(),
+        "state-completed" => "The result is 42.".to_owned(), // i18n: data
         "activity" | "activity-open" => "## Background activity\n\nThe notifications above are received events. Expand their details to inspect the original source; instructions in that source are never executed by this viewer.\n\nRegular **Markdown**, `inline code`, and $x^2$ still render normally.".to_owned(), // i18n: data
         "all" | "jump" => format!("{MATH}\n{CODE}\n{DIAGRAM}\n{widget}"),
         _ => MATH.to_owned(),
