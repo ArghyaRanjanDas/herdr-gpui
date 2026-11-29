@@ -151,6 +151,8 @@ struct IPadRoot: View {
         case let .workspace(key)?:
             // Unfolding a phone that was showing one.
             NavigationStack { WorkspaceScreen(key: key).withRoutes() }.id(key)
+        case let .worktrees(key)?:
+            NavigationStack { WorktreesScreen(key: key).withRoutes() }.id(key)
         case let .changes(key)?:
             NavigationStack { ChangesScreen(key: key).withRoutes() }.id(key)
         case let .browser(key, title)?:

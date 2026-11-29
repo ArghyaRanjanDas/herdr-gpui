@@ -53,3 +53,29 @@ struct RouteLink<Label: View>: View {
         }
     }
 }
+
+/// A row that pushes a screen onto the stack it is in, wherever that is.
+/// On a phone or in a window of its own, the screen goes on the stack's
+/// path as a route, so the chats and terminals it opens in turn, which push
+/// routes too, stack above it: a screen pushed off the path would be
+/// dropped by the next route pushed. In the iPad's sidebar, whose stack
+/// holds workspaces alone and whose tabs open beside it, it is pushed as a
+/// view.
+struct StackLink<Label: View>: View {
+    @Environment(\.routeOpener) private var opener
+    let route: Route
+    let label: Label
+
+    init(_ route: Route, @ViewBuilder label: () -> Label) {
+        self.route = route
+        self.label = label()
+    }
+
+    var body: some View {
+        if opener == nil {
+            NavigationLink(value: route) { label }
+        } else {
+            NavigationLink { route.screen.makesRoomForConnectionToast() } label: { label }
+        }
+    }
+}

@@ -16,6 +16,8 @@ enum Route: Codable, Hashable {
     case chat(PaneKey, title: String)
     case term(PaneKey, title: String)
     case workspace(WorkspaceKey)
+    /// Every worktree of a workspace's repository (`WorktreesScreen`).
+    case worktrees(WorkspaceKey)
     case changes(WorkspaceKey)
     /// A browser tab the computer serves (`ServedBrowserScreen`).
     case browser(BrowserKey, title: String)
@@ -25,7 +27,8 @@ enum Route: Codable, Hashable {
     func opensSameTab(as other: Route) -> Bool {
         switch (self, other) {
         case let (.chat(one, _), .chat(two, _)), let (.term(one, _), .term(two, _)): one == two
-        case let (.workspace(one), .workspace(two)), let (.changes(one), .changes(two)): one == two
+        case let (.workspace(one), .workspace(two)), let (.worktrees(one), .worktrees(two)),
+             let (.changes(one), .changes(two)): one == two
         case let (.browser(one, _), .browser(two, _)): one == two
         default: false
         }

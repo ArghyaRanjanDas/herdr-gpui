@@ -68,6 +68,7 @@ private struct RouteWindow: View {
                 case let .chat(key, title)?: ChatScreen(key: key, title: title)
                 case let .term(key, title)?: TerminalScreen(key: key, title: title)
                 case let .workspace(key)?: WorkspaceScreen(key: key)
+                case let .worktrees(key)?: WorktreesScreen(key: key)
                 case let .changes(key)?: ChangesScreen(key: key)
                 case let .browser(key, title)?: ServedBrowserScreen(key: key, title: title)
                 case nil: ContentUnavailableView("Nothing to show", systemImage: "questionmark.bubble")
