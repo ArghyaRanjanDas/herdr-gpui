@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="600" viewBox="0 0 1200 600">
+  <title>Sheprd Assistant for iPhone and iPad</title>
+  <defs>
+    <linearGradient id="screen" x2=".8" y2="1">
+      <stop stop-color="#fbaf75"/>
+      <stop offset="1" stop-color="#c85529"/>
+    </linearGradient>
+    <clipPath id="app-icon"><rect x="58" y="166" width="204" height="204" rx="44"/></clipPath>
+    <clipPath id="icon"><rect x="72" y="57" width="54" height="54" rx="13"/></clipPath>
+  </defs>
+  <rect width="1200" height="600" fill="#fff8f0"/>
+  <g font-family="Helvetica Neue, Arial, sans-serif" fill="#34241c">
+    <image x="72" y="57" width="54" height="54" clip-path="url(#icon)" xlink:href="site/assets/paw.svg"/>
+    <text x="142" y="94" font-size="28" font-weight="600">Sheprd</text>
+    <text x="69" y="246" font-size="90" letter-spacing="-4" font-weight="700">Your agents,</text>
+    <text x="69" y="337" font-size="90" letter-spacing="-4" font-weight="700">in your pocket.</text>
+    <text x="74" y="404" font-size="29" fill="#795b49">Sheprd Assistant for iPhone and iPad</text>
+    <text x="74" y="536" font-size="23" font-weight="600">sheprd.org/ios</text>
+  </g>
+  <g transform="translate(805 96) rotate(12 160 255)">
+    <rect x="8" y="13" width="320" height="622" rx="54" fill="#e6c5aa"/>
+    <rect width="320" height="622" rx="54" fill="#352720"/>
+    <rect x="9" y="9" width="302" height="604" rx="46" fill="url(#screen)"/>
+    <rect x="115" y="22" width="90" height="23" rx="12" fill="#352720"/>
+    <image x="58" y="166" width="204" height="204" clip-path="url(#app-icon)" xlink:href="site/assets/paw.svg"/>
+  </g>
+</svg>
