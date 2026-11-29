@@ -74,11 +74,12 @@ pub(crate) fn frame(theme: &Theme) -> Div {
         .overflow_hidden()
 }
 
-/// The bar over the rows: the block's name, then its buttons in order.
+/// The bar over the rows: the block's name, or what stands in for it, then
+/// its buttons in order.
 pub(crate) fn header(
     theme: &Theme,
     size: f32,
-    name: String,
+    name: impl IntoElement,
     buttons: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
     div()

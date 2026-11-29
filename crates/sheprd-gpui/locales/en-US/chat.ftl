@@ -208,9 +208,11 @@ chat-picture-web = A picture on the web
 # $host is the web server the picture comes from.
 chat-picture-web-warning = Loading it tells { $host } this machine's address
 chat-picture-load = Load from { $host }
-chat-visual-drawing = Drawing diagram…
 chat-visual-loading = Loading image…
-chat-visual-not-drawn = Not drawn: { $error }
+# The two halves of a Mermaid or Graphviz diagram's switch: the drawn
+# diagram, and the text it was drawn from.
+chat-diagram-show-diagram = Diagram
+chat-diagram-show-source = Source
 chat-visual-image-failed = [image] { $error }
 # A code block with no language named.
 chat-code = Code

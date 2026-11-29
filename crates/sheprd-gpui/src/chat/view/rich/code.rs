@@ -37,7 +37,7 @@ impl SheprdWindow {
             code,
             context.visuals,
             Some(context.selection),
-            None,
+            (None, None),
             context.cx,
         )
     }
@@ -60,7 +60,28 @@ impl SheprdWindow {
             source: &code.source,
             block: 0,
         };
-        self.render_code_block(view, visuals, selection, extra, cx)
+        self.render_code_block(view, visuals, selection, (None, extra), cx)
+    }
+
+    /// A diagram fence shown as code: `lead` takes the place of its name.
+    #[cfg(feature = "diagram")]
+    pub(in crate::chat::view) fn render_chat_fence_code(
+        &self,
+        pane_id: &str,
+        code: &Code,
+        selection: Option<&Scope<'_>>,
+        visuals: &Visuals,
+        lead: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let view = CodeView {
+            pane_id,
+            id: code.id,
+            language: &code.language,
+            source: &code.source,
+            block: 0,
+        };
+        self.render_code_block(view, visuals, selection, (Some(lead), None), cx)
     }
 
     fn render_code_block(
@@ -68,7 +89,7 @@ impl SheprdWindow {
         code: CodeView<'_>,
         visuals: &Visuals,
         selection: Option<&Scope<'_>>,
-        extra: Option<AnyElement>,
+        (lead, extra): (Option<AnyElement>, Option<AnyElement>),
         cx: &mut Context<Self>,
     ) -> Div {
         let CodeView {
@@ -202,7 +223,7 @@ impl SheprdWindow {
             .child(code_block::header(
                 &self.theme,
                 self.chat_text_size() - 2.,
-                name,
+                lead.unwrap_or_else(|| name.into_any_element()),
                 buttons,
             ))
             .child(code_block::body(

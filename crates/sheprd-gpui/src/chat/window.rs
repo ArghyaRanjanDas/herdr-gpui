@@ -141,6 +141,10 @@ impl SheprdWindow {
         changed |= self.chats.relayout(self.config.chat.layout);
         changed |= self.chats.rewidth(self.config.chat.max_width);
         changed |= self.chats.recode(&self.config.chat);
+        #[cfg(feature = "diagram")]
+        {
+            changed |= self.chats.rediagram(self.config.features.chat_diagrams);
+        }
         changed |= self.chats.relocale(crate::i18n::shown_locale());
         for pane in self.chats.panes_mut() {
             if pane.effects.set_enabled(self.config.chat.message_effects) {

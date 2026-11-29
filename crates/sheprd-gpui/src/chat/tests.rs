@@ -32,6 +32,8 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+#[cfg(feature = "diagram")]
+mod diagrams;
 mod discovery;
 mod drafts;
 mod earlier;

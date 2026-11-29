@@ -34,6 +34,7 @@ mod input_resize;
 mod progress;
 mod pull_requests;
 mod running;
+mod scroll;
 mod selection;
 mod states;
 mod steps;
@@ -70,7 +71,7 @@ yield_estimate = weights.sum()
 uncertainty = (weights ** 2).sum() ** 0.5
 ```
 "#;
-const DIAGRAM: &str = "## Analysis flow\n\n```mermaid\nflowchart LR\n A[Events] --> B[Selection]\n B --> C[Weights]\n C --> D[Estimate]\n```\n\nThe diagram is rendered by the same background worker queue as mathematical expressions.\n"; // i18n: data
+const DIAGRAM: &str = "## How a turn runs\n\nEach prompt loops through tools until the agent can answer:\n\n```mermaid\nflowchart LR\n  A[User prompt] --> B{Needs tools?}\n  B -->|yes| C[Run tool]\n  C --> D[Read result]\n  D --> B\n  B -->|no| E[Answer]\n```\n\nThe chat and the daemon talk like this:\n\n```mermaid\nsequenceDiagram\n  participant S as Sheprd\n  participant H as herdr-acp\n  participant A as Agent\n  S->>H: prompt\n  H->>A: session/prompt\n  A-->>H: updates\n  H-->>S: transcript changes\n```\n\nAnd the crates, as Graphviz:\n\n```dot\ndigraph {\n  rankdir=LR\n  gpui -> client -> protocol\n  gpui -> diagram\n}\n```\n"; // i18n: data
 const CODE: &str = "## Code keeps its structure\n\nInline `left\tright` retains separation. The tab-indented block scrolls horizontally.\n\n```rust\nfn main() {\n\tlet α = \"a deliberately long source line that extends beyond the narrow reading column while keeping its original indentation, Unicode, and copied content intact\";\n\tprintln!(\"{α}\");\n\n\t// A blank source line keeps the same line height.\n}\n```\n\nThis indented Markdown image stays literal code:\n\n    ![example](https://example.org/plot.png)\n"; // i18n: data
 const USER: &str = "Check **four** with $x^2$, `inline code`, and a [reference](https://example.org).\n\n$$y=x+1$$\n\n```python\nprint(2 ** 2)\n```\n\n| Input | Result |\n|:--|--:|\n| 2 | 4 |"; // i18n: data
 const CONVERSATION: &str = r#"## A clearer conversation // i18n: data
@@ -118,6 +119,9 @@ impl Options {
             "math"
                 | "code"
                 | "diagram"
+                | "diagram-start"
+                | "scroll-diagrams"
+                | "scroll-code"
                 | "effects"
                 | "empty"
                 | "activity"
@@ -156,7 +160,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tools, turns, progress, progress-before, pull-requests, pull-requests-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tools, turns, progress, progress-before, pull-requests, pull-requests-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -285,6 +289,23 @@ async fn run(
         })?;
         // Past the viewer's motion, so the capture shows it in place.
         timer.timer(crate::motion::ENTER * 3).await;
+    }
+    if options.case.starts_with("scroll-") {
+        scroll::run(handle, cx).await?;
+    }
+    if options.case == "diagram-start" {
+        // The answer's first diagram, rather than the end it follows.
+        handle.update(cx, |view, _, cx| {
+            if let Some(pane) = view.chats.pane(PANE) {
+                pane.list.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
+                pane.glide.user_scrolled();
+            }
+            cx.notify();
+        })?;
+        timer.timer(Duration::from_millis(200)).await;
     }
     if options.case == "widgets-end" {
         handle.update(cx, |view, _, cx| {
@@ -436,7 +457,7 @@ fn install(
     );
     let content = match options.case.as_str() {
         "widgets" | "widgets-end" => widget,
-        "diagram" => DIAGRAM.to_owned(),
+        "diagram" | "diagram-start" => DIAGRAM.to_owned(),
         "code" => CODE.to_owned(),
         "files" => attachments::files()?,
         "conversation" => CONVERSATION.to_owned(),
@@ -499,6 +520,9 @@ fn install(
     }
     if options.case == "tools" {
         transcript.entries = tool_entries();
+    }
+    if options.case.starts_with("scroll-") {
+        transcript.entries = scroll::entries(options.case == "scroll-diagrams");
     }
     if options.case.starts_with("steps") {
         transcript.entries = steps::entries(super::now_ms());
@@ -774,7 +798,6 @@ fn visuals_ready(view: &SheprdWindow) -> Result<bool> {
             Body::Message(parts) | Body::Answers { parts, .. } => {
                 for part in parts {
                     ids.extend(match part {
-                        Part::Diagram(id, _) => vec![*id],
                         Part::File {
                             id, destination, ..
                         } if view.chat_file_thumbnail(PANE, destination).is_some() => vec![*id],

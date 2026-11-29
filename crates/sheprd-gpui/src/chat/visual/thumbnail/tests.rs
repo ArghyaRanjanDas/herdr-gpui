@@ -160,35 +160,28 @@ fn file_version_detects_overwrites_replacement_and_disappearance() {
     assert!(thumbnail::version(&link).is_none());
 }
 
-#[gpui::test]
-fn visible_thumbnail_checks_are_throttled_and_unchanged_failures_are_reused(
-    cx: &mut gpui::TestAppContext,
-) {
+#[test]
+fn visible_thumbnail_checks_are_throttled_and_unchanged_failures_are_reused() {
     use crate::{
-        chat::visual::{DiagramStyle, Source, VisualId, Visuals},
+        chat::visual::{MathStyle, Source, VisualId, Visuals},
         config::{Config, Theme},
     };
     use std::time::{Duration, Instant};
-    let renderer = cx.update(|cx| cx.svg_renderer());
-    let style = DiagramStyle::of(&Theme::default(), &Config::default().ui);
+    let style = MathStyle::of(&Theme::default(), &Config::default().ui);
     // With no cwd this relative path cannot resolve, on any machine.
     let link = file(Path::new("not-written-yet.pdf"));
     let id = VisualId::of("thumbnail-refresh");
     let mut visuals = Visuals::default();
     visuals.request_visible(id, Source::Thumbnail(link));
-    let jobs = visuals.jobs_at(2, &style, &renderer, Instant::now());
+    let jobs = visuals.jobs_at(2, &style, Instant::now());
     assert_eq!(jobs.len(), 1);
     for job in jobs {
         let (id, ticket, image) = job.run();
         assert!(visuals.finish(id, ticket, image));
     }
-    assert!(
-        visuals
-            .jobs_at(2, &style, &renderer, Instant::now())
-            .is_empty()
-    );
+    assert!(visuals.jobs_at(2, &style, Instant::now()).is_empty());
     let later = Instant::now() + Duration::from_secs(3);
-    let jobs = visuals.jobs_at(2, &style, &renderer, later);
+    let jobs = visuals.jobs_at(2, &style, later);
     assert_eq!(jobs.len(), 1);
     for job in jobs {
         let (id, ticket, image) = job.run();
@@ -201,7 +194,7 @@ fn visible_thumbnail_checks_are_throttled_and_unchanged_failures_are_reused(
     visuals.begin_frame();
     assert!(
         visuals
-            .jobs_at(2, &style, &renderer, later + Duration::from_secs(3))
+            .jobs_at(2, &style, later + Duration::from_secs(3))
             .is_empty()
     );
 }

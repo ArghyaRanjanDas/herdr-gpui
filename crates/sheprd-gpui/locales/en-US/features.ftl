@@ -2,6 +2,8 @@
 
 features-acp-chats = ACP chats
 features-acp-chats-description = Show sheprd-acp chats as native chat views and offer new chats with the agents installed on the host. Off, chat panes keep their terminal and nothing looks for sheprd-acp or agents.
+features-chat-diagrams = Chat diagrams
+features-chat-diagrams-description = Draw Mermaid and Graphviz code blocks in chats as diagrams in your theme, with a switch to their source. Off, they show as code.
 features-cloud-azure = Azure devices
 features-cloud-azure-description = Offer Azure VMs and Container Apps sandboxes as devices while Cloud providers is on. Off, Add Device and Settings > Cloud devices leave it out and its saved devices stay hidden until it is back on. Takes effect the next time Sheprd starts.
 features-cloud-boat = Boat devices

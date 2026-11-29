@@ -80,15 +80,13 @@ error-chat-page-too-large = the page is too large
 # A picture, diagram, or formula in a chat message that could not be drawn.
 error-chat-visual-base64 = the image is not valid base64
 error-chat-visual-decode = the image could not be decoded
-error-chat-visual-diagram = the diagram could not be read
 error-chat-visual-fetch = the picture could not be fetched
 # $reason is the formula renderer's own reason, in English.
 error-chat-visual-math = the formula could not be drawn: { $reason }
 error-chat-visual-math-limit = the formula exceeds the rendering limits
 error-chat-visual-math-parse = the formula could not be parsed
 error-chat-visual-not-an-image = the address does not answer with a picture
-error-chat-visual-panicked = the diagram renderer failed
-error-chat-visual-raster = the diagram could not be drawn
+error-chat-visual-panicked = the formula renderer failed
 
 # Why the chat program did nothing with a command the window sent it.
 error-chat-rejection-empty-prompt = the prompt is empty

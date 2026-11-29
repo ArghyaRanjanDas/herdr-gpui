@@ -6621,16 +6621,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "json5"
-version = "1.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6efe947c4a8f66438994e559a1e1309ae2a315cabf67476f155e27281f11cbc1"
-dependencies = [
- "serde",
- "ucd-trie",
-]
-
-[[package]]
 name = "k256"
 version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7313,23 +7303,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mermaid-rs-renderer"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cb5b469222ce6b9896edf0a969cf68464f5a028ef394fd6643f00bd943df117"
-dependencies = [
- "anyhow",
- "fontdb 0.23.0",
- "json5",
- "once_cell",
- "regex",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "ttf-parser",
-]
-
-[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7516,6 +7489,14 @@ dependencies = [
  "tracing",
  "unic-langid",
  "url",
+]
+
+[[package]]
+name = "moonframe-diagram"
+version = "1.8.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=b02238b563a07daae4ae4f66a01b75126782a7cd#b02238b563a07daae4ae4f66a01b75126782a7cd"
+dependencies = [
+ "gpui-kit",
 ]
 
 [[package]]
@@ -11679,6 +11660,7 @@ dependencies = [
  "futures-lite",
  "getrandom 0.4.3",
  "gix",
+ "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
  "if-addrs",
@@ -11687,8 +11669,8 @@ dependencies = [
  "lb-wry",
  "libc",
  "mdns-sd",
- "mermaid-rs-renderer",
  "moonframe",
+ "moonframe-diagram",
  "nix 0.32.0",
  "nucleo-matcher",
  "objc",
@@ -13754,12 +13736,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "ucd-trie"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2896d95c02a80c6d6a5d6e953d479f5ddf2dfdb6a244441010e373ac0fb88971"
 
 [[package]]
 name = "uds_windows"
