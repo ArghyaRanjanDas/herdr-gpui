@@ -52,6 +52,13 @@ pub enum Error {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Parsed {
     Run(Options),
+    #[cfg(feature = "integration-test")]
+    Mockup {
+        file: PathBuf,
+        headless: bool,
+    },
+    #[cfg(feature = "integration-test")]
+    MockupServe(PathBuf),
     /// Carry a client connection to a running chat over stdin and stdout.
     Connect(sheprd_chat_protocol::EndpointId),
     /// Carry many client connections to this host's chats over stdin and
@@ -105,6 +112,25 @@ pub(crate) struct Options {
     /// The thread the continued session belongs to, kept on as that thread
     /// rather than a new one.
     pub thread: Option<sheprd_chat_protocol::thread::ThreadId>,
+}
+
+impl Options {
+    pub(crate) fn command(program: OsString, args: Vec<OsString>) -> Self {
+        Self {
+            adapter: false,
+            agent: AgentChoice::Command { program, args },
+            attach: true,
+            brief_file: None,
+            brief_from: None,
+            choose: false,
+            cwd: None,
+            headless: false,
+            load: None,
+            name: None,
+            require_load: false,
+            thread: None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -271,6 +297,26 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("session-report" | "session-discover" | "session-convert" | "session-install") => {
             return session_helpers::parse(args);
         }
+        #[cfg(feature = "integration-test")]
+        Some("mockup" | "mockup-serve") => {
+            let serve = args.next().is_some_and(|arg| arg == "mockup-serve");
+            let headless = !serve && args.next_if(|arg| arg == "--headless").is_some();
+            let file = args.next().ok_or(Error::MissingValue("mockup FILE"))?;
+            if file == "--help" || file == "-h" {
+                return Ok(Parsed::Help);
+            }
+            if let Some(extra) = args.next() {
+                return Err(Error::UnknownOption(extra));
+            }
+            return Ok(if serve {
+                Parsed::MockupServe(file.into())
+            } else {
+                Parsed::Mockup {
+                    file: file.into(),
+                    headless,
+                }
+            });
+        }
         Some("agents") => {
             args.next();
             return match args.next() {
@@ -324,23 +370,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         }
         _ => {}
     }
-    let mut options = Options {
-        adapter: false,
-        agent: AgentChoice::Command {
-            program: OsString::new(),
-            args: Vec::new(),
-        },
-        attach: true,
-        brief_file: None,
-        brief_from: None,
-        choose: false,
-        cwd: None,
-        headless: false,
-        load: None,
-        name: None,
-        require_load: false,
-        thread: None,
-    };
+    let mut options = Options::command(OsString::new(), Vec::new());
     let mut agent = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {

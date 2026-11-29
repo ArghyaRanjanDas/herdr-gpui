@@ -16,6 +16,43 @@ sheprd-acp restore ENDPOINT  # recover the chat in its kept Herdr 2 shell
 
 `sheprd-acp --help` lists every option and key.
 
+## Scripted chats for recordings
+
+From the repository root, start a scripted chat in a terminal pane:
+
+```sh
+cargo run --locked -p sheprd-acp --features integration-test -- mockup scripts/screencast/fixtures/chat.json
+```
+
+Send **What changed in the sidebar?** in the chat, then **Show me an example.**
+Both prompts use the regular chat session, including streaming Markdown,
+queuing another prompt, and stopping a reply. The `mockup` command is compiled
+only with the `sheprd-acp/integration-test` feature.
+
+A Herdr 1 pane advertises the chat to Sheprd automatically. For a Herdr 2
+native chat, create a recording terminal with the endpoint label that Sheprd
+uses to discover chats. From the repository root on macOS or Linux, with
+`hc` on the path and the test build in the default Cargo target directory:
+
+```sh
+cargo build --locked -p sheprd-acp --features integration-test
+endpoint=$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
+hc run --bg --label "acp=$endpoint" -- env HERDR_PANE_ID= HERDR_ACP_ENDPOINT="$endpoint" \
+  "$PWD/target/debug/sheprd-acp" mockup "$PWD/scripts/screencast/fixtures/chat.json"
+```
+
+Open that terminal in Sheprd to record. An automated attach client can use
+`mockup --headless FILE` to drive the same chat without a terminal display.
+
+Copy the [example script](../../scripts/screencast/fixtures/chat.json) to
+prepare another take. Each key in `replies` is the exact text to type and its
+value is the Markdown to stream. Prompts can be repeated or used in any order.
+An unmatched prompt shows an error and the next prompt can still run. Set
+`tokens_per_second` to an integer from 1 to 240. Each simulated token is up to
+four Unicode characters, including whitespace. An optional top-level `name`
+sets the display name (default `Mockup`). Restart the chat to load an edited
+script. Scripts may be up to 1 MiB.
+
 ## Herdr-core session helpers
 
 These commands connect to the local core using `HC_SOCKET`, its configured
