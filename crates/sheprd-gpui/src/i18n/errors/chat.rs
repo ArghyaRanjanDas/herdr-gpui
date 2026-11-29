@@ -183,7 +183,6 @@ impl Localize for visual::Error {
             // keep-sorted start
             Self::Base64(_) => fl!("error-chat-visual-base64"),
             Self::Decode(_) => fl!("error-chat-visual-decode"),
-            Self::Diagram(_) => fl!("error-chat-visual-diagram"),
             Self::Fetch(_) => fl!("error-chat-visual-fetch"),
             // The formula renderer's own words.
             Self::Math(reason) => fl!("error-chat-visual-math", reason = reason.as_str()),
@@ -191,7 +190,6 @@ impl Localize for visual::Error {
             Self::MathParse(_) => fl!("error-chat-visual-math-parse"),
             Self::NotAnImage => fl!("error-chat-visual-not-an-image"),
             Self::Panicked => fl!("error-chat-visual-panicked"),
-            Self::Raster(_) => fl!("error-chat-visual-raster"),
             Self::Thumbnail(_) => fl!("error-chat-visual-thumbnail"),
             // keep-sorted end
         }

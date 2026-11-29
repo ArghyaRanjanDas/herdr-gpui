@@ -91,6 +91,9 @@ wasm-bindgen         = "0.2.128"
 web-time             = "1.1"
 gpui                 = { package = "gpui-pre", version = "=0.3.12" }
 gpui_platform        = { package = "gpui-pre-platform", version = "=0.3.12" }
+# The theme moonframe-diagram paints with. Not `gpui-kit`: GPUI's derive macros
+# write `gpui_kit::` paths into any crate that names gpui-kit as a dependency.
+gpui-component       = { default-features = false, version = "=0.9.1" }
 # Reads local repositories for the orchestrator without starting `git`:
 # discovery, config with its includes and URL rewrites, refs, and rev-parse.
 gix                  = { default-features = false, features = ["sha1"], version = "0.90" }
@@ -142,9 +145,11 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # The `moonframe` feature of `sheprd-gpui` lays out the window in Luau; pinned to
 # Moonframe 1.6.0.
 moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "bd9bd9e4f522caf0c41744e11a8098f77f04e12f" }
-# Mermaid fences in chat answers become diagrams: parse, lay out, and write
-# SVG in pure Rust; GPUI rasterizes the SVG. No CLI and no PNG writer.
-mermaid-rs-renderer  = { default-features = false, version = "0.3.1" }
+# Mermaid and DOT fences in chat answers become diagrams, parsed, laid out and
+# drawn in the theme by Moonframe's diagram crate (`diagram` feature of
+# `sheprd-gpui`). Pinned on its own, newer than `moonframe` above: diagrams
+# came after Moonframe 1.6.0, and nothing else needs the newer Moonframe.
+moonframe-diagram    = { default-features = false, features = ["view"], git = "https://github.com/moonframehq/moonframe", rev = "b02238b563a07daae4ae4f66a01b75126782a7cd" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own

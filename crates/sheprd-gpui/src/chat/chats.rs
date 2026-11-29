@@ -652,9 +652,10 @@ pub(crate) struct Chats {
     pub(crate) launcher_deck: Option<LauncherDeck>,
     /// The layout the lists' rows were last measured in.
     measured: crate::config::ChatLayoutMode,
-    /// The `[chat]` code defaults that change a row's height, as the lists'
-    /// rows were last measured with: wrapping, line numbers, HTML fences.
-    measured_code: (bool, bool, crate::config::HtmlRender),
+    /// The code defaults that change a row's height, as the lists' rows
+    /// were last measured with: wrapping, line numbers, HTML fences, and
+    /// whether diagram fences draw as diagrams.
+    measured_code: (bool, bool, crate::config::HtmlRender, bool),
     /// The locale the panes' prepared text was last drawn in.
     measured_locale: Option<sheprd_i18n::Locale>,
     measured_width: u16,
@@ -745,9 +746,18 @@ impl Chats {
     }
 
     /// Measures every list's rows again once a code default that changes
-    /// their height changed. Says whether it did.
-    pub(crate) fn recode(&mut self, chat: &crate::config::chat::ChatConfig) -> bool {
-        let code = (chat.wrap_code, chat.code_line_numbers, chat.render_html);
+    /// their height changed, `diagrams` among them. Says whether it did.
+    pub(crate) fn recode(
+        &mut self,
+        chat: &crate::config::chat::ChatConfig,
+        diagrams: bool,
+    ) -> bool {
+        let code = (
+            chat.wrap_code,
+            chat.code_line_numbers,
+            chat.render_html,
+            diagrams,
+        );
         if self.measured_code == code {
             return false;
         }

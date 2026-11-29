@@ -4,7 +4,7 @@
 use crate::{
     SheprdWindow,
     browser::Shown,
-    chat::visual::{self, DiagramStyle, Job, Output, VisualId},
+    chat::visual::{self, Job, MathStyle, Output, VisualId},
 };
 use gpui::{App, AppContext as _, Context, Window};
 use std::rc::Rc;
@@ -114,8 +114,7 @@ impl SheprdWindow {
             return Vec::new();
         }
         let font = self.chat_font();
-        let style = DiagramStyle::of(&self.theme, &font);
-        let renderer = cx.svg_renderer();
+        let style = MathStyle::of(&self.theme, &font);
         let start = self.chats.visual_cursor % visible.len();
         let mut claimed = Vec::new();
         // Each pane holds at most `MAX_RUNNING`, so that many rounds offer
@@ -132,7 +131,7 @@ impl SheprdWindow {
             claimed.extend(
                 pane.prepared
                     .visuals
-                    .jobs_within(1, &style, &renderer)
+                    .jobs_within(1, &style)
                     .into_iter()
                     .map(|job| Claimed {
                         generation: pane.prepared.visuals.generation.clone(),

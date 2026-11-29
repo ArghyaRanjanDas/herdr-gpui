@@ -1,13 +1,12 @@
 use super::*;
 use crate::chat::view::layout::Side;
-use crate::chat::visual::{DiagramStyle, Drawn, Output, Source};
+use crate::chat::visual::{Drawn, MathStyle, Output, Source};
 use crate::config::ChatLayoutMode;
 use core::prelude::v1::test;
 use std::sync::Arc;
 
 #[gpui::test]
 fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     for name in ["Default", "Catppuccin Latte"] {
         view.update(cx, |view, cx| {
@@ -106,8 +105,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
             // a backdrop matching the ink their worker chose.
             for ready in [false, true] {
                 if ready {
-                    let jobs =
-                        visuals.jobs(&DiagramStyle::of(&view.theme, &view.config.ui), &renderer);
+                    let jobs = visuals.jobs(&MathStyle::of(&view.theme, &view.config.ui));
                     assert!(!jobs.is_empty());
                     for job in jobs {
                         let drawn = Drawn {

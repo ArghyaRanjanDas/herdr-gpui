@@ -2,13 +2,12 @@
 //! a message smaller does not leave its formulas at full size.
 
 use super::*;
-use crate::chat::visual::{DiagramStyle, Drawn, Output, Source};
+use crate::chat::visual::{Drawn, MathStyle, Output, Source};
 use core::prelude::v1::test;
 use std::sync::Arc;
 
 #[gpui::test]
 fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
-    let renderer = cx.update(|cx| cx.svg_renderer());
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update(cx, |view, cx| {
         let mut visuals = Visuals::default();
@@ -20,7 +19,7 @@ fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
                 mode: crate::chat::rich::MathMode::Inline,
             },
         );
-        for job in visuals.jobs(&DiagramStyle::of(&view.theme, &view.config.ui), &renderer) {
+        for job in visuals.jobs(&MathStyle::of(&view.theme, &view.config.ui)) {
             let drawn = Drawn {
                 texture: Arc::new(RenderImage::new(vec![image::Frame::new(
                     image::RgbaImage::new(1, 1),

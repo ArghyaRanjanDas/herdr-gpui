@@ -89,6 +89,11 @@ features! {
     // keep-sorted start
     acp_chats: AcpChats = true, "features-acp-chats",
         "features-acp-chats-description";
+    // Mermaid and DOT fences in chats drawn as diagrams (`chat::diagram`).
+    // Off, each shows its source as a code block.
+    #[cfg(feature = "diagram")]
+    chat_diagrams: ChatDiagrams = true, "features-chat-diagrams",
+        "features-chat-diagrams-description";
     // Each cloud provider built in, read once at startup (`crate::cloud::enabled`)
     // and only while `cloud_providers` is on. Off, the provider is offered
     // nowhere and its saved devices stay in the file, hidden until it is back.

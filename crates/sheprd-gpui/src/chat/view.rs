@@ -7,6 +7,7 @@
 mod activity;
 mod composer;
 mod copy;
+pub(crate) mod diagram;
 mod disclosure;
 mod earlier;
 mod effects;

@@ -1,6 +1,6 @@
-//! What a chat's own buttons chose for its code blocks and HTML fences, over
-//! the `[chat]` defaults. A choice lasts while the app runs; the defaults
-//! decide again after a restart.
+//! What a chat's own buttons chose for its code blocks, HTML fences, and
+//! diagrams, over the `[chat]` defaults. A choice lasts while the app runs;
+//! the defaults decide again after a restart.
 
 use super::{page::PageKey, visual::VisualId};
 use crate::config::HtmlRender;
@@ -29,6 +29,9 @@ pub(crate) struct CodeChoices {
     wrap: HashMap<VisualId, bool>,
     /// HTML fences whose switch was used, and whether each shows its code.
     html_code: HashMap<PageKey, bool>,
+    /// Diagram fences switched to their source.
+    #[cfg(feature = "diagram")]
+    diagram_source: HashSet<PageKey>,
     /// Fences `always` already loaded once. It never loads them again, so a
     /// page the user hid, or the oldest one closed for a newer, stays a card.
     loaded: HashSet<PageKey>,
@@ -69,6 +72,22 @@ impl CodeChoices {
 
     pub(crate) fn set_shows_code(&mut self, key: PageKey, code: bool) {
         self.html_code.insert(key, code);
+    }
+
+    /// Whether the diagram fence at `key` shows its source rather than the
+    /// diagram.
+    #[cfg(feature = "diagram")]
+    pub(crate) fn shows_diagram_source(&self, key: PageKey) -> bool {
+        self.diagram_source.contains(&key)
+    }
+
+    #[cfg(feature = "diagram")]
+    pub(crate) fn set_diagram_source(&mut self, key: PageKey, source: bool) {
+        if source {
+            self.diagram_source.insert(key);
+        } else {
+            self.diagram_source.remove(&key);
+        }
     }
 
     /// Asks, from drawing, for the fence at `key` to load once.

@@ -427,7 +427,7 @@ impl Builder {
                 Part::Text(lines) => self.lines(region, lines),
                 // Source owned by a preview/card is not visible transcript
                 // text. A range across it must never reveal the hidden payload.
-                Part::Diagram(_, _)
+                Part::Diagram { .. }
                 | Part::Html { .. }
                 | Part::Widget(_)
                 | Part::Screen(_)
