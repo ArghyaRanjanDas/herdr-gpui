@@ -557,6 +557,7 @@ impl SheprdWindow {
                         (false, false) => RowLift::Resting,
                     })
                     .row()
+                    .when_some(mark.gap(gap, &look), |row, wash| row.child(wash))
                     .when(
                         self.config.layout.mode == crate::config::LayoutMode::Minimal && gap > 0.,
                         |row| row.child(repository::separator(label, gap, content_x, theme)),
@@ -662,11 +663,19 @@ impl SheprdWindow {
                     // The origin, note, ports and nested agents ride under their
                     // row as one list item, so the drop preview still measures
                     // one height per workspace.
-                    let element = if origin_line.is_none()
-                        && note_line.is_none()
-                        && ports.is_none()
-                        && agent_rows.is_empty()
-                    {
+                    let details = (origin_line.is_some() || note_line.is_some() || ports.is_some())
+                        .then(|| {
+                            let column = div().relative().w_full().flex_none().flex().flex_col();
+                            mark.apply(
+                                column,
+                                &format!("details-{endpoint_id}-{}", workspace.id),
+                                &look,
+                            )
+                            .children(origin_line)
+                            .children(note_line)
+                            .children(ports)
+                        });
+                    let element = if details.is_none() && agent_rows.is_empty() {
                         element
                             .when(gap > 0., |row| row.mt(px(gap)))
                             .when(shift != px(0.), |row| row.top(shift))
@@ -687,9 +696,7 @@ impl SheprdWindow {
                                     .flex_col()
                                     .w_full()
                                     .relative()
-                                    .children(origin_line)
-                                    .children(note_line)
-                                    .children(ports)
+                                    .children(details)
                                     .children(agent_rows)
                                     // Last, so a selected nested agent's fill does
                                     // not hide it, as a row draws its guide over

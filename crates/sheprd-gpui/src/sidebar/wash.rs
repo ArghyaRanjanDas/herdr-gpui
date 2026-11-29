@@ -100,6 +100,21 @@ impl HostMark {
         }
     }
 
+    /// Carry an edge-to-edge row's tint into the margin above it. The gap
+    /// stays outside the clickable row and rounded cards retain their gutters.
+    pub(super) fn gap(self, height: f32, look: &SidebarLook) -> Option<Div> {
+        let wash = self.wash?;
+        (height > 0. && look.inset() == 0. && look.spacing() == 0.).then(|| {
+            div()
+                .absolute()
+                .inset_s(px(0.))
+                .inset_e(px(0.))
+                .top(px(-height))
+                .h(px(height))
+                .bg(rgba((wash.color << 8) | wash.alpha))
+        })
+    }
+
     /// As [`Self::apply`] for a row that is already its own card, such as
     /// orca's: the wash fills the card inside its corners.
     pub(super) fn fill<E: ParentElement + Styled>(&self, card: E, key: &str, radius: f32) -> E {
