@@ -10,6 +10,7 @@ use sheprd_chat_protocol::{read_frame, write_frame};
 use sheprd_client::private_endpoint::Listener;
 use std::{
     io::{BufReader, BufWriter, Write},
+    net::IpAddr,
     path::Path,
     sync::Arc,
     thread,
@@ -301,20 +302,12 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         }),
         Request::HostRevoked(revoke) => state.auth().host_revoked(&revoke).map(|()| Response::Done),
         Request::Enroll(enroll) => state.auth().enroll(&enroll, now).map(|device| {
-            // Sheprd refuses an answer naming more than `MAX_ORIGINS`
-            // (`Enrolled::valid`), which a host with many Docker bridges
-            // exceeds. Ranked as for a QR (Tailscale, the LAN, then
-            // bridges), so the origins left out are the ones a phone is
-            // least likely to reach.
-            let mut origins = state.origins();
-            super::addresses::current(&mut origins);
-            origins.truncate(control::hosts::MAX_ORIGINS);
-            Response::Enrolled(control::hosts::Enrolled {
-                device,
-                computer: state.computer.clone(),
-                fingerprint: state.fingerprint.clone(),
-                origins,
-            })
+            let interfaces = super::addresses::system_interfaces();
+            let pairs: Vec<(&str, IpAddr)> = interfaces
+                .iter()
+                .map(|(name, ip)| (name.as_str(), *ip))
+                .collect();
+            Response::Enrolled(enrolled(state, device, &pairs))
         }),
         Request::HostRelays => Ok(Response::HostRelays {
             jobs: state.auth().take_host_relays(now),
@@ -615,6 +608,26 @@ fn sealed_addresses(state: &State, device: &DeviceId) -> Option<String> {
     let sealed =
         crate::apns::seal::seal(&key, &plaintext, crate::apns::seal::ADDRESSES_INFO).ok()?;
     Some(crate::auth::encode(&sealed))
+}
+
+/// Builds an `Enrolled` answer from `state`, ranked with `interfaces` as for a
+/// QR (Tailscale, the LAN, then bridges and loopback) and trimmed to
+/// `MAX_ORIGINS` (`Enrolled::valid`), so a host with many Docker bridges drops
+/// the origins a phone is least likely to reach.
+pub(super) fn enrolled(
+    state: &State,
+    device: DeviceId,
+    interfaces: &[(&str, IpAddr)],
+) -> control::hosts::Enrolled {
+    let mut origins = state.origins();
+    super::addresses::with_interfaces(&mut origins, interfaces);
+    origins.truncate(control::hosts::MAX_ORIGINS);
+    control::hosts::Enrolled {
+        device,
+        computer: state.computer.clone(),
+        fingerprint: state.fingerprint.clone(),
+        origins,
+    }
 }
 
 fn status(state: &State) -> Status {
