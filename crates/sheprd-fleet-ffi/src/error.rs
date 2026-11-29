@@ -17,6 +17,8 @@ pub enum Error {
     OtherFleet,
     #[error("the fleet call failed unexpectedly")]
     Panicked,
+    #[error(transparent)]
+    RelayDirectory(#[from] sheprd_relay_directory::Error),
     #[error("a fleet request is not a call")]
     Request(#[from] serde_json::Error),
     #[error("no operation given founds the fleet this phone joined")]
@@ -35,6 +37,7 @@ impl Error {
             Self::NotMine => "not_mine",
             Self::OtherFleet => "other_fleet",
             Self::Panicked => "panicked",
+            Self::RelayDirectory(_) => "relay_directory",
             Self::Request(_) => "request",
             Self::Unfounded => "unfounded",
         }

@@ -26,6 +26,14 @@ const MAX_HEADS: usize = 1024;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "call")]
 pub enum Call {
+    /// Checks the exact downloaded bytes with the same verifier as desktop.
+    VerifyRelayDirectory {
+        directory: String,
+        openpgp: Option<String>,
+        ed25519: Option<String>,
+        now: u64,
+        kept: Option<u64>,
+    },
     /// Takes `ops` into the log: what a computer answered, or what this
     /// phone signed before. With no `log` yet, `ops` must hold the
     /// operation that founded `fleet`, the fleet this phone joined: that
@@ -162,6 +170,39 @@ pub(crate) fn refusal(error: &Error) -> Vec<u8> {
 
 fn handle(call: Call) -> Result<Value> {
     let value = match call {
+        Call::VerifyRelayDirectory {
+            directory,
+            openpgp,
+            ed25519,
+            now,
+            kept,
+        } => {
+            use sheprd_relay_directory::{Directory, signed::Signatures};
+            let openpgp = openpgp.as_deref().map(sync::bytes).transpose()?;
+            let ed25519 = ed25519.as_deref().map(sync::bytes).transpose()?;
+            let list = Directory::verify(
+                &sync::bytes(&directory)?,
+                Signatures {
+                    openpgp: openpgp.as_deref(),
+                    ed25519: ed25519.as_deref(),
+                },
+                now,
+                kept,
+            )?;
+            // The phone dials WebSockets over HTTPS, not QUIC.
+            let relays: Vec<_> = list
+                .directory
+                .relays
+                .into_iter()
+                .map(|relay| {
+                    json!({
+                        "endpoint": relay.endpoint.to_string(),
+                        "name": relay.name.or(relay.region),
+                    })
+                })
+                .collect();
+            json!({ "relays": relays, "serial": list.serial, "expires": list.expires })
+        }
         Call::Apply {
             fleet,
             me,

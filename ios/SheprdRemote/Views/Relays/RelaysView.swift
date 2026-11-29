@@ -3,12 +3,11 @@ import SheprdRelay
 import SwiftUI
 import UIKit
 
-/// Settings > Relays: the relays this phone keeps, whether each answers,
-/// and a field to add one. It works with no computer in reach: the relays
-/// paired computers named are already here, and any other is typed.
+/// Relays saved on this phone, their reachability, and the two ways to add one.
 struct RelaysView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("relayDiagnosticHistory") private var historyData = Data()
+    @State private var browsing = false
     @State private var address = ""
     @State private var problem: String?
     /// Whether each relay answered, for as long as the screen shows.
@@ -22,7 +21,7 @@ struct RelaysView: View {
         List {
             Section {
                 if relays.isEmpty {
-                    Text("No relay yet. A computer that listens on relays adds them here the next time this \(UIDevice.current.model) reaches it on its network.")
+                    Text("Browse public relays or enter an address below. Relays shared by paired computers also appear here.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -44,23 +43,19 @@ struct RelaysView: View {
                     }
                 }
             } header: {
-                Text("Relays")
+                Text("Saved relays")
             } footer: {
                 if !relays.isEmpty {
                     Text("Each computer is tried on the relays it named, then on the ones you added. A relay sees only encrypted traffic. A relay you remove is not tried again until you add it back.")
                 }
             }
-            Section("Diagnostics") {
-                Text("Checks are saved on this phone, including failures. Pull to refresh. Relay info reachability does not test a connection to a computer.")
-                    .font(.footnote)
-                if !history.entries.isEmpty {
-                    ShareLink("Share relay diagnostics", item: history.report)
-                    DisclosureGroup("Recent checks") {
-                        ForEach(Array(history.entries.reversed().enumerated()), id: \.offset) { _, entry in
-                            Text(entry.report).font(.caption).textSelection(.enabled)
-                        }
+            Section {
+                Button { browsing = true } label: {
+                    HStack {
+                        Label("Browse public relays", systemImage: "globe")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                    Button("Clear diagnostics", role: .destructive) { historyData = Data() }
                 }
             }
             Section {
@@ -81,9 +76,22 @@ struct RelaysView: View {
                         .foregroundStyle(.orange)
                 }
             } header: {
-                Text("Add a relay")
+                Text("Add by address")
             } footer: {
                 Text("Type the address of a relay a paired computer listens on, to reach that computer through it. A computer not paired yet is still paired nearby or on its network first.")
+            }
+            Section("Diagnostics") {
+                Text("Checks are saved on this phone, including failures. Pull to refresh. Relay info reachability does not test a connection to a computer.")
+                    .font(.footnote)
+                if !history.entries.isEmpty {
+                    ShareLink("Share relay diagnostics", item: history.report)
+                    DisclosureGroup("Recent checks") {
+                        ForEach(Array(history.entries.reversed().enumerated()), id: \.offset) { _, entry in
+                            Text(entry.report).font(.caption).textSelection(.enabled)
+                        }
+                    }
+                    Button("Clear diagnostics", role: .destructive) { historyData = Data() }
+                }
             }
         }
         // An alert, not a confirmation dialog: on iPhone that one floats over
@@ -99,6 +107,7 @@ struct RelaysView: View {
             let names = model.computers(naming: relay).map(model.displayName).formatted(.list(type: .and))
             Text("\(names) will no longer be reached through it, until you add it back.")
         }
+        .sheet(isPresented: $browsing) { PublicRelaySheet() }
         .navigationTitle("Relays")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await check(relays, again: true) }
