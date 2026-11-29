@@ -34,7 +34,7 @@ fn global_options_apply_anywhere_after_the_command() {
     // A bare family runs its listing.
     assert_eq!(
         command(&["tab"]),
-        ControlCommand::Tab(control::TabCommand::List)
+        ControlCommand::Tab(control::TabCommand::List { workspace: false })
     );
     assert_eq!(
         parse(&["window", "--window"]).unwrap_err(),

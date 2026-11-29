@@ -35,6 +35,7 @@ mod quota;
 mod remote;
 mod remote_update;
 mod security;
+mod tab_finished;
 mod ui_agent_group;
 mod ui_panel;
 mod ui_traces;

@@ -5,7 +5,7 @@
 //! cancellation, which removes the request, can never be undone by a claim
 //! written after it.
 
-use sheprd_backend::TerminalId;
+use sheprd_backend::{TerminalId, TerminalInfo};
 use sheprd_core_client::CoreBackend;
 use std::collections::BTreeMap;
 
@@ -18,13 +18,17 @@ const RECENT: usize = 64;
 /// Versioned writes tried before giving up when other claims keep winning.
 const ATTEMPTS: usize = 4;
 
+/// A winning claim together with a fresh authoritative listing of that core's
+/// terminals taken right after the claim succeeded.
+pub(super) type Outcome = Option<Vec<TerminalInfo>>;
+
 pub(super) fn start(
     backend: CoreBackend,
     terminal: TerminalId,
     key: String,
     claim: String,
     expected: String,
-) -> Option<std::sync::mpsc::Receiver<sheprd_core_client::Result<bool>>> {
+) -> Option<std::sync::mpsc::Receiver<sheprd_core_client::Result<Outcome>>> {
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     let spawned = std::thread::Builder::new()
         .name("remote-work-claim".into())
@@ -37,12 +41,12 @@ pub(super) fn start(
                     .find(|info| info.address == terminal.as_str())
                     .map(|info| &info.labels)
                 else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 if !open(labels, &key, &claim, &expected)
                     || !won(backend.core(), terminal.as_str(), &key)?
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 // The core applies label writes in order and answers with the
                 // labels after this one. A request already withdrawn is gone
@@ -52,12 +56,21 @@ pub(super) fn start(
                     &BTreeMap::from([(claim.as_str(), CLAIMED)]),
                 )?;
                 if held(&marked.labels, &key, &claim, &expected) {
-                    return Ok(true);
+                    // Re-read the core's terminals right after claiming so
+                    // tab inspection and close-finished revalidate against
+                    // fresh authoritative lifecycle state.
+                    let fresh = backend.core().list(false)?;
+                    let infos = fresh
+                        .terminals
+                        .iter()
+                        .map(sheprd_core_client::terminal_info)
+                        .collect::<sheprd_core_client::Result<Vec<_>>>()?;
+                    return Ok(Some(infos));
                 }
                 backend
                     .core()
                     .label(terminal.as_str(), &BTreeMap::from([(claim.as_str(), "")]))?;
-                Ok(false)
+                Ok(None)
             })();
             let _ = send.send(result);
         });

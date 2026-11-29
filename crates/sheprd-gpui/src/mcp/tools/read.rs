@@ -245,7 +245,7 @@ pub(super) const TOOLS: &[Spec] = &[
         effect: Effect::Reads,
         properties: none,
         required: &[],
-        build: |_| Ok(ControlCommand::Tab(TabCommand::List)),
+        build: |_| Ok(ControlCommand::Tab(TabCommand::List { workspace: false })),
     },
     Spec {
         name: "usage",

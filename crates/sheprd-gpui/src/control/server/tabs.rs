@@ -2,6 +2,7 @@
 //! of `browser`: the app's own tabs, which the `browser::Store` keeps for
 //! every window.
 mod arrive;
+pub(crate) mod finished;
 mod machine_agent;
 mod machine_claims;
 mod machine_remote;
@@ -34,7 +35,17 @@ pub(super) fn serve(
         return;
     }
     match call.op {
-        TabOp::List { pages } => incoming.respond(list(pages, cx)),
+        TabOp::List {
+            pages,
+            workspace: true,
+        } => incoming.respond(finished::list_local_workspace(&caller, pages, cx)),
+        TabOp::List {
+            pages,
+            workspace: false,
+        } => incoming.respond(list(pages, cx)),
+        TabOp::CloseFinished { ids, dry_run } => {
+            finished::close_finished_local(caller, ids, dry_run, incoming, watches, cx)
+        }
         TabOp::Focus { id } => incoming.respond(focus(&caller, id, cx)),
         TabOp::Close { id } => incoming.respond(close(&caller, id, cx)),
         TabOp::Navigate { id, url } => incoming.respond(page::navigate(&caller, id, &url, cx)),
@@ -163,6 +174,10 @@ fn info(tab: &Tab) -> TabInfo {
         workspace: tab.workspace_id.clone(),
         host: tab.scope.as_str().to_owned(),
         opened_by: tab.origin.clone(),
+        caller: false,
+        mirror: false,
+        panes: Vec::new(),
+        close_finished: None,
     }
 }
 
@@ -178,7 +193,7 @@ fn list(pages: bool, cx: &App) -> Response {
         })
         .unwrap_or_default();
     Response::Tab {
-        reply: Reply::Tabs { tabs },
+        reply: Reply::Tabs { tabs, omitted: 0 },
     }
 }
 

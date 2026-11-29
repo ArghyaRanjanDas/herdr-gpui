@@ -44,7 +44,9 @@ pub enum Placement {
 /// `via` `lend`, and `lending`.
 /// 23: `modal` (persistent window/global modals, secret vault, progress pill,
 /// runbooks, drop-zones, mini-diffs, spotlights, and semantic cues).
-pub const PROTOCOL_VERSION: u32 = 23;
+/// 24: scoped `tab list --workspace` with per-pane lifecycle metadata and
+/// `tab close-finished` (local and remote Herdr 2).
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
