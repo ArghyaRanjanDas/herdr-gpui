@@ -12041,6 +12041,7 @@ dependencies = [
  "maud",
  "mdns-sd",
  "p256 0.14.0",
+ "percent-encoding",
  "pulldown-cmark",
  "qrcode",
  "quinn",

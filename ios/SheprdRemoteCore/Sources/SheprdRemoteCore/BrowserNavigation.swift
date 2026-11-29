@@ -29,6 +29,57 @@ public enum BrowserNavigation: Equatable, Sendable {
     }
 }
 
+/// What the viewer of a tab the computer serves (`BrowserTabURL`) does with
+/// a navigation: its own tab's pages load in it, a page of the desktop's
+/// dev server maps into the tab, and other sites open where the link
+/// opening setting says, never in the tab.
+public enum ServedNavigation: Equatable, Sendable {
+    case allow
+    /// Load this in the viewer's one page instead.
+    case loadHere(URL)
+    /// Open this outside the viewer: the in-app browser or Safari.
+    case openOutside(URL)
+    case refuse
+
+    /// How to treat `url` in the viewer of the tab at `host`, whose desktop
+    /// page is on `proxied` (a localhost dev server's address), if any.
+    public static func decide(_ url: URL?, host: String, proxied: URL?, mainFrame: Bool, newWindow: Bool) -> Self {
+        guard let url else { return .refuse }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == BrowserTabURL.scheme {
+            guard url.host()?.lowercased() == host.lowercased() else { return .refuse }
+            return newWindow ? .loadHere(url) : .allow
+        }
+        if BrowserNavigation.webSchemes.contains(scheme) {
+            if let proxied, let mapped = mapped(url, from: proxied, host: host) {
+                // A frame of it cannot be moved into the tab from here.
+                return mainFrame || newWindow ? .loadHere(mapped) : .refuse
+            }
+            // A page's own frames may embed other sites, as on the desktop.
+            if !mainFrame, !newWindow { return .allow }
+            return .openOutside(url)
+        }
+        if !mainFrame, !newWindow, BrowserNavigation.frameSchemes.contains(scheme) { return .allow }
+        return .refuse
+    }
+
+    /// `url` in the tab, when it is on the same origin as the desktop's page.
+    private static func mapped(_ url: URL, from proxied: URL, host: String) -> URL? {
+        guard url.scheme?.lowercased() == proxied.scheme?.lowercased(),
+              url.host()?.lowercased() == proxied.host()?.lowercased(),
+              (url.port ?? defaultPort(url)) == (proxied.port ?? defaultPort(proxied)) else { return nil }
+        var path = url.path(percentEncoded: true)
+        if path.isEmpty { path = "/" }
+        if let query = url.query(percentEncoded: true) { path += "?" + query }
+        if let fragment = url.fragment(percentEncoded: true) { path += "#" + fragment }
+        return URL(string: "\(BrowserTabURL.scheme)://\(host)\(path)")
+    }
+
+    private static func defaultPort(_ url: URL) -> Int {
+        url.scheme?.lowercased() == "https" ? 443 : 80
+    }
+}
+
 extension BrowserNavigation {
     /// Whether a load's failure is worth telling the reader. A load cut
     /// short on purpose is not: another one replaced it (a tapped link, a

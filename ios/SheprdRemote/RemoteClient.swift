@@ -326,6 +326,27 @@ final class RemoteClient: Sendable {
         return data
     }
 
+    // MARK: Browser tabs
+
+    /// A request of a browser tab's page the computer serves
+    /// (`/api/v2/browser/{tab}/page…`), answered as it streams in. A
+    /// redirect comes back as is, as the session follows none. Cookies stay
+    /// out of the session, which the daemon's other calls share.
+    func browserPage(
+        _ path: String, method: String, headers: [String: String], body: Data?, bearer: String
+    ) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
+        guard let url = URL(string: origin + path) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        request.httpShouldHandleCookies = false
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (bytes, response) = try await session.bytes(for: Self.tagged(request))
+        guard let http = response as? HTTPURLResponse else { throw RemoteError.notHTTP }
+        return (bytes, http)
+    }
+
     // MARK: Tags
 
     /// Offers this phone's copy of the computer's tags; answers those that

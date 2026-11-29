@@ -349,6 +349,7 @@ extension Route {
         case let .term(key, title): TerminalScreen(key: key, title: title)
         case let .workspace(key): WorkspaceScreen(key: key)
         case let .changes(key): ChangesScreen(key: key)
+        case let .browser(key, title): ServedBrowserScreen(key: key, title: title)
         }
     }
 }

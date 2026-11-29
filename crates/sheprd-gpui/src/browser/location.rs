@@ -461,6 +461,11 @@ impl LocalFile {
         &self.root
     }
 
+    /// The folder served and the `/`-separated file in it.
+    pub(crate) fn served(&self) -> (&Path, &str) {
+        (&self.root, &self.entry)
+    }
+
     pub(crate) fn path(&self) -> PathBuf {
         self.entry
             .split('/')

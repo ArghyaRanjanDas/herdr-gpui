@@ -67,7 +67,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use serde_json::json;
 use std::{
@@ -126,6 +126,9 @@ pub(crate) struct State {
     pub(crate) privacy: Privacy,
     pub(crate) pull_requests:
         tokio::sync::watch::Sender<Arc<crate::control::pull_requests::PullRequests>>,
+    /// The desktop's browser tabs, as Sheprd last sent them.
+    pub(crate) browser_tabs:
+        tokio::sync::watch::Sender<Arc<crate::control::browser_tabs::BrowserTabs>>,
     pub(crate) push: Option<Sender>,
     /// How the last APNs push of each kind went.
     pub(crate) pushes: crate::apns::Ledger,
@@ -297,6 +300,18 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/github/token", get(crate::native::github::token))
         .route("/api/v2/files/{key}", get(shared_files::download))
         .route("/api/v2/home", get(crate::native::get_home))
+        .route(
+            "/api/v2/browser/{tab}/page",
+            any(crate::native::browser_page::page),
+        )
+        .route(
+            "/api/v2/browser/{tab}/page/",
+            any(crate::native::browser_page::page),
+        )
+        .route(
+            "/api/v2/browser/{tab}/page/{*path}",
+            any(crate::native::browser_page::page),
+        )
         .route("/api/v2/hosts", get(hosts::list))
         .route(
             "/api/v2/hosts/relay",
@@ -382,8 +397,18 @@ pub(crate) fn router(state: Shared) -> Router {
 /// computer's other origins.
 async fn security_headers(request: Request, next: Next) -> Response {
     let api = request.uri().path().starts_with("/api/") || request.uri().path().starts_with("/f/");
+    let page = is_browser_page(request.uri().path());
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+    // A desktop tab's page keeps its own policy: the phone shows it in a
+    // view of its own, under an origin of its own, never this app's.
+    if page {
+        headers.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
+        return response;
+    }
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
@@ -405,6 +430,17 @@ async fn security_headers(request: Request, next: Next) -> Response {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
+}
+
+/// Whether `path` is under a browser tab's served page.
+fn is_browser_page(path: &str) -> bool {
+    path.strip_prefix("/api/v2/browser/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(tab, rest)| {
+            !tab.is_empty()
+                && tab.bytes().all(|b| b.is_ascii_digit())
+                && (rest == "page" || rest.starts_with("page/"))
+        })
 }
 
 /// Whether `path` claims a pairing or asks how a claim stands: exactly
