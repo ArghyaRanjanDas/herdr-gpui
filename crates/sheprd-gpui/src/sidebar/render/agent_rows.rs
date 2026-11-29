@@ -9,7 +9,7 @@ use crate::{
         agents::status_text,
         cell::{AgentRow, Cell, RowContext, RowData, layout_for},
         layout::SidebarLook,
-        line_height, tokens, wash,
+        line_height, tokens,
     },
 };
 use gpui::{prelude::*, *};
@@ -78,6 +78,7 @@ impl SheprdWindow {
         // a rule under them. Both count as rows, as the reveal scrolls to a
         // row by its place among the list's children.
         let mut favorites = Favorites::default();
+        let host_mark = self.sidebar_host_marks();
         for (index, agent) in self.panel_agents() {
             let Some(endpoint) = self.endpoints.get(index) else {
                 continue;
@@ -92,12 +93,7 @@ impl SheprdWindow {
                 // Agents list under their own heading, not under a host, but
                 // each carries its host's colour.
                 nest: 0.,
-                mark: wash::HostMark::resolve(
-                    &self.config.sidebar_style,
-                    &endpoint.label,
-                    selected,
-                    theme,
-                ),
+                mark: host_mark(endpoint, selected),
                 host: (multi && endpoint.id != crate::endpoint::LOCAL)
                     .then_some(endpoint.label.as_str()),
             };

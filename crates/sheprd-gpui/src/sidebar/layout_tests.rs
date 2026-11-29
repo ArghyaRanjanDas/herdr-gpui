@@ -507,6 +507,20 @@ pub(crate) fn snapshot(workspace_count: usize) -> ClientShellSnapshot {
     snapshot_with_repo_key(workspace_count, REPO_KEY)
 }
 
+/// A second enabled device for multi-host sidebar fixtures.
+#[cfg(test)]
+pub(super) fn fixture_remote() -> crate::endpoint::Endpoint {
+    crate::endpoint::Endpoint::new(
+        "ssh:test".into(),
+        "Remote".into(),
+        ConnectTarget::Ssh {
+            target: "unused".into(),
+            session: "default".into(),
+        },
+        true,
+    )
+}
+
 /// SSH fixtures describe the POSIX host, not the platform running the test.
 #[cfg(test)]
 pub(crate) fn ssh_snapshot(workspace_count: usize) -> ClientShellSnapshot {

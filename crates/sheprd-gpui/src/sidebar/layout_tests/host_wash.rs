@@ -22,15 +22,7 @@ fn washed(
             view.config.layout.mode = mode;
             view.config.sidebar_style.select = select;
             view.config.sidebar_style.hosts = hosts;
-            let mut remote = crate::endpoint::Endpoint::new(
-                "ssh:test".into(),
-                "Remote".into(),
-                ConnectTarget::Ssh {
-                    target: "unused".into(),
-                    session: "default".into(),
-                },
-                true,
-            );
+            let mut remote = fixture_remote();
             remote.live.snapshot = view.live.snapshot.clone();
             // The selected host draws the window's own live snapshot, so the
             // remote's names go wherever the remote will read them from.
@@ -120,7 +112,7 @@ fn group_modes_wash_the_selected_host(cx: &mut gpui::TestAppContext) {
 /// The wash is a layer of the row, the size of its highlight.
 #[gpui::test]
 fn the_wash_is_the_size_of_the_highlight(cx: &mut gpui::TestAppContext) {
-    let (_fixture, cx) = cx.add_window_view(|window, cx| {
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
             let mut view = fixture_window(window, cx);
             view.config.sidebar_style.hosts =
@@ -133,9 +125,26 @@ fn the_wash_is_the_size_of_the_highlight(cx: &mut gpui::TestAppContext) {
     cx.simulate_resize(size(px(800.), px(600.)));
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("wash-herdr").is_none());
+    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    view.update(cx, |view, cx| {
+        let mut paused = fixture_remote();
+        paused.enabled = false;
+        view.endpoints.push(paused);
+        cx.notify();
+    });
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    for selector in LOCAL_ROWS {
+        assert!(cx.debug_bounds(selector).is_none(), "{selector}");
+    }
+    view.update(cx, |view, cx| {
+        view.endpoints[1].enabled = true;
+        cx.notify();
+    });
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
     let wash = cx.debug_bounds("wash-herdr").unwrap();
     let highlight = cx.debug_bounds("highlight-herdr").unwrap();
-    let row = cx.debug_bounds("row-herdr").unwrap();
+    let row = cx.debug_bounds("workspace-local-w0").unwrap();
     assert_eq!(wash, highlight, "the wash covers exactly the highlight");
     assert!(row.contains(&wash.center()));
 }
@@ -177,15 +186,7 @@ fn a_selected_row_keeps_its_host_colour(cx: &mut gpui::TestAppContext) {
                 view.config.sidebar_style.hosts =
                     BTreeMap::from([(view.endpoints[0].label.clone(), COLOUR)]);
                 // A second host, so the selected one draws a header.
-                view.endpoints.push(crate::endpoint::Endpoint::new(
-                    "ssh:test".into(),
-                    "Remote".into(),
-                    ConnectTarget::Ssh {
-                        target: "unused".into(),
-                        session: "default".into(),
-                    },
-                    true,
-                ));
+                view.endpoints.push(fixture_remote());
                 view
             });
             cx.observe(&view, |_, _, cx| cx.notify()).detach();

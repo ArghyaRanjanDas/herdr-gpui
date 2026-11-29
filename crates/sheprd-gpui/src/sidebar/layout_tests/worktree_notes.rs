@@ -26,6 +26,55 @@ fn checkout() -> Checkout {
 }
 
 #[gpui::test]
+fn a_flat_worktree_list_carries_the_host_tint_through_notes_and_gaps(
+    cx: &mut gpui::TestAppContext,
+) {
+    const TINT: u32 = 0x5a3a6b;
+    let (_fixture, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut view = connected(window, cx);
+            view.endpoints.push(fixture_remote());
+            view.config.layout.mode = crate::config::LayoutMode::default();
+            view.config
+                .sidebar_style
+                .hosts
+                .insert(view.endpoints[0].label.clone(), TINT);
+            view.sidebar_split = Some(0.9);
+            view
+        });
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        SidebarFixture(view)
+    });
+    cx.simulate_resize(size(px(800.), px(900.)));
+    cx.update(|_, cx| Notes::update(cx, |notes| notes.set(checkout(), "ready for review")));
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
+    let first = cx.debug_bounds("workspace-local-w0").unwrap();
+    let second = cx.debug_bounds("workspace-local-w1").unwrap();
+    let gap = Bounds::from_corners(
+        point(first.left(), first.bottom()),
+        point(second.right(), second.top()),
+    );
+    assert!(gap.size.height > px(0.));
+    let note = cx.debug_bounds("note-line-local-w4").unwrap();
+    let row = cx.debug_bounds("workspace-local-w4").unwrap();
+    let wash = gpui::Background::from(gpui::rgba((TINT << 8) | super::super::wash::REST_ALPHA));
+    cx.update(|window, _| {
+        let quads = window.painted_quads();
+        for bounds in [row, note, gap] {
+            let rect = bounds.scale(window.scale_factor());
+            assert!(
+                quads
+                    .iter()
+                    .any(|q| q.bounds == rect && q.background == wash),
+                "missing host tint at {bounds:?}"
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn a_note_marks_its_row_and_reads_on_a_line_beneath_it(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| connected(window, cx));

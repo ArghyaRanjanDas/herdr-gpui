@@ -14,7 +14,7 @@ use super::{
     row::{RowIcon, RowLift, RowTree},
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
-    visible_workspace_entries, wash,
+    visible_workspace_entries,
     workspaces::{displayed_workspace_status, workspace_badge, workspace_label, workspace_note},
 };
 use crate::direction::Logical;
@@ -194,6 +194,7 @@ impl SheprdWindow {
             },
             ..look
         };
+        let host_mark = self.sidebar_host_marks();
         for (endpoint_index, endpoint) in self.displayed_devices() {
             if !self.device_visible(&endpoint.id)
                 || (devices && !self.device_listed(endpoint_index, &query))
@@ -214,15 +215,10 @@ impl SheprdWindow {
             }
             let selected = endpoint_index == self.selected_endpoint;
             let endpoint_id = endpoint.id.clone();
-            let mark = wash::HostMark::resolve(
-                &self.config.sidebar_style,
-                &endpoint.label,
-                selected,
-                theme,
-            );
+            let mark = host_mark(endpoint, selected);
             if headed {
                 host_rows.push((endpoint_index, space_rows));
-                let header = self.host_row(endpoint, selected, look, width, false, cx);
+                let header = self.host_row(endpoint, (selected, mark), look, width, false, cx);
                 spaces = self.place_host_row(
                     spaces,
                     header,
@@ -233,16 +229,6 @@ impl SheprdWindow {
                 space_rows += 1;
             }
             if device_plan.is_some() {
-                continue;
-            }
-            if devices {
-                let (list, rows, focused) =
-                    self.append_device_agents(spaces, endpoint_index, indicators, look, width, cx);
-                spaces = list;
-                if let Some(row) = focused {
-                    highlighted = Some(space_rows + row);
-                }
-                space_rows += rows;
                 continue;
             }
             let row_cx = RowContext {
@@ -256,6 +242,16 @@ impl SheprdWindow {
                 host: (multi && endpoint_id != crate::endpoint::LOCAL)
                     .then_some(endpoint.label.as_str()),
             };
+            if devices {
+                let (list, rows, focused) =
+                    self.append_device_agents(spaces, endpoint_index, row_cx, cx);
+                spaces = list;
+                if let Some(row) = focused {
+                    highlighted = Some(space_rows + row);
+                }
+                space_rows += rows;
+                continue;
+            }
             let live = if selected { &self.live } else { &endpoint.live };
             // Herdr 1's workspaces, then those the app keeps for Herdr 2.
             let sessions = self.sessions(endpoint_index);
@@ -557,6 +553,7 @@ impl SheprdWindow {
                         (false, false) => RowLift::Resting,
                     })
                     .row()
+                    .when_some(mark.gap(gap, &look), |row, wash| row.child(wash))
                     .when(
                         self.config.layout.mode == crate::config::LayoutMode::Minimal && gap > 0.,
                         |row| row.child(repository::separator(label, gap, content_x, theme)),
@@ -662,11 +659,19 @@ impl SheprdWindow {
                     // The origin, note, ports and nested agents ride under their
                     // row as one list item, so the drop preview still measures
                     // one height per workspace.
-                    let element = if origin_line.is_none()
-                        && note_line.is_none()
-                        && ports.is_none()
-                        && agent_rows.is_empty()
-                    {
+                    let details = (origin_line.is_some() || note_line.is_some() || ports.is_some())
+                        .then(|| {
+                            let column = div().relative().w_full().flex_none().flex().flex_col();
+                            mark.apply(
+                                column,
+                                &format!("details-{endpoint_id}-{}", workspace.id),
+                                &look,
+                            )
+                            .children(origin_line)
+                            .children(note_line)
+                            .children(ports)
+                        });
+                    let element = if details.is_none() && agent_rows.is_empty() {
                         element
                             .when(gap > 0., |row| row.mt(px(gap)))
                             .when(shift != px(0.), |row| row.top(shift))
@@ -687,9 +692,7 @@ impl SheprdWindow {
                                     .flex_col()
                                     .w_full()
                                     .relative()
-                                    .children(origin_line)
-                                    .children(note_line)
-                                    .children(ports)
+                                    .children(details)
                                     .children(agent_rows)
                                     // Last, so a selected nested agent's fill does
                                     // not hide it, as a row draws its guide over

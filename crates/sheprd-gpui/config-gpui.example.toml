@@ -424,7 +424,8 @@ size = 12
 # What selecting a workspace marks besides its own row: "row" (only the row),
 # "group" (a stronger wash over the whole host group), or "group-dim" (that,
 # and the other hosts' rows dimmed). Hosts without a colour below use the
-# theme's active colour for the wash.
+# theme's active colour for the wash. Host colours and group dimming apply
+# when at least two enabled hosts are in the current device scope.
 # select = "row"
 # When to draw the device footer at the sidebar's foot (the device picker,
 # Sessions, and Settings): "always", "auto" (only with two or more devices,
