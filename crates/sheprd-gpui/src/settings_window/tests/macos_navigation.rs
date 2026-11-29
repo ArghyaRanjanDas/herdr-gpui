@@ -117,62 +117,208 @@ fn scope_filter_pills_and_inline_search_toggle_work_without_leaving_results(
     });
 }
 
-#[gpui::test]
-fn scope_filters_lay_out_as_a_balanced_two_by_two_grid(cx: &mut TestAppContext) {
-    let (_view, cx) = cx.add_window_view(skill_fixture);
-    cx.simulate_resize(size(px(960.), px(780.)));
-    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+fn leak(name: String) -> &'static str {
+    Box::leak(name.into_boxed_str())
+}
 
+fn assert_scope_filter_grid(cx: &mut VisualTestContext, context: &str) {
+    let well = cx.debug_bounds("settings-search-filters").unwrap();
+    let edge = cx.debug_bounds("settings-navigation-resize").unwrap();
     let all = cx.debug_bounds("settings-filter-all").unwrap();
     let modified = cx.debug_bounds("settings-filter-modified").unwrap();
     let herdr = cx.debug_bounds("settings-filter-herdr").unwrap();
     let sheprd = cx.debug_bounds("settings-filter-sheprd").unwrap();
 
-    assert!((all.top() - modified.top()).abs() < px(1.));
-    assert!((herdr.top() - sheprd.top()).abs() < px(1.));
-    assert!(herdr.top() >= all.bottom());
-    assert!((all.size.width - modified.size.width).abs() < px(1.));
-    assert!((herdr.size.width - sheprd.size.width).abs() < px(1.));
-    assert!((all.left() - herdr.left()).abs() < px(1.));
-    assert!((modified.right() - sheprd.right()).abs() < px(1.));
+    assert!(
+        well.right() <= edge.right() + px(1.),
+        "{context}: filter well spills past sidebar: well={well:?} edge={edge:?}"
+    );
+    for (name, cell) in [
+        ("all", all),
+        ("modified", modified),
+        ("herdr", herdr),
+        ("sheprd", sheprd),
+    ] {
+        assert!(
+            cell.size.width > px(0.) && cell.size.height > px(0.),
+            "{context}: {name} collapsed: {cell:?}"
+        );
+        assert!(
+            cell.left() >= well.left() - px(1.)
+                && cell.right() <= well.right() + px(1.)
+                && cell.top() >= well.top() - px(1.)
+                && cell.bottom() <= well.bottom() + px(1.),
+            "{context}: {name} spills outside well: cell={cell:?} well={well:?}"
+        );
+    }
+    assert!(
+        (all.top() - modified.top()).abs() < px(1.),
+        "{context}: top row misaligned: all={all:?} modified={modified:?}"
+    );
+    assert!(
+        all.right() <= modified.left() + px(1.),
+        "{context}: top row overlaps: all={all:?} modified={modified:?}"
+    );
+    assert!(
+        (herdr.top() - sheprd.top()).abs() < px(1.),
+        "{context}: bottom row misaligned: herdr={herdr:?} sheprd={sheprd:?}"
+    );
+    assert!(
+        herdr.right() <= sheprd.left() + px(1.),
+        "{context}: bottom row overlaps: herdr={herdr:?} sheprd={sheprd:?}"
+    );
+    assert!(
+        herdr.top() >= all.bottom() - px(1.) && sheprd.top() >= modified.bottom() - px(1.),
+        "{context}: rows overlap vertically: all={all:?} modified={modified:?} herdr={herdr:?} sheprd={sheprd:?}"
+    );
+    assert!(
+        (all.size.width - modified.size.width).abs() < px(1.),
+        "{context}: top row widths differ: all={all:?} modified={modified:?}"
+    );
+    assert!(
+        (herdr.size.width - sheprd.size.width).abs() < px(1.),
+        "{context}: bottom row widths differ: herdr={herdr:?} sheprd={sheprd:?}"
+    );
+    assert!(
+        (all.left() - herdr.left()).abs() < px(1.),
+        "{context}: left edges differ: all={all:?} herdr={herdr:?}"
+    );
+    assert!(
+        (modified.right() - sheprd.right()).abs() < px(1.),
+        "{context}: right edges differ: modified={modified:?} sheprd={sheprd:?}"
+    );
+}
+
+fn assert_stacked_chat_rows(cx: &mut VisualTestContext, context: &str) {
+    use crate::config::{ChatLauncher, ChatLayoutMode};
+
+    for (row_id, desc_id, prefix, count) in [
+        (
+            "chat-layout",
+            "chat-layout-description",
+            "chat-layout-control",
+            ChatLayoutMode::ALL.len(),
+        ),
+        (
+            "chat-launcher",
+            "chat-launcher-description",
+            "chat-launcher-control",
+            ChatLauncher::ALL.len(),
+        ),
+    ] {
+        let row = cx.debug_bounds(row_id).unwrap();
+        let desc = cx.debug_bounds(desc_id).unwrap();
+        assert!(
+            desc.size.width >= row.size.width - px(4.),
+            "{context}: {desc_id} should span full row width: desc={desc:?} row={row:?}"
+        );
+        let segments: Vec<_> = (0..count)
+            .map(|index| {
+                let selector = leak(format!("{prefix}-{index}"));
+                cx.debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("{context}: missing {selector}"))
+            })
+            .collect();
+        for (index, seg) in segments.iter().enumerate() {
+            assert!(
+                seg.size.width > px(0.) && seg.size.height > px(0.),
+                "{context}: {prefix}-{index} collapsed: {seg:?}"
+            );
+            assert!(
+                seg.top() >= desc.bottom() - px(1.),
+                "{context}: {prefix}-{index} overlaps description: seg={seg:?} desc={desc:?}"
+            );
+            assert!(
+                seg.left() >= row.left() - px(1.)
+                    && seg.right() <= row.right() + px(1.)
+                    && seg.bottom() <= row.bottom() + px(1.),
+                "{context}: {prefix}-{index} spills outside row: seg={seg:?} row={row:?}"
+            );
+        }
+        for (i, a) in segments.iter().enumerate() {
+            for (j, b) in segments.iter().enumerate().skip(i + 1) {
+                let separated = a.right() <= b.left() + px(1.)
+                    || b.right() <= a.left() + px(1.)
+                    || a.bottom() <= b.top() + px(1.)
+                    || b.bottom() <= a.top() + px(1.);
+                assert!(
+                    separated,
+                    "{context}: {prefix}-{i} and {prefix}-{j} overlap: a={a:?} b={b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn scope_filters_lay_out_as_a_balanced_two_by_two_grid(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    for (width, nav_width, label) in [
+        (960., None, "960px default sidebar"),
+        (680., None, "680px default sidebar"),
+        (680., Some(150.), "680px min sidebar"),
+    ] {
+        view.update(cx, |view, cx| {
+            view.navigation_width.restore(nav_width);
+            cx.notify();
+        });
+        cx.simulate_resize(size(px(width), px(780.)));
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+        assert_scope_filter_grid(cx, label);
+    }
+}
+
+#[test]
+fn scope_filters_stay_balanced_under_en_xa_at_minimum_width() {
+    crate::i18n::leak_tests::under_en_xa("Settings en-XA scope filters", |cx, _| {
+        let (view, cx) = cx.add_window_view(skill_fixture);
+        for (width, nav_width, label) in [
+            (960., None, "en-XA 960px default sidebar"),
+            (680., Some(150.), "en-XA 680px min sidebar"),
+        ] {
+            view.update(cx, |view, cx| {
+                view.navigation_width.restore(nav_width);
+                cx.notify();
+            });
+            cx.simulate_resize(size(px(width), px(780.)));
+            crate::i18n::leak_tests::draw(cx);
+            assert_scope_filter_grid(cx, label);
+        }
+    });
 }
 
 #[gpui::test]
 fn wide_segmented_chat_rows_stack_controls_below_full_width_descriptions(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
-    cx.simulate_resize(size(px(960.), px(1200.)));
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.config.features.acp_chats = true;
             view.select_section(Section::Chat, window, cx);
         });
     });
-    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
-
-    for (row_id, desc_id, control_id) in [
-        (
-            "chat-layout",
-            "chat-layout-description",
-            "chat-layout-control-0",
-        ),
-        (
-            "chat-launcher",
-            "chat-launcher-description",
-            "chat-launcher-control-0",
-        ),
-    ] {
-        let row = cx.debug_bounds(row_id).unwrap();
-        let desc = cx.debug_bounds(desc_id).unwrap();
-        let first_segment = cx.debug_bounds(control_id).unwrap();
-        assert!(
-            desc.size.width >= row.size.width - px(4.),
-            "{desc_id} should span full row width: desc={desc:?} row={row:?}"
-        );
-        assert!(
-            first_segment.top() >= desc.bottom(),
-            "{control_id} should sit below {desc_id}: seg={first_segment:?} desc={desc:?}"
-        );
+    for (width, label) in [(960., "960px"), (680., "680px")] {
+        cx.simulate_resize(size(px(width), px(1400.)));
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+        assert_stacked_chat_rows(cx, label);
     }
+}
+
+#[test]
+fn wide_segmented_chat_rows_wrap_inside_card_under_en_xa() {
+    crate::i18n::leak_tests::under_en_xa("Settings en-XA chat segmented rows", |cx, _| {
+        let (view, cx) = cx.add_window_view(skill_fixture);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.config.features.acp_chats = true;
+                view.select_section(Section::Chat, window, cx);
+            });
+        });
+        for (width, label) in [(960., "en-XA 960px"), (680., "en-XA 680px")] {
+            cx.simulate_resize(size(px(width), px(1600.)));
+            crate::i18n::leak_tests::draw(cx);
+            assert_stacked_chat_rows(cx, label);
+        }
+    });
 }
 
 #[gpui::test]
