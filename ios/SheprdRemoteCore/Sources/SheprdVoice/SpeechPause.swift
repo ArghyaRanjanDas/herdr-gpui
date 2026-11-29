@@ -7,10 +7,15 @@ import Foundation
 @MainActor
 public final class SpeechPause {
     private let wait: Duration
+    private let sleep: @Sendable (Duration) async throws -> Void
     private var timer: Task<Void, Never>?
 
-    public init(wait: Duration) {
+    public init(
+        wait: Duration,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.wait = wait
+        self.sleep = sleep
     }
 
     public var waiting: Bool { timer != nil }
@@ -19,8 +24,9 @@ public final class SpeechPause {
     public func restart(_ action: @escaping @MainActor () async -> Void) {
         timer?.cancel()
         let wait = wait
+        let sleep = sleep
         timer = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            try? await sleep(wait)
             guard !Task.isCancelled, let self else { return }
             timer = nil
             Task { await action() }
