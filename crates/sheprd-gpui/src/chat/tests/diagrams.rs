@@ -159,3 +159,66 @@ fn the_switch_turned_off_shows_each_fence_as_code(cx: &mut TestAppContext) {
         cx.debug_bounds("chat-diagram-0").is_some()
     });
 }
+
+#[gpui::test]
+fn switching_diagrams_closes_message_pages_and_forgets_part_choices(cx: &mut TestAppContext) {
+    use crate::chat::page::{ChatPage, PageKey};
+    let (view, _peer, cx) = open(cx, sheprd_client::ConnectTarget::Local);
+    let program = Program::new();
+    let text = format!("Before\n```mermaid\n{WIDE}```\nBetween\n```html\n<p>hi</p>\n```\n");
+    let _stream = attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, &text)]),
+        cx,
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-diagram-1").is_some()
+    });
+    // A page shown for the HTML fence, a tool call's page, and choices kept
+    // by part, as the user's clicks would leave them.
+    let html = PageKey {
+        entry: EntryId(1),
+        part: 3,
+    };
+    let tool = PageKey {
+        entry: EntryId(1),
+        part: PageKey::TOOL,
+    };
+    view.update(cx, |view, _| {
+        let pane = view.chats.pane_mut("w1:p1").unwrap();
+        pane.pages.push(ChatPage {
+            key: html,
+            id: crate::browser::TabId::panel(9_001),
+        });
+        pane.pages.push(ChatPage {
+            key: tool,
+            id: crate::browser::TabId::panel(9_002),
+        });
+        pane.code.set_shows_code(html, true);
+        pane.code.set_diagram_source(
+            PageKey {
+                entry: EntryId(1),
+                part: 1,
+            },
+            true,
+        );
+        view.config.features.chat_diagrams = false;
+    });
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-diagram-code-1").is_none()
+            && cx.debug_bounds("chat-diagram-1").is_none()
+    });
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.pane("w1:p1").unwrap();
+        // The message's parts are numbered anew: its page closed, the tool's kept.
+        assert_eq!(
+            pane.pages.iter().map(|page| page.key).collect::<Vec<_>>(),
+            [tool]
+        );
+        assert!(!pane.code.shows_code(html));
+        assert!(pane.code.diagram_sources().is_empty());
+    });
+}

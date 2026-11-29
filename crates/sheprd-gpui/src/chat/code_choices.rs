@@ -94,6 +94,16 @@ impl CodeChoices {
         }
     }
 
+    /// Forgets the choices kept by a message's part, as when its parts are
+    /// numbered anew. Wrapping is kept by what a block draws, so it stays.
+    #[cfg(feature = "diagram")]
+    pub(crate) fn forget_parts(&mut self) {
+        self.html_code.retain(|key, _| key.part == PageKey::TOOL);
+        self.loaded.retain(|key| key.part == PageKey::TOOL);
+        self.queued.get_mut().clear();
+        self.diagram_source.clear();
+    }
+
     /// Asks, from drawing, for the fence at `key` to load once.
     pub(crate) fn queue_load(&self, key: PageKey, page: &Arc<str>) {
         let mut queued = self.queued.borrow_mut();

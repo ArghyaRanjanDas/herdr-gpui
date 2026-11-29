@@ -3,6 +3,8 @@
 
 mod connect;
 mod diagnostics;
+#[cfg(feature = "diagram")]
+mod diagrams;
 mod retry;
 mod room;
 
@@ -780,22 +782,6 @@ impl Chats {
             pane.list.remeasure();
         }
         true
-    }
-
-    /// Prepares every pane's messages again, with or without their diagrams,
-    /// once `[features] chat_diagrams` changed; a new pane takes it before
-    /// its first messages arrive. Says whether any pane changed.
-    #[cfg(feature = "diagram")]
-    pub(crate) fn rediagram(&mut self, diagrams: bool) -> bool {
-        let mut changed = false;
-        for pane in &mut self.panes {
-            if pane.prepared.set_diagrams(diagrams) {
-                pane.refresh_text();
-                pane.list.remeasure();
-                changed = true;
-            }
-        }
-        changed
     }
 
     pub(crate) fn rewidth(&mut self, width: u16) -> bool {
