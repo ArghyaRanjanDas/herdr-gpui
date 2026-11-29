@@ -1,6 +1,15 @@
 use super::super::browser_tabs::*;
 use serde_json::json;
 
+/// A folder absolute on every platform, as `/tmp` is not on Windows.
+fn mocks() -> String {
+    std::env::temp_dir()
+        .join("mocks")
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
 fn tab(page: TabPage) -> BrowserTab {
     BrowserTab {
         id: 1,
@@ -15,7 +24,7 @@ fn snapshots_keep_their_wire_names() {
     let snapshot = BrowserTabs {
         boot_id: "b".into(),
         tabs: vec![tab(TabPage::File {
-            root: "/tmp/mockups".into(),
+            root: mocks(),
             entry: "index.html".into(),
         })],
         theme_css: String::new(),
@@ -24,7 +33,7 @@ fn snapshots_keep_their_wire_names() {
         serde_json::to_value(&snapshot).unwrap(),
         json!({"boot_id": "b", "theme_css": "", "tabs": [{
             "id": 1, "workspace_id": "w1", "title": "Mockups",
-            "page": {"kind": "file", "root": "/tmp/mockups", "entry": "index.html"},
+            "page": {"kind": "file", "root": mocks(), "entry": "index.html"},
         }]})
     );
     assert!(snapshot.valid());
@@ -39,16 +48,22 @@ fn file_pages_stay_plain() {
         }
         .valid()
     };
-    assert!(file("/tmp/mockups", "index.html"));
-    assert!(file("/tmp/mockups", "a/b.html"));
+    assert!(file(&mocks(), "index.html"));
+    assert!(file(&mocks(), "a/b.html"));
     assert!(!file("tmp/mockups", "index.html"), "relative root");
     assert!(!file("/", "index.html"), "the whole disk");
-    assert!(!file("/tmp/.secret", "index.html"), "hidden folder");
-    assert!(!file("/tmp/../etc", "passwd"), "climbs out");
-    assert!(!file("/tmp/mockups", "../x.html"));
-    assert!(!file("/tmp/mockups", ".env"));
-    assert!(!file("/tmp/mockups", "a//b"));
-    assert!(!file("/tmp/mockups", ""));
+    let temp = std::env::temp_dir();
+    let hidden = temp.join(".secret");
+    let climbs = temp.join("..").join("etc");
+    assert!(
+        !file(hidden.to_str().unwrap(), "index.html"),
+        "hidden folder"
+    );
+    assert!(!file(climbs.to_str().unwrap(), "passwd"), "climbs out");
+    assert!(!file(&mocks(), "../x.html"));
+    assert!(!file(&mocks(), ".env"));
+    assert!(!file(&mocks(), "a//b"));
+    assert!(!file(&mocks(), ""));
     if let Some(home) = std::env::var_os("HOME") {
         let home = home.to_string_lossy().into_owned();
         assert!(!file(&home, "index.html"), "home itself");

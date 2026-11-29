@@ -19,13 +19,15 @@ fn tab(location: Option<Location>) -> Tab {
 
 #[test]
 fn pages_are_sent_with_what_serves_them() {
-    let file = LocalFile::new(Path::new("/tmp/mocks/index.html"), None).unwrap();
+    // Absolute on every platform, as `/tmp` is not on Windows.
+    let root = std::env::temp_dir().join("mocks");
+    let file = LocalFile::new(&root.join("index.html"), None).unwrap();
     let sent = browser_tab(&tab(Some(Location::Local { file }))).unwrap();
     assert_eq!(sent.id, 7);
     assert_eq!(
         sent.page,
         TabPage::File {
-            root: "/tmp/mocks".into(),
+            root: root.to_str().unwrap().into(),
             entry: "index.html".into(),
         }
     );

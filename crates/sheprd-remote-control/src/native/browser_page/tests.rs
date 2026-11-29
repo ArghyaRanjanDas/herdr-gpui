@@ -142,10 +142,7 @@ fn markdown_notes_render_without_script() {
         html.contains("<title>Plan &lt;b&gt;x&lt;/b&gt;</title>"),
         "{html}"
     );
-    assert!(
-        html.contains(">Plan &lt;b&gt;x&lt;/b&gt;</h1>"),
-        "{html}"
-    );
+    assert!(html.contains(">Plan &lt;b&gt;x&lt;/b&gt;</h1>"), "{html}");
     assert!(html.contains("href=\"docs/a.md\""));
     assert!(html.contains("<img src=\"img.png\""));
     assert!(!html.contains("javascript:"));
