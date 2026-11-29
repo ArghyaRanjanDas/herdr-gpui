@@ -49,29 +49,38 @@ impl SettingsWindow {
                 &fl!("settings-configuration-section-files"),
                 None,
             ))
-            .child(self.file_row(
-                "config-local",
-                fl!("settings-config-local"),
-                ui::Source::Sheprd,
-                self.controls.local_path.clone(),
-                self.controls.local_file.clone(),
-            ))
-            .child(self.gate_shared(self.file_row(
-                "config-shared",
-                fl!("settings-config-shared"),
-                ui::Source::Herdr,
-                shared_path.as_ref().map_or_else(
-                    || fl!("settings-configuration-unavailable"),
-                    |path| path.display().to_string(),
-                ),
-                shared_path.clone(),
-            )))
             .child(
-                ui::row(theme, "config-reload", fl!("settings-config-reload"))
-                    .description(fl!("settings-config-reload-description"))
-                    .control(
-                        ui::button(theme, "config-reload-button", fl!("settings-reload"), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                ui::card(theme)
+                    .child(self.file_row(
+                        "config-local",
+                        fl!("settings-config-local"),
+                        ui::Source::Sheprd,
+                        self.controls.local_path.clone(),
+                        self.controls.local_file.clone(),
+                    ))
+                    .child(self.gate_shared(self.file_row(
+                        "config-shared",
+                        fl!("settings-config-shared"),
+                        ui::Source::Herdr,
+                        shared_path.as_ref().map_or_else(
+                            || fl!("settings-configuration-unavailable"),
+                            |path| path.display().to_string(),
+                        ),
+                        shared_path.clone(),
+                    )))
+                    .child(
+                        ui::row(theme, "config-reload", fl!("settings-config-reload"))
+                            .description(fl!("settings-config-reload-description"))
+                            .last()
+                            .control(
+                                ui::button(
+                                    theme,
+                                    "config-reload-button",
+                                    fl!("settings-reload"),
+                                    true,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                            ),
                     ),
             )
     }

@@ -60,12 +60,44 @@ settings-unit-seconds = s
 # A host with no colour of its own, in place of a colour's hex code.
 settings-swatch-none = none
 
-## Groups of pages in the section list.
+## Top-level panes in the macOS-style Settings sidebar.
 
-settings-group-appearance = Appearance
-settings-group-behaviour = Behaviour
-settings-group-connect = Connect
-settings-group-advanced = Advanced
+settings-pane-appearance = Appearance
+settings-pane-workspace = Workspace
+settings-pane-agents = Agents & chat
+settings-pane-code = Code & tools
+settings-pane-cloud = Cloud & VMs
+settings-pane-remote = Remote & fleet
+
+## Navigation, search filters, drill-downs, and live preview.
+
+settings-nav-back = Back
+settings-nav-forward = Forward
+settings-filter-all = All
+settings-filter-modified = Modified
+settings-filter-herdr = Herdr
+settings-filter-sheprd = Sheprd
+settings-filter-clear = Clear filter
+settings-search-open = Open
+settings-search-results-count = { $count } matching settings
+settings-drill-typography = Typography
+settings-drill-surfaces = Surfaces & chrome
+settings-drill-agents-more = Voice & shortcuts
+settings-drill-ecosystem = Ecosystem
+settings-drill-local-vms = Local virtualization
+settings-drill-cloud-providers = Cloud providers
+settings-drill-fleet = Multi-machine fleet
+settings-badge-on = { $count } on
+settings-badge-live = Live
+settings-badge-off = Off
+settings-preview-title = Live preview
+settings-preview-host = This Mac
+settings-preview-workspace = Workspace
+settings-preview-worktree = feature-branch
+settings-preview-agent = Agent · working
+settings-preview-terminal = Terminal ready
+settings-preview-status-ready = Ready
+settings-preview-status-load = CPU 18% · RAM 14G
 
 ## Pages, and the line under each page's title.
 
@@ -84,7 +116,9 @@ settings-section-plugins = Plugins
 settings-section-cloud-devices = Cloud devices
 settings-section-machines = Virtual Macs
 settings-section-remote-control = Remote control
+settings-section-labs = Labs
 settings-section-configuration = Configuration
+settings-lead-general = Language, scrolling, clipboard, worktrees, and updates.
 settings-lead-theme = Hover a theme to try it in the app; click to keep it.
 settings-lead-sidebar = Changes apply to every open window immediately.
 settings-lead-indicators = How agent status shows in the sidebar, tabs and the collapsed rail. Working always moves; reduced motion holds it still.
@@ -94,9 +128,10 @@ settings-lead-status-bar = Which items the bottom bar shows, and how compactly.
 settings-lead-code = Review code and diffs beside your terminals through a Visual Studio Code server.
 settings-lead-integrations = Agents Herdr can launch and track.
 settings-lead-plugins = Show what your plugins report in the sidebar.
-settings-lead-cloud-devices = Create machines from your cloud accounts and use them as devices.
+settings-lead-cloud-devices = Enable cloud providers, configure accounts, and manage virtual Macs.
 settings-lead-machines = Macs that run inside tabs. Each keeps running with its tab closed until you suspend it, and quitting saves it.
 settings-lead-remote-control = Lets your phone use this computer: chats, terminals, and notifications, over your network, Tailscale, or a relay. Fleet runs on it.
+settings-lead-labs = Experimental and developer features, separated from everyday settings.
 settings-lead-configuration = Files behind these settings. Saved edits reload automatically.
 
 ## Rows, in catalog order: each title, then its description.

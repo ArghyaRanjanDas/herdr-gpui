@@ -81,14 +81,7 @@ impl SettingsWindow {
                 edit: Edit::ReportIssue,
             },
         ];
-        div()
-            .flex()
-            .flex_col()
-            .child(ui::section(
-                theme,
-                &fl!("settings-status-bar-section-items"),
-                Some(ui::Source::Sheprd),
-            ))
+        let mut card = ui::card(theme)
             .child(
                 ui::row(theme, "status-usage", fl!("settings-status-usage"))
                     .description(fl!("settings-status-bar-usage-hint"))
@@ -182,8 +175,25 @@ impl SettingsWindow {
                     Preference::StatusBar(Edit::KeepAwake(!keep_awake)),
                     cx,
                 )),
-            )
-            .children(buttons.map(|button| self.button_row(button, cx)))
+            );
+        let button_count = buttons.len();
+        for (index, button) in buttons.into_iter().enumerate() {
+            let mut row = self.button_row(button, cx);
+            if index + 1 == button_count {
+                row = row.last();
+            }
+            card = card.child(row);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(self.render_mini_preview())
+            .child(ui::section(
+                theme,
+                &fl!("settings-status-bar-section-items"),
+                Some(ui::Source::Sheprd),
+            ))
+            .child(card)
             .child(
                 self.control_note(fl!("settings-status-bar-note"))
                     .mt(px(10.))

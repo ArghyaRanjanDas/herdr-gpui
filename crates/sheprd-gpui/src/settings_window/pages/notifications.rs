@@ -31,14 +31,7 @@ impl SettingsWindow {
         let sound = shared.is_some_and(|shared| shared.sound_enabled);
         let finished = self.config.notifications.finished;
         let source_alive = self.source.upgrade().is_some();
-        div()
-            .flex()
-            .flex_col()
-            .child(ui::section(
-                theme,
-                &fl!("settings-notifications-section-delivery"),
-                Some(ui::Source::Herdr),
-            ))
+        let delivery_card = ui::card(theme)
             .child(
                 self.gate_shared(
                     ui::row(theme, "notif-delivery", fl!("settings-notif-delivery"))
@@ -83,12 +76,9 @@ impl SettingsWindow {
                         cx,
                     )),
             )
-            .child(self.quiet_hours_row(cx))
-            .child(ui::section(
-                theme,
-                &fl!("settings-notifications-section-toasts"),
-                Some(ui::Source::Sheprd),
-            ))
+            .child(self.quiet_hours_row(cx).last());
+
+        let toasts_card = ui::card(theme)
             .child(
                 ui::row(theme, "notif-show", fl!("settings-notif-show")).control(
                     self.override_dropdown(
@@ -104,6 +94,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "notif-position", fl!("settings-notif-position"))
                     .description(fl!("settings-notifications-position-description"))
+                    .last()
                     .control(self.override_dropdown(
                         DropdownField::ToastPosition,
                         &base_position,
@@ -111,12 +102,9 @@ impl SettingsWindow {
                         position,
                         cx,
                     )),
-            )
-            .child(ui::section(
-                theme,
-                &fl!("settings-notifications-section-sound"),
-                None,
-            ))
+            );
+
+        let sound_card = ui::card(theme)
             .child(
                 self.gate_shared(
                     ui::row(theme, "notif-sound", fl!("settings-notif-sound"))
@@ -150,7 +138,29 @@ impl SettingsWindow {
                     }),
                 ),
             )
-            .child(self.volume_row(cx))
+            .child(self.volume_row(cx));
+
+        div()
+            .flex()
+            .flex_col()
+            .child(ui::section(
+                theme,
+                &fl!("settings-notifications-section-delivery"),
+                Some(ui::Source::Herdr),
+            ))
+            .child(delivery_card)
+            .child(ui::section(
+                theme,
+                &fl!("settings-notifications-section-toasts"),
+                Some(ui::Source::Sheprd),
+            ))
+            .child(toasts_card)
+            .child(ui::section(
+                theme,
+                &fl!("settings-notifications-section-sound"),
+                None,
+            ))
+            .child(sound_card)
     }
 
     /// The quiet hours, from common windows. One set by hand in the config

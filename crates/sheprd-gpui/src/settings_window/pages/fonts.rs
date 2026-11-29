@@ -37,29 +37,36 @@ impl SettingsWindow {
         #[cfg(all(feature = "integration-test", target_os = "macos"))]
         self.reset_native_font_bounds(cx);
         let theme = &self.theme;
-        let mut page = div().flex().flex_col().min_w_0().child(ui::section(
-            theme,
-            &fl!("settings-fonts-section-faces"),
-            None,
-        ));
+        let mut faces_card = ui::card(theme);
         for (face, _) in FACES {
-            page = page.child(self.face_row(face, cx));
+            faces_card = faces_card.child(self.face_row(face, cx));
         }
-        page.child(
-            ui::row(theme, "fonts-all-row", fl!("settings-fonts-all-row")).control(
-                self.all_families_button()
-                    .on_click(cx.listener(|this, _, window, cx| {
+        faces_card = faces_card.child(
+            ui::row(theme, "fonts-all-row", fl!("settings-fonts-all-row"))
+                .last()
+                .control(self.all_families_button().on_click(cx.listener(
+                    |this, _, window, cx| {
                         this.open_control_font_picker(FontTarget::All, window, cx)
-                    })),
-            ),
-        )
-        .child(ui::section(
-            theme,
-            &specimen_title(self.active_font_face()),
-            None,
-        ))
-        .child(self.render_font_specimen())
-        .child(self.render_html_preview(cx))
+                    },
+                ))),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(ui::section(
+                theme,
+                &fl!("settings-fonts-section-faces"),
+                None,
+            ))
+            .child(faces_card)
+            .child(ui::section(
+                theme,
+                &specimen_title(self.active_font_face()),
+                None,
+            ))
+            .child(self.render_font_specimen())
+            .child(self.render_html_preview(cx))
     }
 
     fn all_families_button(&self) -> Stateful<Div> {

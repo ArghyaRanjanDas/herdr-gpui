@@ -44,20 +44,24 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
+            .child(self.render_mini_preview())
             .child(
-                ui::row(
-                    theme,
-                    "indicators-edge-rail",
-                    fl!("settings-indicators-edge-rail"),
-                )
-                .tag(ui::Source::Sheprd)
-                .description(fl!("settings-indicators-edge-rail-description"))
-                .switch(self.preference_toggle(
-                    "indicators-edge-rail-toggle",
-                    rail,
-                    Preference::EdgeRail(!rail),
-                    cx,
-                )),
+                ui::card(theme).child(
+                    ui::row(
+                        theme,
+                        "indicators-edge-rail",
+                        fl!("settings-indicators-edge-rail"),
+                    )
+                    .tag(ui::Source::Sheprd)
+                    .description(fl!("settings-indicators-edge-rail-description"))
+                    .last()
+                    .switch(self.preference_toggle(
+                        "indicators-edge-rail-toggle",
+                        rail,
+                        Preference::EdgeRail(!rail),
+                        cx,
+                    )),
+                ),
             )
             .child(self.edge_light_controls(cx))
             .child(ui::section(
@@ -166,16 +170,8 @@ impl SettingsWindow {
                     }),
                 );
         }
-        let mut controls = div()
-            .flex()
-            .flex_col()
-            .child(ui::section(
-                theme,
-                &fl!("settings-indicators-edge-light"),
-                Some(ui::Source::Sheprd),
-            ))
-            .child(color);
-        for (field, id, title, description, saved, unit) in [
+        let mut card = ui::card(theme).child(color);
+        let sliders = [
             (
                 NumberField::EdgeLightWidth,
                 "indicators-edge-light-width",
@@ -192,33 +188,47 @@ impl SettingsWindow {
                 light.trail,
                 ui::Unit::Percent,
             ),
-        ] {
+        ];
+        let slider_count = sliders.len();
+        for (index, (field, id, title, description, saved, unit)) in sliders.into_iter().enumerate()
+        {
             let value = self.number_value(field, f32::from(saved));
             let view = cx.entity().downgrade();
-            controls = controls.child(ui::row(theme, id, title).description(description).control(
-                ui::number(
-                    theme,
-                    ui::Number {
-                        id: field.selector(),
-                        value,
-                        range: field.range(),
-                        unit,
-                        look: ui::Look::Slider,
-                        enabled: ready,
-                    },
-                    self.number_edit_for(field),
-                    on_value(cx, move |this, change, _, cx| {
-                        this.commit_number(field, change, cx)
-                    }),
-                    move |window, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            this.begin_number_edit(field, value, window, cx)
-                        });
-                    },
-                ),
-            ));
+            card = card.child(
+                ui::row(theme, id, title)
+                    .description(description)
+                    .when(index + 1 == slider_count, ui::Row::last)
+                    .control(ui::number(
+                        theme,
+                        ui::Number {
+                            id: field.selector(),
+                            value,
+                            range: field.range(),
+                            unit,
+                            look: ui::Look::Slider,
+                            enabled: ready,
+                        },
+                        self.number_edit_for(field),
+                        on_value(cx, move |this, change, _, cx| {
+                            this.commit_number(field, change, cx)
+                        }),
+                        move |window, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.begin_number_edit(field, value, window, cx)
+                            });
+                        },
+                    )),
+            );
         }
-        controls
+        div()
+            .flex()
+            .flex_col()
+            .child(ui::section(
+                theme,
+                &fl!("settings-indicators-edge-light"),
+                Some(ui::Source::Sheprd),
+            ))
+            .child(card)
     }
 
     /// One set as a card: its name and a radio mark, the five statuses drawn

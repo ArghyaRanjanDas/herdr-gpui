@@ -63,6 +63,14 @@ macro_rules! features {
                     $($(#[$attr])* Self::$variant => $description,)+
                 }
             }
+
+            /// Whether this flag belongs to Cloud & VMs rather than Labs.
+            pub const fn is_cloud(self) -> bool {
+                matches!(
+                    self.key().as_bytes(),
+                    [b'c', b'l', b'o', b'u', b'd', b'_', ..]
+                )
+            }
         }
 
         impl Features {

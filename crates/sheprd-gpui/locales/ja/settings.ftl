@@ -60,13 +60,6 @@ settings-unit-seconds = 秒
 # A host with no colour of its own, in place of a colour's hex code.
 settings-swatch-none = なし
 
-## Groups of pages in the section list.
-
-settings-group-appearance = 外観
-settings-group-behaviour = 動作
-settings-group-connect = 接続
-settings-group-advanced = 詳細
-
 ## Pages, and the line under each page's title.
 
 settings-section-general = 一般

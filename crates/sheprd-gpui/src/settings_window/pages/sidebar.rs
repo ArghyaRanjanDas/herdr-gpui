@@ -153,15 +153,30 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let ready = !self.quitting && self.closing.is_none();
-        let mut page = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .child(ui::section(
-                theme,
-                &fl!("settings-sidebar-section-layout"),
+        let preview = self.render_mini_preview();
+        let drill_card = ui::card(theme)
+            .child(self.drill_row(
+                "workspace-drill-tabs",
+                super::super::Section::Tabs,
                 None,
+                false,
+                cx,
             ))
+            .child(self.drill_row(
+                "workspace-drill-status-bar",
+                super::super::Section::StatusBar,
+                None,
+                false,
+                cx,
+            ))
+            .child(self.drill_row(
+                "workspace-drill-indicators",
+                super::super::Section::Indicators,
+                None,
+                true,
+                cx,
+            ));
+        let layout_card = ui::card(theme)
             .child(
                 ui::row(theme, "sidebar-layout", fl!("settings-sidebar-layout"))
                     .tag(ui::Source::Sheprd)
@@ -434,6 +449,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "sidebar-load", fl!("settings-sidebar-load"))
                     .description(fl!("settings-sidebar-load-description"))
+                    .last()
                     .control(ui::segmented(
                         theme,
                         "sidebar-load-detail",
@@ -447,29 +463,22 @@ impl SettingsWindow {
                             this.save_preference(Preference::SidebarLoad(detail), cx)
                         }),
                     )),
-            )
-            .child(ui::section(
-                theme,
-                &fl!("settings-sidebar-section-spacing"),
-                None,
-            ));
-        for spacing in Spacing::ALL {
-            page = page.child(self.spacing_row(spacing, ready, cx));
+            );
+        let mut spacing_card = ui::card(theme);
+        for (index, spacing) in Spacing::ALL.into_iter().enumerate() {
+            let mut row = self.spacing_row(spacing, ready, cx);
+            if index + 1 == Spacing::ALL.len() {
+                row = row.last();
+            }
+            spacing_card = spacing_card.child(row);
         }
-        page = page.child(
-            ui::section(theme, &fl!("settings-sidebar-host-colours"), None)
-                .relative()
-                .debug_selector(|| "sidebar-host-colours".into())
-                .child(super::super::search::track_bounds(
-                    "sidebar-host-colours".into(),
-                )),
-        );
+        let mut hosts_card = ui::card(theme);
         let rows = self.host_rows(cx);
         if rows.is_empty() {
-            page = page.child(
+            hosts_card = hosts_card.child(
                 div()
                     .debug_selector(|| "sidebar-host-colours-empty".into())
-                    .py(px(6.))
+                    .py(px(8.))
                     .text_size(px(12.))
                     .text_color(rgb(theme.muted))
                     .child(fl!("settings-sidebar-hosts-empty")),
@@ -494,7 +503,7 @@ impl SettingsWindow {
                 .filter(|edit| matches!(&edit.target, super::super::sidebar::HexTarget::Host(label) if label == &host))
                 .map(|edit| (edit.input.clone(), edit.invalid));
             let (changed, editing) = (host.clone(), host.clone());
-            page = page.child(ui::swatch_row(
+            hosts_card = hosts_card.child(ui::swatch_row(
                 theme,
                 &host,
                 index,
@@ -518,6 +527,34 @@ impl SettingsWindow {
                 },
             ));
         }
+        let page = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(preview)
+            .child(ui::section(
+                theme,
+                &fl!("settings-sidebar-section-layout"),
+                None,
+            ))
+            .child(layout_card)
+            .child(ui::section(
+                theme,
+                &fl!("settings-sidebar-section-spacing"),
+                None,
+            ))
+            .child(spacing_card)
+            .child(ui::section(theme, &fl!("settings-drill-surfaces"), None))
+            .child(drill_card)
+            .child(
+                ui::section(theme, &fl!("settings-sidebar-host-colours"), None)
+                    .relative()
+                    .debug_selector(|| "sidebar-host-colours".into())
+                    .child(super::super::search::track_bounds(
+                        "sidebar-host-colours".into(),
+                    )),
+            )
+            .child(hosts_card);
         #[cfg(all(feature = "integration-test", target_os = "macos"))]
         let page = page.child(super::super::native::probe(
             super::super::native::SIDEBAR_PAGE,
