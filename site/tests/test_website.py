@@ -102,8 +102,8 @@ class WebsiteTests(unittest.TestCase):
         self.assertIn("Cache-Control: public, max-age=300", rule)
 
     def test_relay_setup_docs_exist_where_clients_link(self):
-        """sheprd_relay::directory::SETUP_URL points at the relays docs page."""
-        source = (ROOT / "crates/sheprd-relay/src/directory.rs").read_text()
+        """sheprd_relay_directory::SETUP_URL points at the relays docs page."""
+        source = (ROOT / "crates/sheprd-relay-directory/src/lib.rs").read_text()
         self.assertIn('SETUP_URL: &str = "https://sheprd.org/docs/relays/"', source)
         # Settings opens the deploy page beside the private relay setting.
         self.assertIn('DEPLOY_URL: &str = "https://sheprd.org/relay/"', source)
@@ -263,6 +263,12 @@ class WebsiteTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(command, script)
                 self.assertIn(command, html)
+
+    def test_hero_platform_bar_links_to_the_ios_share_page(self):
+        html = (WEBSITE / "index.html").read_text()
+        bar = re.search(r'<div class="ins-os"[^>]*>(.*?)</div>', html, re.S)
+        self.assertIsNotNone(bar)
+        self.assertRegex(bar.group(1), r'<a href="/ios/"[^>]*>iOS</a>')
 
 
 if __name__ == "__main__":

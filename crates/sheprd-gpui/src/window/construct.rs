@@ -369,6 +369,7 @@ impl SheprdWindow {
             wake: endpoint::WakeClock::now(),
             wheel: WheelAccumulator::default(),
             workspace_drag: None,
+            worktree_origins: Default::default(),
             worktree_script: None,
             wsl_paste: None,
             zen: Default::default(),

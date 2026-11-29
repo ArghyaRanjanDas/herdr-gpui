@@ -46,8 +46,9 @@ their folder (for example `python3 -m http.server 8000`) and open
 localhost:8000. Herdr 1 notes arrive as your next prompt. In Herdr 2, collect
 notes with browser feedback --wait 600 (or feedback --wait 600).
 
-Herdr 2 callers can also use worktree, notes, scripts setup/run, checkpoint
-restore, teleport, and fan-out with Python 3. Run COMMAND --help for usage.
+Herdr 2 callers can also use tab [list], tab close-finished [ID...] [--dry-run],
+worktree, notes, scripts setup/run, checkpoint restore, teleport, and fan-out
+with Python 3. Run COMMAND --help for usage.
 These return scoped results; consequential work still waits for the app's
 confirmation. After timeout/cancellation inspect the app before retrying.
 
@@ -320,7 +321,7 @@ for arg in "$@"; do
     esac
 done
 case $family in
-    notes | worktree | scripts | checkpoint | teleport | fan-out)
+    notes | worktree | scripts | checkpoint | teleport | fan-out | tab)
         core_terminal || unavailable
         command -v python3 >/dev/null 2>&1 || fail 8 unsupported "Remote work requires python3."
         core_work "$@"

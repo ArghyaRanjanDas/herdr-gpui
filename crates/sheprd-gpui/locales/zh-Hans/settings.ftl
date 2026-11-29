@@ -43,10 +43,6 @@ settings-unit-pixels = px
 settings-unit-seconds = 秒
 settings-swatch-none = 无
 
-settings-group-appearance = 外观
-settings-group-behaviour = 行为
-settings-group-connect = 连接
-settings-group-advanced = 高级
 
 settings-section-general = 通用
 settings-section-theme = 主题

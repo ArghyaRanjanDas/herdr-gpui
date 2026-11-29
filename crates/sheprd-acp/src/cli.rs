@@ -33,10 +33,8 @@ pub enum Error {
     TranscriptAgent,
     #[error("observe needs a Codex/Claude session UUID, positive PID and process start ticks")]
     ObserveIdentity,
-    #[error("`--choose` starts a built-in agent without arguments, not a command")]
+    #[error("`--choose` starts a built-in agent, not a custom command")]
     ChooseCommand,
-    #[error("`--choose` starts a new conversation and cannot continue one")]
-    ChooseLoad,
     #[error("`{0}` is not a thread id")]
     InvalidThread(String),
     #[error("`--thread` continues a built-in agent's session named by `--load` or `--resume`")]
@@ -54,6 +52,13 @@ pub enum Error {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Parsed {
     Run(Options),
+    #[cfg(feature = "integration-test")]
+    Mockup {
+        file: PathBuf,
+        headless: bool,
+    },
+    #[cfg(feature = "integration-test")]
+    MockupServe(PathBuf),
     /// Carry a client connection to a running chat over stdin and stdout.
     Connect(sheprd_chat_protocol::EndpointId),
     /// Carry many client connections to this host's chats over stdin and
@@ -107,6 +112,25 @@ pub(crate) struct Options {
     /// The thread the continued session belongs to, kept on as that thread
     /// rather than a new one.
     pub thread: Option<sheprd_chat_protocol::thread::ThreadId>,
+}
+
+impl Options {
+    pub(crate) fn command(program: OsString, args: Vec<OsString>) -> Self {
+        Self {
+            adapter: false,
+            agent: AgentChoice::Command { program, args },
+            attach: true,
+            brief_file: None,
+            brief_from: None,
+            choose: false,
+            cwd: None,
+            headless: false,
+            load: None,
+            name: None,
+            require_load: false,
+            thread: None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -235,8 +259,7 @@ Options:
   --acp          Use the agent's ACP adapter, not the agent itself
                  (also HERDR_ACP_ADAPTER=1)
   --choose       Let clients switch to another installed agent whenever
-                 the agent is idle (Ctrl+O here); the new agent gets the
-                 conversation; not with --load
+                 the agent is idle (default for built-in agents; Ctrl+O here)
   --cwd DIR      Run the session in DIR instead of the current directory
   --load ID      Continue the agent's session ID instead of starting a new one
   --resume ID    Continue session ID, and stop rather than start a new one
@@ -261,7 +284,7 @@ Keys:
   /              Complete the agent's commands: Tab takes one, Up/Down choose
   Up/Down        Recall earlier prompts from an empty prompt
   Shift+Tab      Next session mode
-  Ctrl+O         Settings: agent (with --choose), model, thinking level,
+  Ctrl+O         Settings: agent (built-in agents), model, thinking level,
                  mode (Left/Right change)
   PgUp/PgDn, mouse wheel  Scroll the transcript
   Ctrl+D         Quit when the prompt is empty
@@ -273,6 +296,26 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
     match args.peek().and_then(|arg| arg.to_str()) {
         Some("session-report" | "session-discover" | "session-convert" | "session-install") => {
             return session_helpers::parse(args);
+        }
+        #[cfg(feature = "integration-test")]
+        Some("mockup" | "mockup-serve") => {
+            let serve = args.next().is_some_and(|arg| arg == "mockup-serve");
+            let headless = !serve && args.next_if(|arg| arg == "--headless").is_some();
+            let file = args.next().ok_or(Error::MissingValue("mockup FILE"))?;
+            if file == "--help" || file == "-h" {
+                return Ok(Parsed::Help);
+            }
+            if let Some(extra) = args.next() {
+                return Err(Error::UnknownOption(extra));
+            }
+            return Ok(if serve {
+                Parsed::MockupServe(file.into())
+            } else {
+                Parsed::Mockup {
+                    file: file.into(),
+                    headless,
+                }
+            });
         }
         Some("agents") => {
             args.next();
@@ -327,23 +370,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         }
         _ => {}
     }
-    let mut options = Options {
-        adapter: false,
-        agent: AgentChoice::Command {
-            program: OsString::new(),
-            args: Vec::new(),
-        },
-        attach: true,
-        brief_file: None,
-        brief_from: None,
-        choose: false,
-        cwd: None,
-        headless: false,
-        load: None,
-        name: None,
-        require_load: false,
-        thread: None,
-    };
+    let mut options = Options::command(OsString::new(), Vec::new());
     let mut agent = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -409,25 +436,18 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
     choosable(options)
 }
 
-/// `options`, unless `--choose` asks for a switch it could not make: to or
-/// from a command or extra arguments only one agent takes, or away from a
-/// conversation the agent already holds.
-fn choosable(options: Options) -> Result<Parsed, Error> {
+/// `options`, with agent switching enabled for every built-in agent and
+/// refused only for a custom command (`-- COMMAND`).
+fn choosable(mut options: Options) -> Result<Parsed, Error> {
     if options.thread.is_some()
         && (options.load.is_none() || matches!(options.agent, AgentChoice::Command { .. }))
     {
         return Err(Error::ThreadWithoutLoad);
     }
-    if options.choose {
-        let AgentChoice::Builtin { args, .. } = &options.agent else {
-            return Err(Error::ChooseCommand);
-        };
-        if !args.is_empty() {
-            return Err(Error::ChooseCommand);
-        }
-        if options.load.is_some() {
-            return Err(Error::ChooseLoad);
-        }
+    match &options.agent {
+        AgentChoice::Builtin { .. } => options.choose = true,
+        AgentChoice::Command { .. } if options.choose => return Err(Error::ChooseCommand),
+        AgentChoice::Command { .. } => options.choose = false,
     }
     Ok(Parsed::Run(options))
 }

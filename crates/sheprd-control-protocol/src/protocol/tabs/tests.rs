@@ -2,6 +2,7 @@
 use super::*;
 use crate::protocol::{Call, Caller, Request, Response};
 
+mod finished;
 mod machine_agent;
 mod machine_capabilities;
 mod machine_capacity;
@@ -18,7 +19,22 @@ fn round_trip(op: TabOp) {
 #[test]
 fn tab_operations_round_trip() {
     for op in [
-        TabOp::List { pages: true },
+        TabOp::List {
+            pages: true,
+            workspace: false,
+        },
+        TabOp::List {
+            pages: false,
+            workspace: true,
+        },
+        TabOp::CloseFinished {
+            ids: None,
+            dry_run: false,
+        },
+        TabOp::CloseFinished {
+            ids: Some(vec![2, 5]),
+            dry_run: true,
+        },
         TabOp::Focus { id: 3 },
         TabOp::Close { id: 3 },
         TabOp::Navigate {
@@ -89,7 +105,10 @@ fn tab_requests_have_a_stable_wire_form() {
     );
     assert_eq!(
         serde_json::from_str::<TabOp>(r#"{"op":"list"}"#).unwrap(),
-        TabOp::List { pages: false }
+        TabOp::List {
+            pages: false,
+            workspace: false,
+        }
     );
     assert_eq!(
         serde_json::from_str::<TabOp>(r#"{"op":"zoom","id":1,"change":{"change":"in"}}"#).unwrap(),
@@ -142,9 +161,16 @@ fn replies_round_trip() {
         workspace: "w_1".into(),
         host: "local:/tmp/herdr.sock".into(),
         opened_by: None,
+        caller: false,
+        mirror: false,
+        panes: Vec::new(),
+        close_finished: None,
     };
     for reply in [
-        Reply::Tabs { tabs: vec![tab] },
+        Reply::Tabs {
+            tabs: vec![tab],
+            omitted: 0,
+        },
         Reply::Opened {
             id: 7,
             workspace: "w_1".into(),

@@ -50,6 +50,14 @@ pub(in crate::settings_window) fn padding_ids(
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_window_rows(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
+        let mut padding_card = ui::card(theme);
+        for (index, (axis, side)) in PADDING_SIDES.into_iter().enumerate() {
+            let mut row = self.padding_row(axis, side, cx);
+            if index + 1 == PADDING_SIDES.len() {
+                row = row.last();
+            }
+            padding_card = padding_card.child(row);
+        }
         div()
             .flex()
             .flex_col()
@@ -61,7 +69,7 @@ impl SettingsWindow {
                 )
                 .debug_selector(|| "settings-window-section".into()),
             )
-            .child(self.render_backdrop_controls(cx))
+            .child(ui::card(theme).child(self.render_backdrop_controls(cx)))
             .child(
                 ui::section(
                     theme,
@@ -70,7 +78,7 @@ impl SettingsWindow {
                 )
                 .debug_selector(|| "settings-terminal-padding".into()),
             )
-            .children(PADDING_SIDES.map(|(axis, side)| self.padding_row(axis, side, cx)))
+            .child(padding_card)
     }
 
     fn padding_row(&self, axis: Axis, side: Side, cx: &mut Context<Self>) -> ui::Row {

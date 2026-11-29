@@ -330,6 +330,7 @@ impl SettingsWindow {
             Section::Notifications => self.render_notifications(cx),
             Section::Voice => self.render_voice(cx),
             Section::TextShortcuts => self.render_text_shortcuts(cx),
+            Section::Labs => self.render_labs(cx),
             Section::Configuration => self.render_configuration(cx),
             Section::Theme | Section::Integrations | Section::Plugins | Section::Code => div(),
             #[cfg(feature = "cloud")]

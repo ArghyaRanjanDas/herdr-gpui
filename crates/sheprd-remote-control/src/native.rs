@@ -3,6 +3,8 @@
 //! follows the views it subscribes to. Commands keep the web app's `POST`
 //! routes, so one rate limit and `Origin` policy covers every write.
 
+pub(crate) mod browser_page;
+mod browsers;
 pub(crate) mod changes;
 mod convert;
 mod create;
@@ -18,7 +20,9 @@ mod title;
 mod wire;
 
 pub(crate) use convert::convert;
-pub(crate) use create::{create_workspace, new_options, new_terminal, start_chat};
+pub(crate) use create::{
+    SourceError, create_workspace, new_options, new_sources, new_terminal, start_chat,
+};
 pub(crate) use project::create_project;
 pub(crate) use search::search;
 pub(crate) use summarize::summarize;
@@ -108,6 +112,7 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
         waiting: seen.needing.len(),
     });
     home.preview_terminals(&state.previews.current());
+    home.list_browsers(&state.browser_tabs.borrow(), &layout.boot);
     home.github = Some(state.github.enabled());
     home.github_hosts = github::lent_hosts(state, device);
     home

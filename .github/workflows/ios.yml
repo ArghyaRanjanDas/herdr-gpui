@@ -19,6 +19,9 @@ on:
       - 'crates/sheprd-fleet-ffi/**'
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
       - 'crates/sheprd-remote-control/src/control/fleet/**'
+      # The relay's Swift client the app links, and the vectors it checks.
+      - 'crates/sheprd-relay/swift/**'
+      - 'crates/sheprd-relay/vectors/**'
       - 'Cargo.lock'
       - '.github/workflows/ios.yml'
   pull_request:
@@ -36,6 +39,9 @@ on:
       - 'crates/sheprd-fleet-ffi/**'
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
       - 'crates/sheprd-remote-control/src/control/fleet/**'
+      # The relay's Swift client the app links, and the vectors it checks.
+      - 'crates/sheprd-relay/swift/**'
+      - 'crates/sheprd-relay/vectors/**'
       - 'Cargo.lock'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
@@ -56,7 +62,9 @@ jobs:
     # GitHub's Xcode 27 image (macOS 27, arm64): macos-26 tops out at the
     # iOS 26 SDK, which App Store Connect stops accepting in April 2027.
     runs-on: xcode-27
-    timeout-minutes: 30
+    # The job takes 24 to 29 minutes, and the MoonLive audit alone 5 to 8,
+    # so 30 cancelled runs that were passing.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -79,6 +87,8 @@ jobs:
         run: |
           command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
           sh ios/tools/build-fleet-ffi.sh
+      - name: Relay client tests (vectors shared with the relay's Rust tests)
+        run: cd crates/sheprd-relay/swift && swift test
       - name: Swift package tests (fixtures shared with the daemon's Rust tests)
         run: cd ios/SheprdRemoteCore && swift test
       - name: Unsigned simulator build of the app and its extensions
@@ -96,6 +106,8 @@ jobs:
           xcodebuild -project SheprdRemote.xcodeproj -scheme SheprdRemote \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: The store app carries no live editing (MoonLive)
+        run: sh ios/tools/luau_store_audit.sh
 
   testflight:
     name: TestFlight upload

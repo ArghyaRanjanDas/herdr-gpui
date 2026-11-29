@@ -25,9 +25,25 @@ use crate::{
 use gpui::App;
 use sheprd_client::protocol::ClientShellSnapshot;
 
-pub(super) fn serve(call: Call<WorkOp>, incoming: socket::Incoming, _: &mut Watches, cx: &mut App) {
+pub(super) fn serve(
+    call: Call<WorkOp>,
+    incoming: socket::Incoming,
+    watches: &mut Watches,
+    cx: &mut App,
+) {
     let Call { caller, op } = call;
+    if let WorkOp::Tabs {} = op {
+        incoming.respond(super::tabs::finished::list_local_workspace(
+            &caller, false, cx,
+        ));
+        return;
+    }
+    if let WorkOp::CloseFinishedTabs { ids, dry_run } = op {
+        super::tabs::finished::close_finished_local(caller, ids, dry_run, incoming, watches, cx);
+        return;
+    }
     let response = match op {
+        WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
         WorkOp::KeptCreate { branch } => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(view, &caller, worktrees::Dialog::Create(branch), window, cx)

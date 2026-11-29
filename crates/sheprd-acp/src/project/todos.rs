@@ -9,9 +9,6 @@ use serde_json::Value;
 /// The most steps of one plan kept; the rail lists far fewer.
 pub(crate) const MAX_PLAN: usize = 256;
 
-/// OpenCode's and Copilot's to-do tools.
-const TOOLS: [&str; 2] = ["todowrite", "update_todo"];
-
 /// Whether a call keeps the to-do list, and so can go without a card. A call
 /// hidden by mistake is one the user never sees, and a title is free text:
 /// Copilot's comes from a `description` the model writes. So a title counts
@@ -22,20 +19,34 @@ pub(super) fn is_tool(
     kind: wire::ToolKind,
     input: Option<&Value>,
 ) -> bool {
-    let known = |shown: &str| TOOLS.iter().any(|tool| shown.eq_ignore_ascii_case(tool));
-    let listed = input.is_some_and(|input| input.get("todos").is_some());
+    let tool = name.unwrap_or(title);
+    let key = if ["todowrite", "update_todo", "write_todos", "SetTodoList"]
+        .iter()
+        .any(|known| tool.eq_ignore_ascii_case(known))
+    {
+        "todos"
+    } else if tool == "update_steps" {
+        "steps"
+    } else if tool == "update_plan" {
+        "plan"
+    } else {
+        return false;
+    };
     list_kind(kind)
-        && match name {
-            Some(name) => known(name) && (listed || unwritten(input)),
-            None => known(title) && listed,
-        }
+        && (input.is_some_and(|input| input.get(key).is_some())
+            || (name.is_some() && unwritten(input)))
 }
 
 /// Whether an update leaves a hidden call a to-do call. One that says it does
 /// something else goes back to showing as a card.
 pub(super) fn stays_tool(kind: Option<wire::ToolKind>, input: Option<&Value>) -> bool {
     kind.is_none_or(list_kind)
-        && (unwritten(input) || input.is_some_and(|input| input.get("todos").is_some()))
+        && (unwritten(input)
+            || input.is_some_and(|input| {
+                ["todos", "steps", "plan"]
+                    .iter()
+                    .any(|key| input.get(*key).is_some())
+            }))
 }
 
 /// The kinds OpenCode and Copilot give their to-do tools, which neither run
@@ -53,8 +64,14 @@ fn unwritten(input: Option<&Value>) -> bool {
 /// checklist. `None` when the input holds no list, as OpenCode's does while
 /// the call is still being written; an empty list is one that was cleared.
 pub(crate) fn plan(input: &Value) -> Option<wire::Plan> {
+    if let Some(steps) = input.get("steps").and_then(Value::as_array) {
+        return Some(listed(steps, &["title"]));
+    }
+    if let Some(steps) = input.get("plan").and_then(Value::as_array) {
+        return Some(listed(steps, &["step"]));
+    }
     match input.get("todos")? {
-        Value::Array(todos) => Some(listed(todos)),
+        Value::Array(todos) => Some(listed(todos, &["content", "text", "title"])),
         Value::String(text) => Some(checklist(text)),
         _ => None,
     }
@@ -76,7 +93,7 @@ pub(crate) fn step(content: &str, status: wire::PlanEntryStatus) -> wire::PlanEn
 }
 
 /// ACP's plan has no cancelled step, and one no longer planned is not shown.
-fn listed(todos: &[Value]) -> wire::Plan {
+fn listed(todos: &[Value], fields: &[&str]) -> wire::Plan {
     let entries = todos
         .iter()
         .filter_map(|todo| {
@@ -84,8 +101,12 @@ fn listed(todos: &[Value]) -> wire::Plan {
             if name == Some("cancelled") {
                 return None;
             }
-            let status = name.and_then(status);
-            let content = todo.get("content")?.as_str()?;
+            let status = if name == Some("done") {
+                Some(wire::PlanEntryStatus::Completed)
+            } else {
+                name.and_then(status)
+            };
+            let content = fields.iter().find_map(|key| todo.get(*key)?.as_str())?;
             Some(step(
                 content,
                 status.unwrap_or(wire::PlanEntryStatus::Pending),

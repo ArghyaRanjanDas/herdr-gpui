@@ -4,14 +4,30 @@ use crate::control::{AddressDetails, AddressKind};
 use std::{collections::BTreeMap, net::IpAddr};
 
 pub(super) fn current(origins: &mut [String]) -> BTreeMap<String, AddressDetails> {
-    let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
-    let details = describe(
-        origins,
-        &interfaces
-            .iter()
-            .map(|interface| (interface.name.as_str(), interface.ip()))
-            .collect::<Vec<_>>(),
-    );
+    let interfaces = system_interfaces();
+    let pairs: Vec<(&str, IpAddr)> = interfaces
+        .iter()
+        .map(|(name, ip)| (name.as_str(), *ip))
+        .collect();
+    with_interfaces(origins, &pairs)
+}
+
+pub(super) fn system_interfaces() -> Vec<(String, IpAddr)> {
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|interface| {
+            let ip = interface.ip();
+            (interface.name, ip)
+        })
+        .collect()
+}
+
+pub(super) fn with_interfaces(
+    origins: &mut [String],
+    interfaces: &[(&str, IpAddr)],
+) -> BTreeMap<String, AddressDetails> {
+    let details = describe(origins, interfaces);
     rank(origins, &details);
     details
 }

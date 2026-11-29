@@ -3,6 +3,7 @@
 mod decorations;
 mod details;
 mod navigation;
+mod origin;
 mod status;
 mod tabs;
 
@@ -394,6 +395,7 @@ impl SheprdWindow {
             .row()
             .flex_none()
             .items_center()
+            .children(self.render_origin_button(window, cx))
             .children(self.render_git_button(window, cx))
             .children(self.remote_indicator(cx))
             .child(

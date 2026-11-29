@@ -218,8 +218,14 @@ mod process {
             Ok(Server::from_version(COMMIT).unwrap())
         });
 
-        until("the port check", || failure(&supervisor).is_some());
-        let error = failure(&supervisor).unwrap();
+        // It keeps checking, so the status goes back to starting between
+        // checks: keep the failure seen rather than read it again.
+        let mut seen = None;
+        until("the port check", || {
+            seen = failure(&supervisor);
+            seen.is_some()
+        });
+        let error = seen.unwrap();
         assert!(
             matches!(&*error, crate::Error::Code(Error::PortTaken { port: taken }) if *taken == port.get()),
             "{error:?}"

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use sheprd_chat_protocol::{
-    Agent, Entry, EntryId, EntryKind,
+    Agent, Entry, EntryId, EntryKind, Guest,
     handoff::{self, Handoff, Scope},
     thread::file::Trimmed,
 };
@@ -38,6 +38,8 @@ pub(super) struct Thread {
     /// The conversation's first prompt, kept for handoffs once the
     /// transcript drops its oldest entries.
     first_prompt: Option<String>,
+    /// The guest who wrote the first prompt, if the person did not.
+    first_guest: Option<Guest>,
     /// The text sent ahead of the next prompt, for the agent that took over.
     handoff: Option<String>,
     /// The handoff the turn under way carried, until the agent answers: one
@@ -52,38 +54,70 @@ pub(super) struct Thread {
     /// A resumed session replays its own history, which the transcript
     /// already shows: its updates are ignored until it opens.
     replaying: bool,
+    /// Whether a loaded session brought conversation history (even if no user
+    /// entry survived truncation).
+    resumed_history: bool,
     /// What the current agent knows of the conversation while its handoff
     /// has not reached it yet; `None` once a turn carrying it was taken (or
     /// for the chat's first agent), when it has seen the whole transcript.
     undelivered: Option<Joining>,
 }
 
+fn first_user_prompt(entries: &[Entry]) -> Option<(String, Option<Guest>)> {
+    entries.iter().find_map(|entry| match &entry.kind {
+        EntryKind::User { text, guest, .. } => Some((text.clone(), guest.clone())),
+        _ => None,
+    })
+}
+
+fn has_conversation(entries: &[Entry]) -> bool {
+    entries
+        .iter()
+        .any(|entry| matches!(entry.kind, EntryKind::User { .. } | EntryKind::Agent { .. }))
+}
+
 impl Thread {
     /// The thread of a chat started with `agent`, continuing the
     /// conversation `entries` already show, if any.
     pub(super) fn new(agent: Option<Agent>, entries: &[Entry]) -> Self {
-        let first_prompt = entries.iter().find_map(|entry| match &entry.kind {
-            EntryKind::User { text, .. } => Some(text.clone()),
-            _ => None,
-        });
-        Self {
-            first_prompt,
+        let mut thread = Self {
             held: agent.into_iter().collect(),
             ..Self::default()
+        };
+        thread.seed(entries);
+        thread
+    }
+
+    /// Seeds the thread from history loaded into the transcript after
+    /// construction, such as ACP `session/load` replay or checkpoint restore.
+    pub(super) fn seed(&mut self, entries: &[Entry]) {
+        if self.first_prompt.is_none()
+            && let Some((text, guest)) = first_user_prompt(entries)
+        {
+            self.first_prompt = Some(text);
+            self.first_guest = guest;
+        }
+        if has_conversation(entries) {
+            self.resumed_history = true;
         }
     }
 
-    /// Whether a prompt has reached an agent: only then is there a
-    /// conversation to hand over.
+    pub(super) fn first_prompt(&self) -> Option<&str> {
+        self.first_prompt.as_deref()
+    }
+
+    /// Whether a prompt has reached an agent or a loaded session brought
+    /// conversation history: only then is there a conversation to hand over.
     pub(super) fn started(&self) -> bool {
-        self.first_prompt.is_some()
+        self.first_prompt.is_some() || self.resumed_history
     }
 
     /// A prompt carrying `handoff` went to the agent.
-    pub(super) fn prompted(&mut self, shown: &str, handoff: Option<String>) {
+    pub(super) fn prompted(&mut self, shown: &str, guest: Option<&Guest>, handoff: Option<String>) {
         self.in_flight = handoff;
         if self.first_prompt.is_none() {
             self.first_prompt = Some(shown.to_owned());
+            self.first_guest = guest.cloned();
         }
     }
 
@@ -185,6 +219,7 @@ impl Thread {
                 entries,
                 Scope::Full {
                     first_prompt: self.first_prompt.as_deref(),
+                    first_guest: self.first_guest.as_ref(),
                 },
                 &others,
                 handoff::BUDGET,

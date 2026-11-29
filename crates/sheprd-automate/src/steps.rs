@@ -3,13 +3,14 @@
 //! step with the reason at the end of its log.
 
 use crate::{
+    agents::{self, IssueAgentsStep, LaunchAgent, PrAgentsStep},
     drive::Drive,
     fingerprint::WorktreeScripts,
-    herdr_core::{AgentStart, HerdrCore},
+    herdr_core::HerdrCore,
     paths::{Paths, private_dir, private_file},
     process::{self, Job},
     runner::Reservation,
-    store::{AgentRow, Store},
+    store::Store,
 };
 use sheprd_automation::{Resolved, Step};
 use sheprd_core_client::agent::Until;
@@ -25,6 +26,14 @@ use std::{
 /// Why a step failed before or instead of running its command.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("agent in pane {pane} is busy; skipped because idle_only is set")]
+    AgentBusy { pane: String },
+    #[error("budget cap reached: {0}")]
+    Budget(String),
+    #[error(transparent)]
+    Chat(#[from] crate::chat::Error),
+    #[error("prompt delivery thread panicked for issue #{issue}")]
+    DeliveryPanicked { issue: u64 },
     #[error("the checkout has uncommitted changes; the step does not stash or reset")]
     Dirty,
     #[error("git {command}: {stderr}")]
@@ -32,6 +41,8 @@ pub enum Error {
         command: &'static str,
         stderr: String,
     },
+    #[error(transparent)]
+    GitHub(#[from] crate::github::Error),
     #[error(transparent)]
     Herdr(#[from] crate::herdr::Error),
     #[error(transparent)]
@@ -55,11 +66,12 @@ pub enum Error {
 }
 
 /// Where and for whom a step runs.
-#[derive(Clone, Copy)]
 pub struct StepContext<'a> {
     pub paths: &'a Paths,
     pub store: &'a Store,
     pub drive: &'a Drive,
+    /// Optional explicit `gh` binary path (from host settings or tests).
+    pub gh: Option<&'a Path>,
     pub run: i64,
     pub script_path: &'a str,
     pub script_name: &'a str,
@@ -71,6 +83,9 @@ pub struct StepContext<'a> {
     /// The host slot the runner reserved for an agent step, released once
     /// the agent is recorded and counts itself.
     pub reserved: &'a Cell<Option<Reservation>>,
+    /// Reserves an additional agent slot (checking script & host caps) for
+    /// multi-agent steps such as `issue_agents`.
+    pub reserve_agent: &'a dyn Fn() -> Result<Reservation, String>,
     pub now: fn() -> i64,
 }
 
@@ -99,8 +114,19 @@ pub fn execute(
     let deadline = Instant::now() + timeout;
     let drive = context.drive.bounded(context.stop.clone(), deadline);
     let context = &StepContext {
+        paths: context.paths,
+        store: context.store,
         drive: &drive,
-        ..*context
+        gh: context.gh,
+        run: context.run,
+        script_path: context.script_path,
+        script_name: context.script_name,
+        repo: context.repo,
+        worktree: context.worktree,
+        stop: context.stop,
+        reserved: context.reserved,
+        reserve_agent: context.reserve_agent,
+        now: context.now,
     };
     let until = Until {
         deadline,
@@ -113,19 +139,90 @@ pub fn execute(
         Step::Worktree { name, base } => worktree(context, name, base.as_deref(), until),
         Step::Agent {
             harness,
+            mode,
             prompt,
+            follow_ups,
             worktree,
             base,
             wait,
-        } => agent(
+        } => agents::execute_agent(
             context,
             &log,
-            &Agent {
+            &LaunchAgent {
                 position,
                 harness,
+                mode: *mode,
                 prompt,
+                follow_ups,
                 worktree: worktree.as_deref(),
                 base: base.as_deref(),
+                wait: wait.then_some(timeout),
+            },
+            until,
+        ),
+        Step::PromptAgent {
+            target,
+            prompt,
+            idle_only,
+            wait,
+        } => agents::execute_prompt_agent(
+            context,
+            &log,
+            position,
+            target,
+            prompt,
+            *idle_only,
+            wait.then_some(timeout),
+            until,
+        ),
+        Step::PrAgents {
+            when,
+            prompt,
+            limit,
+            idle_only,
+            once_per,
+            wait,
+        } => agents::execute_pr_agents(
+            context,
+            &log,
+            &PrAgentsStep {
+                position,
+                when: *when,
+                prompt,
+                limit: *limit,
+                idle_only: *idle_only,
+                once_per: *once_per,
+                wait: wait.then_some(timeout),
+            },
+            until,
+        ),
+        Step::IssueAgents {
+            harness,
+            mode,
+            prompt,
+            follow_ups,
+            base,
+            sort,
+            labels,
+            exclude_labels,
+            limit,
+            once_per,
+            wait,
+        } => agents::execute_issue_agents(
+            context,
+            &log,
+            &IssueAgentsStep {
+                position,
+                harness,
+                mode: *mode,
+                prompt,
+                follow_ups,
+                base: base.as_deref(),
+                sort: *sort,
+                labels,
+                exclude_labels,
+                limit: *limit,
+                once_per: *once_per,
                 wait: wait.then_some(timeout),
             },
             until,
@@ -156,7 +253,7 @@ pub fn execute(
 }
 
 /// Appends a line to a step's log, best effort.
-fn note(log: &Path, line: &str) {
+pub(crate) fn note(log: &Path, line: &str) {
     if let Some(parent) = log.parent() {
         let _ = private_dir(parent);
     }
@@ -165,7 +262,7 @@ fn note(log: &Path, line: &str) {
     }
 }
 
-type Outcome = Result<StepResult, Error>;
+pub(crate) type Outcome = Result<StepResult, Error>;
 
 fn repo<'a>(context: &StepContext<'a>) -> Result<&'a Path, Error> {
     context.repo.ok_or(Error::NoRepository)
@@ -345,103 +442,6 @@ fn worktree(
         log_tail: format!("created worktree {path} on {name}"),
         worktree: Some(path),
         pane,
-        ..StepResult::default()
-    })
-}
-
-/// An agent step as the plan resolved it.
-struct Agent<'a> {
-    position: u32,
-    harness: &'a str,
-    prompt: &'a str,
-    worktree: Option<&'a str>,
-    base: Option<&'a str>,
-    wait: Option<Duration>,
-}
-
-/// Starts the agent in a new worktree, records it so it counts and is
-/// sampled, then sends the prompt.
-fn agent(context: &StepContext<'_>, log: &Path, step: &Agent<'_>, until: Until<'_>) -> Outcome {
-    let repo = repo(context)?;
-    let branch = step.worktree.map(str::to_owned).unwrap_or_else(|| {
-        format!(
-            "automate/{}-{}-{}",
-            context.script_name, context.run, step.position
-        )
-    });
-    let label = format!("{}-{}", context.script_name, context.run);
-    let (pane, cwd) = match context.drive {
-        Drive::Herdr(herdr) => {
-            herdr.ensure_server()?;
-            let created = herdr.create_worktree(repo, &branch, step.base)?;
-            herdr.start_agent(&label, step.harness, &created.pane)?;
-            (created.pane, created.path)
-        }
-        Drive::HerdrCore(core) => {
-            let started = core.start_agent(
-                &AgentStart {
-                    repo,
-                    branch: &branch,
-                    base: step.base,
-                    harness: step.harness,
-                    label: &label,
-                },
-                until,
-            )?;
-            (
-                started.terminal,
-                started.checkout.to_string_lossy().into_owned(),
-            )
-        }
-    };
-    let row = AgentRow {
-        run: context.run,
-        position: step.position,
-        path: context.script_path.to_owned(),
-        harness: step.harness.to_owned(),
-        pane: pane.clone(),
-        cwd: cwd.clone(),
-        started_at: (context.now)(),
-        terminals: context.drive.terminals(),
-        ..AgentRow::default()
-    };
-    context.store.add_agent(&row)?;
-    drop(context.reserved.take());
-    let prompted = match context.drive {
-        Drive::Herdr(herdr) => herdr
-            .prompt(&pane, step.prompt, step.wait)
-            .map_err(Error::from),
-        Drive::HerdrCore(core) => core
-            .prompt(&pane, step.prompt, step.wait.is_some(), until)
-            .map_err(Error::from),
-    };
-    if let Err(error) = prompted {
-        // The agent runs, so its step keeps its pane: the run's page can
-        // still open it, such as to answer the dialog that held the prompt.
-        let reason = error.to_string();
-        note(log, &reason);
-        return Ok(StepResult {
-            log_tail: process::tail(log, process::TAIL_BYTES)
-                .map(|(text, _)| text)
-                .unwrap_or(reason),
-            worktree: Some(cwd),
-            pane: Some(pane.clone()),
-            run_id: Some(pane),
-            ..StepResult::default()
-        });
-    }
-    let waited = if step.wait.is_some() {
-        ", and it finished"
-    } else {
-        ""
-    };
-    let harness = step.harness;
-    Ok(StepResult {
-        ok: true,
-        log_tail: format!("started {harness} in pane {pane} at {cwd} and sent the prompt{waited}"),
-        worktree: Some(cwd),
-        pane: Some(pane.clone()),
-        run_id: Some(pane),
         ..StepResult::default()
     })
 }

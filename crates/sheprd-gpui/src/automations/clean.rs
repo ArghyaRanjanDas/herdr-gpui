@@ -61,6 +61,11 @@ pub(crate) fn status(status: Status) -> Status {
     Status {
         version: line(&status.version, SHORT),
         daemon,
+        repos: status
+            .repos
+            .into_iter()
+            .map(|repo| line(&repo, PATH))
+            .collect(),
         scripts: status.scripts.into_iter().map(script).collect(),
         runs: status.runs.into_iter().map(run).collect(),
         ..status

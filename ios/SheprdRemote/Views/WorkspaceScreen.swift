@@ -122,8 +122,22 @@ struct WorkspaceScreen: View {
                         .closeSwipe(item.closeTarget, closing: $closing)
                     }
                 }
+                ForEach(workspace.browserTabs) { browser in
+                    if browser.served {
+                        RouteLink(.browser(BrowserKey(device: key.device, tab: browser.tab), title: browser.title)) {
+                            WorkspaceRowLabel(showsDisclosure: opener == nil) { BrowserRowLabel(browser: browser) }
+                        }
+                    } else if let url = browser.publicURL {
+                        // Opened as any link here is, where Settings says.
+                        Link(destination: url) {
+                            WorkspaceRowLabel { BrowserRowLabel(browser: browser) }
+                        }.tint(.primary)
+                    } else {
+                        BrowserRowLabel(browser: browser)
+                    }
+                }
             } header: {
-                let count = chats.count + terminals.count
+                let count = chats.count + terminals.count + workspace.browserTabs.count
                 Text(count == 1 ? "1 tab" : "\(count) tabs")
                     .contentTransition(.numericText(value: Double(count)))
             }
@@ -134,7 +148,7 @@ struct WorkspaceScreen: View {
         }
         // Tabs the computer opens or closes slide in and out, and the
         // count rolls, rather than the rows jumping into place.
-        .animation(reduceMotion ? nil : .snappy, value: chats.map(\.id) + terminals.map(\.id))
+        .animation(reduceMotion ? nil : .snappy, value: chats.map(\.id) + terminals.map(\.id) + workspace.browserTabs.map { "browser \($0.tab)" })
         // The iPad shows this screen in a sheet, which the app's own link
         // browsing cannot open over.
         .browsesLinks(othersToSystem: true)

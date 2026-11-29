@@ -56,7 +56,7 @@ fn three_background_children_outlive_parent_turn_and_finish_independently() {
         }),
     );
     assert_eq!(t.activities.len(), 3);
-    assert!(p.direct_turn_ended(&t, 20).is_empty());
+    assert!(p.direct_turn_ended(&t, 20, false).is_empty());
     assert!(t.activities.iter().all(|a| a.is_running()));
     status(&mut p, &mut t, "b", "completed", 30);
     send(
@@ -109,7 +109,7 @@ fn concurrent_children_use_session_identity_even_for_identical_tool_ids() {
             2,
         );
     }
-    assert!(p.direct_turn_ended(&t, 3).is_empty());
+    assert!(p.direct_turn_ended(&t, 3, false).is_empty());
     status(&mut p, &mut t, "a", "completed", 4);
     send(
         &mut p,

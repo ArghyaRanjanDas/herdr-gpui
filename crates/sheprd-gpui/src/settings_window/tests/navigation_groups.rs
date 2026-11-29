@@ -1,4 +1,5 @@
-//! The section list shows each section under its group, above a search box.
+//! The macOS-style sidebar lists every consolidated pane below the search box
+//! and scope filter pills, with valid icons for every pane and section.
 use super::*;
 use gpui::{px, size};
 
@@ -8,7 +9,7 @@ fn leak(name: String) -> &'static str {
 }
 
 #[gpui::test]
-fn navigation_lists_every_section_under_its_group(cx: &mut TestAppContext) {
+fn navigation_lists_every_pane_below_search_and_filters(cx: &mut TestAppContext) {
     let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let weak = cx.update(|cx| main.update(cx, |_, _, cx| cx.weak_entity()).unwrap());
     let (_view, cx) = cx.add_window_view(|window, cx| {
@@ -19,30 +20,15 @@ fn navigation_lists_every_section_under_its_group(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1200.), px(900.)));
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     let search = cx.debug_bounds("settings-nav-search").unwrap();
-    let mut last_bottom = search.bottom();
-    for section in Section::ALL.iter().filter(|s| s.group().is_none()) {
+    let filters = cx.debug_bounds("settings-search-filters").unwrap();
+    assert!(filters.top() >= search.bottom());
+    let mut last_bottom = filters.bottom();
+    for &pane in Pane::ALL {
         let row = cx
-            .debug_bounds(leak(section.selector()))
-            .unwrap_or_else(|| panic!("missing section {section:?}"));
-        assert!(row.top() >= last_bottom, "{section:?} above every group");
+            .debug_bounds(leak(pane.selector()))
+            .unwrap_or_else(|| panic!("missing pane {pane:?}"));
+        assert!(row.top() >= last_bottom, "{pane:?} below the previous row");
         last_bottom = row.bottom();
-    }
-    for group in Group::ALL {
-        let label = cx
-            .debug_bounds(leak(format!("settings-group-{}", group.slug())))
-            .unwrap_or_else(|| panic!("missing group {group:?}"));
-        assert!(
-            label.top() >= last_bottom,
-            "{group:?} below the previous row"
-        );
-        last_bottom = label.bottom();
-        for section in Section::ALL.iter().filter(|s| s.group() == Some(group)) {
-            let row = cx
-                .debug_bounds(leak(section.selector()))
-                .unwrap_or_else(|| panic!("missing section {section:?}"));
-            assert!(row.top() >= last_bottom, "{section:?} under {group:?}");
-            last_bottom = row.bottom();
-        }
     }
     assert!(
         cx.debug_bounds("settings-footer-save").is_none(),
@@ -53,6 +39,14 @@ fn navigation_lists_every_section_under_its_group(cx: &mut TestAppContext) {
 #[test]
 fn every_section_icon_loads_through_the_registry() {
     use gpui::AssetSource;
+    for pane in Pane::ALL {
+        let loaded = crate::icons::Icons.load(pane.icon());
+        assert!(
+            matches!(loaded, Ok(Some(_))),
+            "{pane:?} icon {} is not in the registry",
+            pane.icon()
+        );
+    }
     for section in Section::ALL {
         let loaded = crate::icons::Icons.load(section.icon());
         assert!(

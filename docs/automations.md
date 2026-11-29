@@ -90,12 +90,19 @@ print in the plan, so they are approved with it.
 
 | Step | Does |
 | --- | --- |
-| `agent { harness, prompt, worktree?, base?, wait? }` | Start an agent in a new worktree and send it the prompt |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree and send its prompt(s) |
+| `issue_agents { harness, mode?, prompt\|prompts, follow_ups?, base?, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open GitHub issues, sort them (default `importance`), skip already-handled issues, and start new workspaces/worktrees with native chats or terminal agents |
 | `notify("text")` | Post a notification |
+| `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open GitHub PRs that have an opened agent tab and prompt matching idle agents (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, or `any`) |
+| `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent pane, herdr-core terminal, or native chat |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if it is dirty or has diverged |
 | `run("setup")`, `run("run")` | Run the setup or run script from `.herdr/worktree.toml` |
 | `sh("command")` | Run a shell command; the plan marks it as an arbitrary command |
 | `worktree { name, base? }` | Create a worktree |
+
+`pr_agents` expands `{pr_number}`, `{pr_title}`, `{pr_url}`, `{pr_branch}`, `{pr_head_sha}`, `{failed_checks}`, and `{greptile_score}` per matched PR, and deduplicates across runs by `once_per = "commit" | "review" | "none"`. `issue_agents` expands `{issue_number}`, `{issue_title}`, `{issue_body}`, `{issue_url}`, and `{issue_labels}` per selected issue, ranks by `sort = "importance" | "newest" | "oldest" | "most_commented"`, and chains multiple turns when `prompts = { ... }` (or `follow_ups`) is given. Both enforce `agents_per_run`, host `max_agents`, and daily token caps.
+
+Built-in sample scripts can be browsed and installed from the **Samples** tab in Sheprd's Automations section, or via `sheprd-automate samples` and `sheprd-automate install-sample ID --repo PATH`. Every installed sample still requires explicit approval before it runs.
 
 Branch and worktree names (`pull`, `worktree`, `agent`'s `worktree` and
 `base`) take letters, digits, `. _ / -` and the `{date}` token, with git's
@@ -217,6 +224,7 @@ max_tokens_per_day = 10000000 # every script together
 # herdr = "/path/to/herdr"    # when not on PATH
 # herdr_session = "work"      # a Herdr session other than the default
 # herdr_core = "/path/to/herdr-core" # started when no core runs, if not on PATH
+# gh = "/path/to/gh"          # GitHub CLI for pr_agents/issue_agents, if not on PATH
 ```
 
 ### Herdr 1 or Herdr 2

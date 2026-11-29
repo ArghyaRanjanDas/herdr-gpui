@@ -7,7 +7,7 @@ fn a_prompt_applied_before_its_reply_is_lost_is_never_cleaned_up_or_replayed() {
     let script = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/core-calls"
 case "$1" in
-run) echo '{"address":"t9"}' ;;
+connect) cat >/dev/null; echo '{"id":1,"result":{"address":"t9"}}' ;;
 wait) echo '{"ended":true,"exit_code":null,"reason":"status","status":"idle","turn":0}' ;;
 send) case "$*" in *'Fix the icons'*) printf applied > "$HOME/prompt-applied"; exit 75;; *) echo '{}';; esac ;;
 *) echo '{}' ;;

@@ -36,6 +36,7 @@ impl SheprdWindow {
                 .child(match self.automations.mode {
                     Mode::Hosts => self.automations_hosts(cx),
                     Mode::Timeline => self.automations_timeline(cx),
+                    Mode::Samples => self.automations_samples(cx),
                 })
                 .into_any_element(),
         };
@@ -108,7 +109,8 @@ impl SheprdWindow {
                     .rounded(px(corners::CONTROL))
                     .bg(rgb(theme.active))
                     .child(toggle(Mode::Hosts, cx))
-                    .child(toggle(Mode::Timeline, cx)),
+                    .child(toggle(Mode::Timeline, cx))
+                    .child(toggle(Mode::Samples, cx)),
             )
             .child(div().flex_1())
             .children(self.automations_meter())
@@ -277,9 +279,29 @@ impl SheprdWindow {
                     .py(px(6.))
                     .border_t_1()
                     .border_color(rgb(theme.active))
-                    .text_size(small)
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("automations-no-scripts")),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(small)
+                            .text_color(rgb(theme.muted))
+                            .child(fl!("automations-no-scripts")),
+                    )
+                    .child(
+                        self.automation_button(
+                            format!("automations-browse-samples-{index}"),
+                            "icons/plus.svg",
+                            fl!("automations-browse-samples"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.automations.mode = Mode::Samples;
+                            this.automations.opened = None;
+                            cx.notify();
+                        })),
+                    ),
             );
         }
         let now = format::now();

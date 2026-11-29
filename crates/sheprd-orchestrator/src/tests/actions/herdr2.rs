@@ -23,14 +23,25 @@ pub(super) fn fake_core(dir: &Path, status: &str) {
 import json, os, pathlib, sqlite3, sys
 home = pathlib.Path(os.environ['HOME'])
 args = sys.argv[1:]
+rpc = args == ['connect']
+if rpc:
+    request = json.load(sys.stdin)
+    params = request['params']
+    if request['method'] == 'terminal.run':
+        args = ['run', *params['argv']]
+    else:
+        assert request['method'] == 'terminal.list'
+        args = ['ls', '--all']
+def reply(result):
+    print(json.dumps({{'id': request['id'], 'jsonrpc':'2.0','result':result}} if rpc else result))
 with (home / 'core-calls').open('a') as log:
     log.write(' '.join(args) + '\n')
 inventory = home / 'core-inventory'
 if args[0] == 'run':
     if (home / 'reject-run').exists():
         sys.exit(1)
-    label = args[args.index('--label') + 1].split('=', 1)
-    terminal = {{'address':'t9', 'cwd': args[args.index('--cwd') + 1], 'argv': args[args.index('--') + 1:], 'labels': {{label[0]: label[1]}}, 'state': 'live', 'pid': 8}}
+    terminal = {{'address':'t9', 'cwd': params['cwd'], 'argv': params['argv'], 'labels': params['labels'], 'state': 'live', 'pid': 8}}
+    assert params['keep'] and params['no_parent']
     terminal['foreground'] = {{'argv': terminal['argv'], 'name': 'claude', 'cwd': terminal['cwd'], 'pid': 9}}
     inventory.write_text(json.dumps({{'terminals': [terminal]}}))
     failure = home / 'fail-receipt-write'
@@ -39,11 +50,12 @@ if args[0] == 'run':
             database.executescript("CREATE TRIGGER reject_receipt BEFORE UPDATE OF terminal ON herdr_sessions WHEN NEW.terminal IS NOT NULL BEGIN SELECT RAISE(FAIL, 'injected receipt write failure'); END;")
     if (home / 'lose-run-reply').exists():
         sys.exit(1)
-    print('{{"address":"t9"}}')
+    reply({{'address':'t9'}})
 elif args[0] == 'wait':
     print('{{"ended":true,"exit_code":null,"reason":"status","status":"{status}","turn":0}}')
 elif args[0] in ('ls', 'list'):
-    print(inventory.read_text() if inventory.exists() else '{{"terminals":[]}}')
+    source = home / 'listing' if (home / 'listing').exists() else inventory
+    reply(json.loads(source.read_text()) if source.exists() else {{'terminals':[]}})
 elif args[0] == 'kill':
     inventory.write_text('{{"terminals":[]}}')
     print('{{}}')
@@ -85,6 +97,8 @@ fn checkout(dir: &Path) -> PathBuf {
 fn a_herdr_2_dispatch_types_the_agent_into_a_core_shell_and_records_its_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(dir.path(), "");
+    let claude = dir.path().join("home/.local/bin/claude");
+    test_executable::write(&claude, "#!/bin/sh\nexit 0", 0o755).unwrap();
     fake_core(dir.path(), "idle");
     let request = Action::Dispatch(Box::new(herdr2_request()));
     let done = perform(&site, &request, &AtomicBool::new(false)).unwrap();
@@ -94,11 +108,17 @@ fn a_herdr_2_dispatch_types_the_agent_into_a_core_shell_and_records_its_terminal
     let checkout = checkout(dir.path());
     assert!(checkout.join(".git").exists());
     let core = core_calls(dir.path());
-    assert!(core[0].starts_with(&format!(
-        "run --bg --json --no-parent --keep --cwd {} --label sheprd.orchestrator.run=",
-        checkout.display()
-    )));
-    assert!(core[0].ends_with(" -- claude --model opus"));
+    assert_eq!(core[0], format!("run {} --model opus", claude.display()));
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("home/core-inventory")).unwrap())
+            .unwrap();
+    let recorded = &inventory["terminals"][0];
+    assert_eq!(recorded["cwd"], checkout.to_str().unwrap());
+    assert!(recorded["labels"]["sheprd.orchestrator.run"].is_string());
+    assert_eq!(
+        recorded["labels"]["sheprd.agent.program"],
+        claude.to_str().unwrap()
+    );
     assert_eq!(
         &core[1..],
         [
@@ -127,6 +147,8 @@ fn a_herdr_2_dispatch_types_the_agent_into_a_core_shell_and_records_its_terminal
 fn a_herdr_2_run_is_stopped_messaged_and_removed_through_its_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(dir.path(), "");
+    let claude = dir.path().join("home/.local/bin/claude");
+    test_executable::write(&claude, "#!/bin/sh\nexit 0", 0o755).unwrap();
     fake_core(dir.path(), "idle");
     let cancelled = AtomicBool::new(false);
     perform(
@@ -135,6 +157,7 @@ fn a_herdr_2_run_is_stopped_messaged_and_removed_through_its_terminal() {
         &cancelled,
     )
     .unwrap();
+    std::fs::rename(&claude, claude.with_file_name("previous-claude")).unwrap();
     let id = Store::open(&site.database)
         .unwrap()
         .runs()

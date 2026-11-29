@@ -15,6 +15,8 @@ layout = "bubbles"
 render_existing = true
 ```
 
+`[chat] auto_accept = true` opts into auto-accepting permission requests once per session when writable chats attach in this window (default off); later manual toggles win, and read-only observers are skipped.
+
 `render_existing` opts into discovery of running Codex and Claude sessions.
 It is disabled by default. The chat header cycles
 through **Timeline**, **Bubbles**, **Terminal**, **Document**, **Cards**,
@@ -468,13 +470,13 @@ following an existing CLI session can only show what that CLI saves to its log.
 
 When the agent hands a task to a sub-agent, leaves a command running in the
 background, or starts a monitor, the row above the composer says so after what
-the agent is doing, such as `Writing… 12s · 2 sub-agents · 1 background shell`.
+the agent is doing, such as `Writing… 12s · 2 sub-agents · 1 shell`.
 A background shell outlives the turn that started it, so once the agent is idle
-the row keeps saying what still runs (`1 background shell still running`) and
+the row keeps saying what still runs (`1 shell still running`) and
 clears when everything has ended.
 
 The rail beside the conversation lists each one under **Sub-agents**,
-**Shells**, or **Monitors**, running work first with how long it has run and
+**Shells**, **Monitors**, or **Tasks**, running work first with how long it has run and
 its latest step, and what ended folded under **N ended**. Click a row to go to
 its card. Hover a running row and its time becomes a Stop button, which ends
 that one piece of work at once, without asking, and leaves the turn running.
@@ -482,7 +484,7 @@ Only work the agent can really stop offers it: Claude's sub-agents, shells, and
 monitors once Claude has named them, and Codex's sub-agents. Codex offers no
 way to stop a command inside a thread, so its shells have no Stop, and Copilot's
 and OpenCode's sub-agents are listed without one, as ACP has no request for it.
-Gemini and Pi report none of this, so these sections stay away.
+All supported agents can populate **Shells** through ACP execution updates. Antigravity and Muse also report structured checklists for **Plan**. A Muse background shell stays in the rail across prompt turns until Muse sends its final tool status. Workflow calls appear under **Tasks**.
 
 OpenCode versions advertising child-session updates show both foreground and
 background sub-agents. Each gets a card linked from the rail, with its own

@@ -57,6 +57,18 @@ class CleanSelfHosted(unittest.TestCase):
         self.assertEqual((self.root / "tracked").read_text(), "kept\n")
         self.assertTrue(all(path.exists() for path in files.values()))
 
+    def test_job_finds_the_installed_toolchain_when_the_service_path_omits_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cargo_home = Path(temp) / "cargo"
+            rustup = cargo_home / "bin/rustup"
+            rustup.parent.mkdir(parents=True)
+            rustup.touch(mode=0o755)
+            job_path = Path(temp) / "github_path"
+            job_path.write_text("/existing/bin\n")
+            env = dict(os.environ, CARGO_HOME=str(cargo_home), GITHUB_PATH=str(job_path), PATH="/usr/bin:/bin")
+            subprocess.run(["bash", str(SCRIPT)], cwd=self.root, env=env, check=True)
+            self.assertEqual(job_path.read_text().splitlines(), ["/existing/bin", str(rustup.parent)])
+
     def test_incremental_caches_go_first(self):
         files = self.build()
         # 800 KB is over three quarters of 10 "GB" (750 KB); 500 KB is not.

@@ -117,13 +117,17 @@ fn a_child_sessions_words_stay_out_of_the_conversation() {
 fn a_sub_agent_never_reported_ended_ends_with_its_turn() {
     let (mut projector, mut transcript) = (Projector::default(), Transcript::default());
     apply(&mut projector, &mut transcript, copilot("t1"));
-    for change in projector.direct_turn_ended(&transcript, 2_000) {
+    for change in projector.direct_turn_ended(&transcript, 2_000, false) {
         transcript.apply(&change).unwrap();
     }
     let activity = transcript.activity("t1").unwrap();
     assert_eq!(activity.state, ActivityState::Killed);
     assert_eq!(activity.label, "Reply with OK", "it keeps its label");
-    assert!(projector.direct_turn_ended(&transcript, 3_000).is_empty());
+    assert!(
+        projector
+            .direct_turn_ended(&transcript, 3_000, false)
+            .is_empty()
+    );
 }
 
 #[test]

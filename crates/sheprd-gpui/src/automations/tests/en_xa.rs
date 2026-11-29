@@ -142,6 +142,22 @@ fn automations_show_only_messages_and_what_hosts_report() {
         section::draw(cx);
         assert_translated("timeline", &facts(recorder.take()), &data);
 
+        view.update(cx, |view, cx| {
+            view.automations.mode = super::super::Mode::Samples;
+            cx.notify();
+        });
+        section::draw(cx);
+        let mut sample_data = data.clone();
+        sample_data.push("repo".to_owned());
+        assert_translated("samples", &facts(recorder.take()), &sample_data);
+
+        view.update(cx, |view, cx| {
+            view.automations.mode = super::super::Mode::Hosts;
+            cx.notify();
+        });
+        section::draw(cx);
+        recorder.take();
+
         let path = "/repo/.herdr/automations/nightly.luau".to_owned();
         open(
             &view,

@@ -28,6 +28,7 @@ pub(crate) mod prompt;
 mod read;
 mod relay;
 mod render;
+mod shared_files;
 mod shortcuts;
 mod stream;
 mod tags;
@@ -38,7 +39,7 @@ mod update;
 mod uploads;
 mod workspace;
 
-pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent};
+pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
 pub(crate) use favorites::{Kept as Favorites, follow_boot as follow_favorite_boot};
 pub(crate) use fragments::folders;
 pub(crate) use indicators::{Indicators, Look};
@@ -66,7 +67,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use serde_json::json;
 use std::{
@@ -125,6 +126,9 @@ pub(crate) struct State {
     pub(crate) privacy: Privacy,
     pub(crate) pull_requests:
         tokio::sync::watch::Sender<Arc<crate::control::pull_requests::PullRequests>>,
+    /// The desktop's browser tabs, as Sheprd last sent them.
+    pub(crate) browser_tabs:
+        tokio::sync::watch::Sender<Arc<crate::control::browser_tabs::BrowserTabs>>,
     pub(crate) push: Option<Sender>,
     /// How the last APNs push of each kind went.
     pub(crate) pushes: crate::apns::Ledger,
@@ -239,6 +243,10 @@ pub(crate) fn router(state: Shared) -> Router {
             "/api/chat/{pane}/upload",
             post(api::upload).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
         )
+        .route(
+            "/api/agent/snapshot",
+            post(api::snapshot).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
+        )
         .route("/api/workspaces", post(api::create_workspace))
         .route("/api/workspaces/{workspace}/chats", post(api::start_chat))
         .route(
@@ -290,7 +298,20 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/v2/pair/voice", post(api::pair_voice))
         .route("/api/v2/github/token", get(crate::native::github::token))
+        .route("/api/v2/files/{key}", get(shared_files::download))
         .route("/api/v2/home", get(crate::native::get_home))
+        .route(
+            "/api/v2/browser/{tab}/page",
+            any(crate::native::browser_page::page),
+        )
+        .route(
+            "/api/v2/browser/{tab}/page/",
+            any(crate::native::browser_page::page),
+        )
+        .route(
+            "/api/v2/browser/{tab}/page/{*path}",
+            any(crate::native::browser_page::page),
+        )
         .route("/api/v2/hosts", get(hosts::list))
         .route(
             "/api/v2/hosts/relay",
@@ -301,6 +322,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/read", post(read::post))
         .route("/api/v2/live", get(crate::native::live))
         .route("/api/v2/new", get(crate::native::new_options))
+        .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))
         .route("/api/v2/search", get(crate::native::search))
         .route(
@@ -375,8 +397,18 @@ pub(crate) fn router(state: Shared) -> Router {
 /// computer's other origins.
 async fn security_headers(request: Request, next: Next) -> Response {
     let api = request.uri().path().starts_with("/api/") || request.uri().path().starts_with("/f/");
+    let page = is_browser_page(request.uri().path());
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+    // A desktop tab's page keeps its own policy: the phone shows it in a
+    // view of its own, under an origin of its own, never this app's.
+    if page {
+        headers.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
+        return response;
+    }
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
@@ -398,6 +430,17 @@ async fn security_headers(request: Request, next: Next) -> Response {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
+}
+
+/// Whether `path` is under a browser tab's served page.
+fn is_browser_page(path: &str) -> bool {
+    path.strip_prefix("/api/v2/browser/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(tab, rest)| {
+            !tab.is_empty()
+                && tab.bytes().all(|b| b.is_ascii_digit())
+                && (rest == "page" || rest.starts_with("page/"))
+        })
 }
 
 /// Whether `path` claims a pairing or asks how a claim stands: exactly
@@ -545,6 +588,8 @@ pub(crate) enum ApiError {
     Project(#[from] crate::native::project::Error),
     #[error(transparent)]
     Push(#[from] crate::push::Error),
+    #[error(transparent)]
+    Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
     #[error("sign in again")]
@@ -564,6 +609,7 @@ impl IntoResponse for ApiError {
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::Project(error) => error.status(),
+            Self::Source(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {

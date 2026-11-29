@@ -291,47 +291,103 @@ impl SettingsWindow {
         tabs
     }
 
+    fn cloud_feature_card(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let flags: Vec<_> = crate::config::Feature::ALL
+            .iter()
+            .copied()
+            .filter(|feature| feature.is_cloud())
+            .collect();
+        let total = flags.len();
+        let mut card = super::ui::card(theme);
+        for (index, feature) in flags.into_iter().enumerate() {
+            let on = self.config.features.enabled(feature);
+            let dot = if on {
+                theme.ink(theme.palette[2])
+            } else {
+                theme.muted
+            };
+            let mut row = self.feature_row(feature, cx).dot(dot);
+            if index + 1 == total {
+                row = row.last();
+            }
+            card = card.child(row);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(super::ui::section(
+                theme,
+                &fl!("settings-drill-cloud-providers"),
+                None,
+            ))
+            .child(card)
+    }
+
     pub(super) fn render_cloud_devices(&self, cx: &mut Context<Self>) -> Div {
-        let section = div()
+        let mut section = div()
             .relative()
             .debug_selector(|| "cloud-accounts".into())
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(14.))
             .min_w_0()
             .child(super::search::track_bounds("cloud-accounts".into()));
         if crate::cloud::enabled().is_empty() {
-            return section.child(self.control_note(fl!("settings-cloud-turned-off")));
+            section = section.child(self.control_note(fl!("settings-cloud-turned-off")));
+        } else {
+            let card = match self.cloud_tab {
+                #[cfg(feature = "azure")]
+                CloudProvider::Azure => self.render_azure_card(cx),
+                #[cfg(feature = "boat")]
+                CloudProvider::Boat => self.render_boat_card(cx),
+                #[cfg(feature = "boxd")]
+                CloudProvider::Boxd => self.render_boxd_card(cx),
+                #[cfg(feature = "coder")]
+                CloudProvider::Coder => self.render_coder_card(cx),
+                #[cfg(feature = "container")]
+                CloudProvider::Container => self.render_container_card(cx),
+                #[cfg(feature = "daytona")]
+                CloudProvider::Daytona => self.render_daytona_card(cx),
+                #[cfg(feature = "railway")]
+                CloudProvider::Railway => self.render_railway_card(cx),
+                #[cfg(feature = "opensandbox")]
+                CloudProvider::OpenSandbox => self.render_opensandbox_card(cx),
+                #[cfg(feature = "sprites")]
+                CloudProvider::Sprites => self.render_sprites_card(cx),
+            };
+            section = section
+                .when(crate::cloud::unavailable().is_some(), |section| {
+                    section.child(self.control_note(fl!("settings-cloud-unavailable")))
+                })
+                .child(self.render_cloud_setup(cx))
+                .when(crate::cloud::enabled().len() > 1, |section| {
+                    section.child(self.cloud_tabs(cx))
+                })
+                .child(card);
         }
-        let card = match self.cloud_tab {
-            #[cfg(feature = "azure")]
-            CloudProvider::Azure => self.render_azure_card(cx),
-            #[cfg(feature = "boat")]
-            CloudProvider::Boat => self.render_boat_card(cx),
-            #[cfg(feature = "boxd")]
-            CloudProvider::Boxd => self.render_boxd_card(cx),
-            #[cfg(feature = "coder")]
-            CloudProvider::Coder => self.render_coder_card(cx),
-            #[cfg(feature = "container")]
-            CloudProvider::Container => self.render_container_card(cx),
-            #[cfg(feature = "daytona")]
-            CloudProvider::Daytona => self.render_daytona_card(cx),
-            #[cfg(feature = "railway")]
-            CloudProvider::Railway => self.render_railway_card(cx),
-            #[cfg(feature = "opensandbox")]
-            CloudProvider::OpenSandbox => self.render_opensandbox_card(cx),
-            #[cfg(feature = "sprites")]
-            CloudProvider::Sprites => self.render_sprites_card(cx),
-        };
-        section
-            .when(crate::cloud::unavailable().is_some(), |section| {
-                section.child(self.control_note(fl!("settings-cloud-unavailable")))
-            })
-            .child(self.render_cloud_setup(cx))
-            .when(crate::cloud::enabled().len() > 1, |section| {
-                section.child(self.cloud_tabs(cx))
-            })
-            .child(card)
+        #[cfg(target_os = "macos")]
+        {
+            let theme = &self.theme;
+            section = section.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(super::ui::section(
+                        theme,
+                        &fl!("settings-drill-local-vms"),
+                        None,
+                    ))
+                    .child(super::ui::card(theme).child(self.drill_row(
+                        "cloud-drill-machines",
+                        super::Section::Machines,
+                        None,
+                        true,
+                        cx,
+                    ))),
+            );
+        }
+        section.child(self.cloud_feature_card(cx))
     }
 
     fn cloud_button(

@@ -126,7 +126,7 @@ impl SheprdWindow {
     }
 
     /// The sections' view, made if the window has none yet.
-    pub(super) fn sections_view(&mut self, cx: &mut Context<Self>) -> ViewId {
+    pub(crate) fn sections_view(&mut self, cx: &mut Context<Self>) -> ViewId {
         if let Some(id) = self
             .activity
             .section_view
@@ -264,6 +264,7 @@ impl SheprdWindow {
         }
         self.sync_activity_section(cx);
         self.prepare_activity_sections(cx);
+        self.poll_worktree_origins(cx);
         let views = self.orchestrator_views();
         // The bar's counts read what the views polled last tick.
         if self.activity.observe_sources(&views, cx) {
@@ -628,7 +629,7 @@ pub(super) fn scripts_run_on(target: &ConnectTarget) -> bool {
     sheprd_remote::teleport::Host::new(target).is_ok()
 }
 
-fn same_run_host(left: &ConnectTarget, right: &ConnectTarget) -> bool {
+pub(super) fn same_run_host(left: &ConnectTarget, right: &ConnectTarget) -> bool {
     match (
         sheprd_remote::teleport::Host::new(left),
         sheprd_remote::teleport::Host::new(right),

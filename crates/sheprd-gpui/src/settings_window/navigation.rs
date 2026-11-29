@@ -1,7 +1,7 @@
-//! The section list and the footer: grouped sections under a search box, and
-//! the save status line.
+//! The macOS-style sidebar (search box, scope filter pills, 10 squircle panes),
+//! top breadcrumb/history bar, and bottom save status footer.
 // i18n: migrated
-use super::*;
+use super::{search::Filter, *};
 
 pub(super) const NAVIGATION_PADDING: f32 = 12.;
 
@@ -9,6 +9,24 @@ impl SettingsWindow {
     pub(super) fn navigation(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         use crate::panel_resize::{PanelDrag, Side, handle};
         let theme = &self.theme;
+        let mut items: Vec<AnyElement> = Vec::new();
+        let mut prev_cluster = None;
+        for (index, &pane) in Pane::ALL.iter().enumerate() {
+            if let Some(prev) = prev_cluster
+                && prev != pane.cluster()
+            {
+                items.push(
+                    div()
+                        .h(px(1.))
+                        .mx(px(8.))
+                        .my(px(4.))
+                        .bg(rgb(theme.active))
+                        .into_any_element(),
+                );
+            }
+            items.push(self.navigation_row(index, pane, cx).into_any_element());
+            prev_cluster = Some(pane.cluster());
+        }
         div()
             .id("settings-navigation")
             .role(Role::Navigation)
@@ -33,23 +51,22 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .p(px(NAVIGATION_PADDING))
-            .gap(px(2.))
+            .gap(px(4.))
             .bg(rgb(mix(theme.surface, theme.background, 25)))
             .border_e(px(1.))
             .border_color(rgb(theme.active))
             .child(
                 div()
                     .debug_selector(|| "settings-nav-search".into())
-                    .mb(px(8.))
                     .child(self.nav_search.clone()),
             )
+            .child(self.search_filter_pills(cx))
             .child(
                 self.scroll_area(
                     scrollbar::Pane::Sections,
                     div()
                         .id("settings-sections")
                         .debug_selector(|| "settings-sections".into())
-                        // Picking a section swaps the page beside it, as a tab does.
                         .role(Role::TabList)
                         .aria_label(fl!("settings-sections"))
                         .aria_orientation(Orientation::Vertical)
@@ -60,31 +77,10 @@ impl SettingsWindow {
                         .gap(px(2.))
                         .overflow_y_scroll()
                         .track_scroll(&self.navigation_scroll)
-                        // Flat, so `Section::nav_item` can scroll to a page.
-                        .children(std::iter::once(None).chain(Group::ALL.map(Some)).flat_map(
-                            |group| {
-                                group
-                                    .map(|group| self.group_label(group).into_any_element())
-                                    .into_iter()
-                                    .chain(
-                                        Section::ALL
-                                            .iter()
-                                            .copied()
-                                            .enumerate()
-                                            .filter(move |(_, section)| section.group() == group)
-                                            .map(|(index, section)| {
-                                                self.navigation_row(index, section, cx)
-                                                    .into_any_element()
-                                            })
-                                            .collect::<Vec<_>>(),
-                                    )
-                            },
-                        )),
+                        .children(items),
                     cx,
                 ),
             )
-            // Keep the resize grip above the scrollbar where the two meet in
-            // right-to-left layouts.
             .child(handle(
                 "settings-navigation-resize",
                 Side::start(),
@@ -96,29 +92,85 @@ impl SettingsWindow {
             ))
     }
 
-    fn group_label(&self, group: Group) -> Div {
+    fn search_filter_pills(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
         div()
-            .debug_selector(move || format!("settings-group-{}", group.slug()))
-            .px(px(10.))
-            .pt(px(10.))
-            .pb(px(4.))
-            .text_size(px(10.))
-            .text_color(rgb(self.theme.subtext()))
-            .child(group.label().to_uppercase())
+            .debug_selector(|| "settings-search-filters".into())
+            .row()
+            .flex_wrap()
+            .gap(px(4.))
+            .mb(px(4.))
+            .children(Filter::ALL.iter().copied().map(|filter| {
+                let active = self.search_filter == filter;
+                let id = format!("settings-filter-{}", filter.slug());
+                let selector = id.clone();
+                div()
+                    .id(ElementId::Name(id.into()))
+                    .debug_selector(move || selector.clone())
+                    .role(Role::Button)
+                    .aria_label(filter.label())
+                    .px(px(7.))
+                    .py(px(2.))
+                    .rounded(px(99.))
+                    .border_1()
+                    .border_color(rgb(if active {
+                        theme.primary()
+                    } else {
+                        theme.active
+                    }))
+                    .when(active, |pill| pill.bg(rgb(theme.primary_wash())))
+                    .text_size(px(10.))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(rgb(if active {
+                        theme.primary()
+                    } else {
+                        theme.subtext()
+                    }))
+                    .cursor_pointer()
+                    .hover(|pill| pill.bg(rgb(theme.active)))
+                    .child(filter.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_search_filter(filter, cx);
+                    }))
+            }))
     }
 
-    fn navigation_row(
-        &self,
-        index: usize,
-        section: Section,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn pane_badge(&self, pane: Pane) -> Option<String> {
+        match pane {
+            #[cfg(feature = "cloud")]
+            Pane::Cloud => {
+                let count = crate::cloud::enabled().len();
+                Some(fl!("settings-badge-on", count = count))
+            }
+            Pane::Remote => Some(if self.config.remote.enabled {
+                fl!("settings-badge-live")
+            } else {
+                fl!("settings-badge-off")
+            }),
+            Pane::Labs => {
+                let count = crate::config::Feature::ALL
+                    .iter()
+                    .filter(|f| !f.is_cloud() && self.config.features.enabled(**f))
+                    .count();
+                (count > 0).then(|| count.to_string())
+            }
+            _ => None,
+        }
+    }
+
+    fn navigation_row(&self, index: usize, pane: Pane, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
-        let selected = self.section == section;
+        let selected = !self.showing_search() && self.section.pane() == pane;
+        let badge = self.pane_badge(pane);
+        let root = pane.root();
         div()
             .id(("settings-section", index))
             .role(Role::Tab)
-            .aria_label(section.label())
+            .aria_label(pane.label())
             .aria_selected(selected)
             .relative()
             .map(|row| {
@@ -126,31 +178,183 @@ impl SettingsWindow {
                 let row = row.child(native::probe(index));
                 row
             })
-            .debug_selector(move || section.selector())
+            .debug_selector(move || pane.selector())
             .row()
             .items_center()
-            .gap(px(10.))
-            .px(px(10.))
-            .py(px(6.))
+            .gap(px(9.))
+            .px(px(8.))
+            .py(px(5.))
             .rounded(px(corners::CONTROL))
             .cursor_pointer()
             .when(selected, |el| el.bg(rgb(theme.primary_wash())))
             .hover(|el| el.bg(rgb(theme.active)))
+            .child(ui::squircle(pane.icon(), pane.squircle_color(), 22.))
             .child(
-                svg()
-                    .path(section.icon())
-                    .size(px(17.))
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(if selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .child(pane.label()),
+            )
+            .children(badge.map(|text| {
+                div()
                     .flex_none()
+                    .text_size(px(10.))
                     .text_color(rgb(if selected {
                         theme.primary()
                     } else {
                         theme.subtext()
-                    })),
+                    }))
+                    .child(text)
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.select_section(root, window, cx)))
+    }
+
+    /// Top breadcrumb & Back/Forward history bar above the Settings body.
+    pub(super) fn body_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let searching = self.showing_search();
+        let pane = self.section.pane();
+        let is_subpage = !searching && !self.section.is_pane_root();
+        let can_back = !self.nav_back.is_empty() || is_subpage;
+        let can_forward = !self.nav_forward.is_empty();
+        let nav_button = |id: &'static str, icon: &'static str, label: String, enabled: bool| {
+            let btn = div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(Role::Button)
+                .aria_label(label)
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(corners::CONTROL))
+                .when(enabled, |b| {
+                    b.cursor_pointer().hover(|s| s.bg(rgb(theme.active)))
+                })
+                .when(!enabled, |b| b.opacity(0.35))
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(14.))
+                        .text_color(rgb(theme.foreground)),
+                );
+            crate::accessibility::disabled(btn, !enabled)
+        };
+        let back = nav_button(
+            "settings-nav-back",
+            "icons/chevron-left.svg",
+            fl!("settings-nav-back"),
+            can_back,
+        )
+        .when(can_back, |b| {
+            b.on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
+        });
+        let forward = nav_button(
+            "settings-nav-forward",
+            "icons/chevron-right.svg",
+            fl!("settings-nav-forward"),
+            can_forward,
+        )
+        .when(can_forward, |b| {
+            b.on_click(cx.listener(|this, _, window, cx| this.go_forward(window, cx)))
+        });
+
+        let crumb = if searching {
+            div()
+                .row()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(fl!("settings-results")),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(theme.subtext()))
+                        .child(fl!(
+                            "settings-search-results-count",
+                            count = self.visible_results().len()
+                        )),
+                )
+        } else if is_subpage {
+            let root = pane.root();
+            div()
+                .row()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .id("settings-breadcrumb-parent")
+                        .debug_selector(|| "settings-breadcrumb-parent".into())
+                        .role(Role::Button)
+                        .aria_label(pane.label())
+                        .text_size(px(14.))
+                        .text_color(rgb(theme.subtext()))
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(rgb(theme.foreground)))
+                        .child(pane.label())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select_section(root, window, cx)
+                        })),
+                )
+                .child(
+                    svg()
+                        .path("icons/chevron-right.svg")
+                        .size(px(12.))
+                        .text_color(rgb(theme.muted)),
+                )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.section.label()),
+                )
+        } else {
+            div()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(pane.label())
+        };
+
+        div()
+            .debug_selector(|| "settings-body-toolbar".into())
+            .flex_none()
+            .h(px(40.))
+            .px(px(20.))
+            .row()
+            .items_center()
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(theme.background))
+            .child(
+                div()
+                    .row()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(back)
+                    .child(forward),
             )
-            .child(section.label())
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.select_section(section, window, cx)),
-            )
+            .child(div().flex_1().min_w_0().child(crumb))
+            .when(searching, |bar| {
+                bar.child(
+                    ui::button(
+                        theme,
+                        "settings-clear-search",
+                        fl!("settings-filter-clear"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx))),
+                )
+            })
     }
 
     fn pending_drafts(&self) -> Vec<String> {

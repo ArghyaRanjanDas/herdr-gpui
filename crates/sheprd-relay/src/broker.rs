@@ -172,7 +172,11 @@ pub async fn dial(
         Ok(Err(DialRefusal::Unauthorized)) => {
             return Err(unproven(Status::Offline, Dial::Unauthorized, None));
         }
-        Ok(Err(DialRefusal::Busy)) | Err(_) => {
+        Ok(Err(DialRefusal::Busy)) => {
+            return Err(unproven(Status::Busy, Dial::Busy, None));
+        }
+        Err(error) => {
+            tracing::error!(error = ?error, "could not allocate a relay session id");
             return Err(unproven(Status::Busy, Dial::Busy, None));
         }
     };

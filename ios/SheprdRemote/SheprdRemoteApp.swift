@@ -40,6 +40,7 @@ struct SheprdRemoteApp: App {
                     }
                 }
         }
+        .environment(model)
         // A chat or terminal in a window of its own (iPad, Stage Manager).
         WindowGroup("Chat", for: Route.self) { $route in
             RouteWindow(route: route)
@@ -48,6 +49,7 @@ struct SheprdRemoteApp: App {
             .modifier(Appearance())
             .browsesLinks(othersToSystem: true)
         }
+        .environment(model)
     }
 }
 
@@ -67,6 +69,7 @@ private struct RouteWindow: View {
                 case let .term(key, title)?: TerminalScreen(key: key, title: title)
                 case let .workspace(key)?: WorkspaceScreen(key: key)
                 case let .changes(key)?: ChangesScreen(key: key)
+                case let .browser(key, title)?: ServedBrowserScreen(key: key, title: title)
                 case nil: ContentUnavailableView("Nothing to show", systemImage: "questionmark.bubble")
                 }
             }

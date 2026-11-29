@@ -9,6 +9,7 @@
 
 use sheprd_chat_protocol::{read_frame, write_frame};
 pub mod app_update;
+pub mod browser_tabs;
 pub mod changes;
 pub mod desktop;
 pub mod edited;
@@ -183,6 +184,11 @@ pub enum Request {
     /// The desktop's cached PR badges, fenced by daemon boot and workspace identity.
     PullRequests {
         snapshot: pull_requests::PullRequests,
+    },
+    /// The desktop's browser tabs, fenced by daemon boot, which phones list
+    /// in their workspaces and open through this daemon.
+    BrowserTabs {
+        snapshot: browser_tabs::BrowserTabs,
     },
     /// A phone nearby starts pairing over Bluetooth, which Sheprd relays:
     /// the first step of the code exchange (`docs/ios-app-plan.md`,

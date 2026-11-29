@@ -289,3 +289,71 @@ fn a_checkout_path_must_be_absolute() {
         )))
     ));
 }
+
+#[test]
+fn read_local_context_reads_main_and_linked_worktree_git_dirs() {
+    let temporary = tempfile::tempdir().unwrap();
+    let main = temporary.path().join("repo");
+    let main_git = main.join(".git");
+    std::fs::create_dir_all(main_git.join("herdr")).unwrap();
+    let payload = serde_json::json!({
+        "schema": "herdr-gpui/agent-context/1",
+        "kind": "issue",
+        "forge": "github",
+        "repository": "sheprd-labs/sheprd",
+        "number": 1255,
+        "title": "bug: agent end message is empty",
+        "url": "https://github.com/sheprd-labs/sheprd/issues/1255",
+    })
+    .to_string();
+    std::fs::write(main_git.join("herdr/context.json"), &payload).unwrap();
+
+    let saved = super::read_local_context(&main).unwrap();
+    assert_eq!(saved.kind, Kind::Issue);
+    assert_eq!(saved.number, 1255);
+    assert_eq!(saved.identifier(), "#1255");
+    assert_eq!(
+        saved.url,
+        "https://github.com/sheprd-labs/sheprd/issues/1255"
+    );
+
+    // Linked worktree with `.git` file pointing to its private gitdir.
+    let linked = temporary.path().join("wt-1");
+    let linked_git = main_git.join("worktrees/wt-1");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::create_dir_all(linked_git.join("herdr")).unwrap();
+    std::fs::write(
+        linked.join(".git"),
+        format!("gitdir: {}\n", linked_git.display()),
+    )
+    .unwrap();
+    let pr_payload = serde_json::json!({
+        "schema": "herdr-gpui/agent-context/1",
+        "kind": "pull_request",
+        "forge": "gitlab",
+        "repository": "group/project",
+        "number": 77,
+        "title": "Merge request title",
+        "url": "https://gitlab.com/group/project/-/merge_requests/77",
+    })
+    .to_string();
+    std::fs::write(linked_git.join("herdr/context.json"), &pr_payload).unwrap();
+
+    let saved = super::read_local_context(&linked).unwrap();
+    assert_eq!(saved.kind, Kind::PullRequest);
+    assert_eq!(saved.identifier(), "!77");
+
+    // Rejects non-web URLs in untrusted context.json.
+    let bad_url = serde_json::json!({
+        "schema": "herdr-gpui/agent-context/1",
+        "kind": "issue",
+        "forge": "github",
+        "repository": "sheprd-labs/sheprd",
+        "number": 1,
+        "title": "Bad",
+        "url": "javascript:alert(1)",
+    })
+    .to_string();
+    std::fs::write(linked_git.join("herdr/context.json"), &bad_url).unwrap();
+    assert!(super::read_local_context(&linked).is_none());
+}

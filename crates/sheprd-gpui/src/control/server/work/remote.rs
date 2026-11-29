@@ -3,20 +3,39 @@ use super::{Source, find, flows, mute, notes, worktrees};
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
-    control::protocol::{
-        ErrorCode, Response,
-        work::{WorkOp, remote::Request},
+    control::{
+        protocol::{
+            ErrorCode, Response,
+            work::{WorkOp, remote::Request},
+        },
+        server::tabs::finished::{
+            REMOTE_BUDGET, SpaceCaller, close_finished_in_space, list_in_space,
+        },
     },
     core_terminals::Host,
     remote_work::Target,
 };
 use gpui::{Context, Window};
+use sheprd_backend::{TerminalId, TerminalInfo};
+use std::collections::HashMap;
 
 impl SheprdWindow {
+    #[cfg(test)]
     pub(crate) fn serve_remote_work(
         &mut self,
         target: Target<'_>,
         request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        self.serve_remote_work_with_snapshot(target, request, None, window, cx)
+    }
+
+    pub(crate) fn serve_remote_work_with_snapshot(
+        &mut self,
+        target: Target<'_>,
+        request: Request,
+        fresh: Option<&HashMap<TerminalId, TerminalInfo>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Response {
@@ -59,6 +78,42 @@ impl SheprdWindow {
         else {
             return Response::error(ErrorCode::WorkspaceNotFound, "The caller's host is gone");
         };
+        match request.operation {
+            WorkOp::Tabs {} => {
+                return list_in_space(
+                    self,
+                    SpaceCaller {
+                        scope,
+                        workspace: &workspace,
+                        caller_tab: Some(tab),
+                        caller_terminal: Some(terminal),
+                    },
+                    false,
+                    REMOTE_BUDGET,
+                    fresh,
+                    cx,
+                );
+            }
+            WorkOp::CloseFinishedTabs { ids, dry_run } => {
+                let empty = HashMap::new();
+                return close_finished_in_space(
+                    self,
+                    SpaceCaller {
+                        scope,
+                        workspace: &workspace,
+                        caller_tab: Some(tab),
+                        caller_terminal: Some(terminal),
+                    },
+                    ids,
+                    dry_run,
+                    REMOTE_BUDGET,
+                    fresh.unwrap_or(&empty),
+                    window,
+                    cx,
+                );
+            }
+            _ => {}
+        }
         let source = Source::Remote {
             index,
             scope,
@@ -115,6 +170,7 @@ impl SheprdWindow {
             WorkOp::KeptDelete {} => {
                 worktrees::dialog(self, source, worktrees::Dialog::Delete, window, cx)
             }
+            WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         }
     }
 }

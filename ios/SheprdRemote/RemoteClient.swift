@@ -178,6 +178,23 @@ final class RemoteClient: Sendable {
         try await send("GET", "/api/v2/chat/\(Self.segment(pane))", bearer: bearer)
     }
 
+    /// Download directly to disk through the same pinned session as the chat.
+    func download(_ file: SharedFileLink, bearer: String) async throws -> URL {
+        guard let url = URL(string: origin + "/api/v2/files/" + file.id) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (temporary, response) = try await session.download(for: Self.tagged(request))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            try? FileManager.default.removeItem(at: temporary)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            throw RemoteError.status(status, status == 404
+                ? "This file is unavailable. Ask the agent for a fresh link."
+                : "The computer couldn’t send this file (HTTP \(status)).")
+        }
+        return temporary
+    }
+
     /// Sends a chat command; answers why the chat refused it, if it did.
     func command(_ command: ChatCommand, pane: String, bearer: String) async throws -> String? {
         struct Answer: Decodable { let rejected: String? }
@@ -208,9 +225,34 @@ final class RemoteClient: Sendable {
         return answer.id
     }
 
+    /// Uploads a picture of the app's window an agent on the computer asked
+    /// for (`sheprd phone snapshot`); answers the id its answer names.
+    func snapshot(_ image: Data, bearer: String) async throws -> String {
+        struct Answer: Decodable { let id: String }
+        guard let url = URL(string: origin + "/api/agent/snapshot") else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.upload(for: Self.tagged(request), from: image)
+        let answer: Answer = try decode(data, response)
+        return answer.id
+    }
+
     /// The agents and folders a new workspace or chat may use.
     func newOptions(bearer: String) async throws -> NewOptions {
         try await send("GET", "/api/v2/new", bearer: bearer)
+    }
+
+    /// What a new worktree of `cwd`'s repository may start from; nil from
+    /// a computer too old to say, which offers only a new branch.
+    func newSources(cwd: String, bearer: String) async throws -> NewSources? {
+        do {
+            return try await send("GET", "/api/v2/new/sources?\(Self.query(["cwd": cwd]))", bearer: bearer, timeout: Self.askTimeout)
+        } catch RemoteError.status(404, _) {
+            return nil
+        }
     }
 
     func createProject(_ project: NewProjectRequest, bearer: String) async throws -> String {
@@ -220,8 +262,11 @@ final class RemoteClient: Sendable {
     }
 
     /// Creating waits up to ten seconds for the chat's program to report in.
+    /// A pull request's head is fetched first, for up to a minute
+    /// (`FETCH_WAIT` in the daemon's `sources.rs`), so that waits longer.
     func createWorkspace(_ request: NewWorkspaceRequest, bearer: String) async throws -> Created {
-        try await send("POST", "/api/v2/workspaces", body: request, bearer: bearer, timeout: 30)
+        let fetches = if case .pull = request.source { true } else { false }
+        return try await send("POST", "/api/v2/workspaces", body: request, bearer: bearer, timeout: fetches ? 100 : 30)
     }
 
     func startChat(_ request: NewChatRequest, workspace: String, bearer: String) async throws -> Created {
@@ -279,6 +324,27 @@ final class RemoteClient: Sendable {
             throw RemoteError.status(http.statusCode, Refusal.text(status: http.statusCode, body: data))
         }
         return data
+    }
+
+    // MARK: Browser tabs
+
+    /// A request of a browser tab's page the computer serves
+    /// (`/api/v2/browser/{tab}/page…`), answered as it streams in. A
+    /// redirect comes back as is, as the session follows none. Cookies stay
+    /// out of the session, which the daemon's other calls share.
+    func browserPage(
+        _ path: String, method: String, headers: [String: String], body: Data?, bearer: String
+    ) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
+        guard let url = URL(string: origin + path) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        request.httpShouldHandleCookies = false
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (bytes, response) = try await session.bytes(for: Self.tagged(request))
+        guard let http = response as? HTTPURLResponse else { throw RemoteError.notHTTP }
+        return (bytes, http)
     }
 
     // MARK: Tags

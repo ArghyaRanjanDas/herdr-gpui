@@ -2,10 +2,11 @@
 //! replacement shell before callers remove the checkout.
 
 use super::{
-    Agent, Error, Host, Owner, Purpose, Result, Started, Step, Worktree, command, script, select,
+    Agent, Error, Host, Owner, Purpose, Result, Started, Step, Worktree, command, rpc, script,
+    select,
 };
 use sheprd_client::shell_quote;
-use sheprd_core_client::wire::{List, TerminalState};
+use sheprd_core_client::wire::TerminalState;
 use std::sync::atomic::AtomicBool;
 
 /// End a directly launched owned agent before deleting its checkout. An
@@ -19,7 +20,7 @@ pub fn end(
     cancelled: &AtomicBool,
 ) -> Result<()> {
     owner.validate()?;
-    let listed = inventory(host, cancelled)?;
+    let listed = rpc::inventory(host, None, cancelled)?;
     let owned = listed.terminals.iter().any(|terminal| {
         terminal
             .labels
@@ -58,7 +59,7 @@ pub fn end(
         listed,
         &tree.path,
         owner,
-        &command(agent),
+        &command(agent.kind.binary(), agent),
         expected,
         Purpose::End,
         agent.kind,
@@ -73,7 +74,7 @@ pub fn end(
 /// Verify that a checkout contains no live core program before removing it,
 /// including unrelated shells opened while inspecting an unstarted lane.
 pub fn checkout_idle(host: &Host, tree: &Worktree, cancelled: &AtomicBool) -> Result<()> {
-    if inventory(host, cancelled)?
+    if rpc::inventory(host, None, cancelled)?
         .terminals
         .iter()
         .any(|terminal| {
@@ -101,7 +102,7 @@ pub fn end_verified(host: &Host, terminal: &str, cancelled: &AtomicBool) -> Resu
         "core_cli keep --off --json -- {address} >/dev/null && core_cli kill --json -- {address} >/dev/null\n"
     );
     let outcome = host.capture(&line, cancelled);
-    let listed = inventory(host, cancelled)?;
+    let listed = rpc::inventory(host, None, cancelled)?;
     if let Some(found) = listed
         .terminals
         .iter()
@@ -120,20 +121,6 @@ pub fn end_verified(host: &Host, terminal: &str, cancelled: &AtomicBool) -> Resu
         .map_err(script(Step::Remove))?;
     }
     Ok(())
-}
-
-fn inventory(host: &Host, cancelled: &AtomicBool) -> Result<List> {
-    let output = host
-        .capture("core_cli ls --all --json\n", cancelled)
-        .map_err(script(Step::List))?;
-    Ok(
-        serde_json::from_slice(output.trim_ascii()).map_err(|source| {
-            crate::work::Error::Decode {
-                step: Step::List,
-                source,
-            }
-        })?,
-    )
 }
 
 fn inside(cwd: &str, checkout: &str) -> bool {

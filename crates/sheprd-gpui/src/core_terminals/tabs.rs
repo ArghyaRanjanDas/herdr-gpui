@@ -576,7 +576,7 @@ impl SheprdWindow {
 
     /// Ends the terminals of closed tabs, joining the core to do it when
     /// the window is not connected yet.
-    pub(super) fn end_closed_core_terminals(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn end_closed_core_terminals(&mut self, cx: &mut Context<Self>) {
         // Panes closed, or kills sent, while their core did not answer. They
         // wait here rather than with closed tabs, whose queue passes over a
         // terminal a saved layout still holds, as a pane just closed is

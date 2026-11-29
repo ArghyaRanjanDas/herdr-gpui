@@ -361,6 +361,12 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         self.open_history(&id.0, loaded);
+        if loaded {
+            self.thread.seed(&self.transcript.entries);
+            if let Some(prompt) = self.thread.first_prompt().map(str::to_owned) {
+                self.keep_started(&prompt);
+            }
+        }
         self.ready = true;
         (self.report)(Update::Opened(id.0.to_string()));
         self.keep_opened(id.0.as_ref());
@@ -464,7 +470,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit(handoff);
     }
 
-    fn session_update(&mut self, params: Value) {
+    fn session_update(&mut self, mut params: Value) {
         self.watchdog.touch(std::time::Instant::now());
         let ours = params
             .get("sessionId")
@@ -477,6 +483,12 @@ impl<R: FnMut(Update)> Session<R> {
         {
             let options = project::options(update.and_then(|update| update.get("configOptions")));
             return self.emit(Change::Options { options });
+        }
+        if ours
+            && self.config.harness == Some(Agent::Kimi)
+            && let Some(update) = params.get_mut("update")
+        {
+            project::kimi::normalize(update);
         }
         // An update from a newer protocol revision may not decode; it is
         // skipped rather than ending the session.
@@ -508,7 +520,12 @@ impl<R: FnMut(Update)> Session<R> {
         for change in &mut changes {
             if let Change::Push { entry } = change {
                 let note = self.replayed_note.take();
-                if let sheprd_chat_protocol::EntryKind::User { note: kept, .. } = &mut entry.kind {
+                if let sheprd_chat_protocol::EntryKind::User {
+                    guest, note: kept, ..
+                } = &mut entry.kind
+                {
+                    // A guest's words stay theirs when replayed.
+                    *guest = note.as_deref().and_then(crate::context::guest_of);
                     *kept = note.map(project::bounded);
                 }
             }
@@ -588,6 +605,7 @@ impl<R: FnMut(Update)> Session<R> {
         );
         self.emit(Change::PermissionAsked {
             permission: Permission {
+                guest: None,
                 call_id: Some(call_id),
                 id: permission,
                 options,
@@ -651,8 +669,6 @@ impl<R: FnMut(Update)> Session<R> {
         self.watchdog.clear();
         self.resolve_all();
         self.projector.close();
-        let ended = self.projector.direct_turn_ended(&self.transcript, now_ms());
-        self.emit_all(ended);
         let tokens = result.as_ref().ok().and_then(project::tokens);
         let (end, tokens, error) = match result.map(serde_json::from_value::<wire::PromptResponse>)
         {
@@ -671,6 +687,10 @@ impl<R: FnMut(Update)> Session<R> {
             Ok(Err(_)) => (TurnEnd::Other, None, None),
             Err(error) => (TurnEnd::Failed, None, Some(error.message)),
         };
+        let ended =
+            self.projector
+                .direct_turn_ended(&self.transcript, now_ms(), end == TurnEnd::Done);
+        self.emit_all(ended);
         // A turn the agent rejected may not have read the handoff it
         // carried, so the next prompt carries it again.
         self.thread.turn_ended(error.is_some());
@@ -714,6 +734,7 @@ impl<R: FnMut(Update)> Session<R> {
             message.push_str(&stderr.join("\n"));
         }
         self.asked.clear();
+        self.drop_guests(sheprd_chat_protocol::Rejection::NotReady);
         let pending: Vec<PermissionId> = self.transcript.permissions.iter().map(|p| p.id).collect();
         for id in pending {
             self.emit(Change::PermissionResolved { id });

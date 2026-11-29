@@ -430,6 +430,10 @@ impl<'a> Builder<'a> {
             .or_else(|| crate::terminal::file_target(&destination).map(|_| destination.to_string()))
             .or_else(|| {
                 crate::chat::screen_link::target(&destination).map(|_| destination.to_string())
+            })
+            .or_else(|| {
+                sheprd_remote_control::app::shared_files::link_key(&destination)
+                    .map(|_| destination.to_string())
             });
         // Unsupported schemes remain visible, never actionable.
         let literal = self.style.link.is_none().then(|| destination.into_string());

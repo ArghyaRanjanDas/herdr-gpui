@@ -42,12 +42,14 @@ pub fn status(paths: &Paths, store: &Store, settings: &Settings, now: i64) -> Re
         .iter()
         .map(|run| summary(store, run))
         .collect::<Result<Vec<_>>>()?;
+    let repos = store.repos()?;
     Ok(Status {
         protocol: PROTOCOL,
         version: daemon::version().to_owned(),
         daemon,
         caps: settings.caps.clone(),
         today: store.tokens_on(None, today)?.unwrap_or_default(),
+        repos,
         scripts,
         runs,
     })
@@ -145,7 +147,19 @@ pub fn run_detail(store: &Store, id: i64) -> Result<RunDetail> {
         .steps(id)?
         .into_iter()
         .map(|step| {
-            let agent = agents.iter().find(|agent| agent.position == step.position);
+            let mut matched = agents.iter().filter(|agent| {
+                agent.position == step.position
+                    || (agent.position >= 10_000
+                        && (agent.position - 10_000) / 100 == step.position)
+            });
+            let usage = matched
+                .next()
+                .map(|first| matched.fold(usage_of(first), |acc, next| add(acc, usage_of(next))))
+                .unwrap_or(Usage {
+                    tokens: None,
+                    cpu_ms: step.cpu_ms,
+                    peak_memory: step.peak_memory,
+                });
             StepRecord {
                 position: step.position,
                 kind: step.kind,
@@ -158,11 +172,7 @@ pub fn run_detail(store: &Store, id: i64) -> Result<RunDetail> {
                 worktree: step.worktree,
                 pane: step.pane,
                 terminals: step.terminals,
-                usage: agent.map(usage_of).unwrap_or(Usage {
-                    tokens: None,
-                    cpu_ms: step.cpu_ms,
-                    peak_memory: step.peak_memory,
-                }),
+                usage,
             }
         })
         .collect();

@@ -101,6 +101,9 @@ pub(crate) struct Workspace {
     pub(crate) github: Option<WorkspaceGitHub>,
     pub(crate) chats: Vec<Chat>,
     pub(crate) terminals: Vec<Terminal>,
+    /// The desktop's browser tabs here; older servers leave them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) browsers: Vec<super::browsers::Browser>,
 }
 
 /// The GitHub repository a checkout is on: its `upstream` remote's when
@@ -631,6 +634,7 @@ impl Home {
                     .iter()
                     .map(|row| terminal(row, favorites, labels, unread))
                     .collect(),
+                browsers: Vec::new(),
             })
             .collect();
         Self {

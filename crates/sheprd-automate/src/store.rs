@@ -14,13 +14,27 @@ pub use rows::{
     AgentRow, DaemonRow, NewRun, Request, RequestKind, RunRow, ScriptRow, StepRow, Switch,
 };
 
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// What each older schema needs to become the next one.
-const MIGRATIONS: &[(i64, &str)] = &[(
-    1,
-    "ALTER TABLE steps ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';
-     ALTER TABLE agents ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';",
-)];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (
+        1,
+        "ALTER TABLE steps ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';
+         ALTER TABLE agents ADD COLUMN terminals TEXT NOT NULL DEFAULT 'herdr';",
+    ),
+    (
+        2,
+        "ALTER TABLE agents ADD COLUMN existing INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_input INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_output INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_cache_read INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agents ADD COLUMN base_cache_write INTEGER NOT NULL DEFAULT 0;
+         CREATE TABLE IF NOT EXISTS dispatches (
+             script TEXT NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL,
+             fingerprint TEXT NOT NULL, pane TEXT, dispatched_at INTEGER NOT NULL,
+             PRIMARY KEY (script, kind, item_key, fingerprint));",
+    ),
+];
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SCHEMA: &str = "
@@ -55,7 +69,11 @@ CREATE TABLE IF NOT EXISTS agents (
     pane TEXT NOT NULL, cwd TEXT NOT NULL, started_at INTEGER NOT NULL, done_at INTEGER,
     input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER,
     cpu_ms INTEGER, peak_memory INTEGER, sampled_at INTEGER,
-    terminals TEXT NOT NULL DEFAULT 'herdr', PRIMARY KEY (run, position));
+    terminals TEXT NOT NULL DEFAULT 'herdr',
+    existing INTEGER NOT NULL DEFAULT 0,
+    base_input INTEGER NOT NULL DEFAULT 0, base_output INTEGER NOT NULL DEFAULT 0,
+    base_cache_read INTEGER NOT NULL DEFAULT 0, base_cache_write INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (run, position));
 CREATE TABLE IF NOT EXISTS agent_days (
     run INTEGER NOT NULL, position INTEGER NOT NULL, day INTEGER NOT NULL,
     input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL,
@@ -66,6 +84,10 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE TABLE IF NOT EXISTS daemon (
     id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER, version TEXT, started_at INTEGER,
     beat_at INTEGER, paused_all INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS dispatches (
+    script TEXT NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, pane TEXT, dispatched_at INTEGER NOT NULL,
+    PRIMARY KEY (script, kind, item_key, fingerprint));
 ";
 
 pub struct Store {
@@ -472,10 +494,12 @@ impl Store {
     // Agents and their usage
 
     pub fn add_agent(&self, agent: &AgentRow) -> Result<()> {
+        let count = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
         self.connection.execute(
             "INSERT OR REPLACE INTO agents
-                 (run, position, path, harness, pane, cwd, started_at, terminals)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (run, position, path, harness, pane, cwd, started_at, terminals,
+                  existing, base_input, base_output, base_cache_read, base_cache_write)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 agent.run,
                 agent.position,
@@ -484,10 +508,65 @@ impl Store {
                 agent.pane,
                 agent.cwd,
                 agent.started_at,
-                agent.terminals.name()
+                agent.terminals.name(),
+                agent.existing,
+                count(agent.base_tokens.input),
+                count(agent.base_tokens.output),
+                count(agent.base_tokens.cache_read),
+                count(agent.base_tokens.cache_write)
             ],
         )?;
         Ok(())
+    }
+
+    /// Hands off ownership of an already-opened pane to a new agent row inside
+    /// one transaction so pre-existing tokens are excluded and overlapping
+    /// steps targeting the same pane never count the same session twice.
+    pub fn track_existing_agent(
+        &self,
+        agent: &AgentRow,
+        raw_before: Option<Tokens>,
+        day: i64,
+    ) -> Result<()> {
+        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
+        let outcome = (|| -> Result<()> {
+            let mut statement = self.connection.prepare(&format!(
+                "SELECT {} FROM agents WHERE done_at IS NULL AND pane = ?1 AND terminals = ?2",
+                rows::AGENT_COLUMNS
+            ))?;
+            let live: Vec<AgentRow> = statement
+                .query_map(params![agent.pane, agent.terminals.name()], AgentRow::read)?
+                .collect::<rusqlite::Result<_>>()?;
+            drop(statement);
+            for mut prior in live {
+                if let Some(raw) = raw_before {
+                    let delta = crate::usage::subtract_tokens(raw, prior.base_tokens);
+                    prior.tokens = Some(match prior.tokens {
+                        Some(prev) => Tokens {
+                            input: prev.input.max(delta.input),
+                            output: prev.output.max(delta.output),
+                            cache_read: prev.cache_read.max(delta.cache_read),
+                            cache_write: prev.cache_write.max(delta.cache_write),
+                        },
+                        None => delta,
+                    });
+                }
+                prior.sampled_at = Some(agent.started_at);
+                prior.done_at = Some(agent.started_at);
+                self.sample_agent_in_tx(&prior, day)?;
+            }
+            self.add_agent(agent)
+        })();
+        match outcome {
+            Ok(()) => {
+                self.connection.execute_batch("COMMIT;")?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.connection.execute_batch("ROLLBACK;");
+                Err(error)
+            }
+        }
     }
 
     pub fn agents(&self, live_only: bool) -> Result<Vec<AgentRow>> {
@@ -508,13 +587,15 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn update_agent(&self, agent: &AgentRow) -> Result<()> {
+    /// Updates a still-live agent row. Returns `false` if the row was already
+    /// closed (e.g. by a concurrent pane handoff) so stale reads never reopen it.
+    pub fn update_agent(&self, agent: &AgentRow) -> Result<bool> {
         let tokens = agent.tokens;
         let count = |value: Option<u64>| value.and_then(|value| i64::try_from(value).ok());
-        self.connection.execute(
+        let updated = self.connection.execute(
             "UPDATE agents SET input = ?3, output = ?4, cache_read = ?5, cache_write = ?6,
                  cpu_ms = ?7, peak_memory = ?8, sampled_at = ?9, done_at = ?10
-             WHERE run = ?1 AND position = ?2",
+             WHERE run = ?1 AND position = ?2 AND done_at IS NULL",
             params![
                 agent.run,
                 agent.position,
@@ -528,23 +609,39 @@ impl Store {
                 agent.done_at
             ],
         )?;
-        Ok(())
+        Ok(updated > 0)
     }
 
-    /// Records a sample of an agent taken on the day starting at `day`.
-    /// The first sample of each day first keeps what the agent had used
-    /// before it, so a day's spending counts an agent started the day
-    /// before too.
-    pub fn sample_agent(&self, agent: &AgentRow, day: i64) -> Result<()> {
+    fn sample_agent_in_tx(&self, agent: &AgentRow, day: i64) -> Result<bool> {
         self.connection.execute(
             "INSERT OR IGNORE INTO agent_days
                  (run, position, day, input, output, cache_read, cache_write)
              SELECT run, position, ?3, COALESCE(input, 0), COALESCE(output, 0),
                  COALESCE(cache_read, 0), COALESCE(cache_write, 0)
-             FROM agents WHERE run = ?1 AND position = ?2",
+             FROM agents WHERE run = ?1 AND position = ?2 AND done_at IS NULL",
             params![agent.run, agent.position, day],
         )?;
         self.update_agent(agent)
+    }
+
+    /// Records a sample of a still-live agent taken on the day starting at
+    /// `day`. Returns `false` without modifying state if another writer closed
+    /// the row since it was read. The first sample of each day keeps what the
+    /// agent had used before it, so a day's spending counts an agent started
+    /// the day before too.
+    pub fn sample_agent(&self, agent: &AgentRow, day: i64) -> Result<bool> {
+        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
+        let outcome = self.sample_agent_in_tx(agent, day);
+        match outcome {
+            Ok(updated) => {
+                self.connection.execute_batch("COMMIT;")?;
+                Ok(updated)
+            }
+            Err(error) => {
+                let _ = self.connection.execute_batch("ROLLBACK;");
+                Err(error)
+            }
+        }
     }
 
     /// Tokens agents used since `day` started, whenever they started, for
@@ -662,6 +759,47 @@ impl Store {
         self.connection.execute(
             "UPDATE daemon SET pid = NULL, beat_at = NULL WHERE id = 1",
             [],
+        )?;
+        Ok(())
+    }
+
+    // Cross-run dispatch deduplication
+
+    /// Whether `script` already dispatched `kind` for `item_key` at `fingerprint`.
+    pub fn has_dispatch(
+        &self,
+        script: &str,
+        kind: &str,
+        item_key: &str,
+        fingerprint: &str,
+    ) -> Result<bool> {
+        let found: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT 1 FROM dispatches
+                 WHERE script = ?1 AND kind = ?2 AND item_key = ?3 AND fingerprint = ?4",
+                params![script, kind, item_key, fingerprint],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Records a dispatch so future runs with matching dedupe scope skip it.
+    pub fn record_dispatch(
+        &self,
+        script: &str,
+        kind: &str,
+        item_key: &str,
+        fingerprint: &str,
+        pane: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO dispatches
+                 (script, kind, item_key, fingerprint, pane, dispatched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![script, kind, item_key, fingerprint, pane, now],
         )?;
         Ok(())
     }

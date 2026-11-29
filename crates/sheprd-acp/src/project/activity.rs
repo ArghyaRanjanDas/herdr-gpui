@@ -5,8 +5,8 @@
 //! `{"parent": "<sub-agent call id>"}` on a sub-agent's own steps, and
 //! `{"activity": {"kind": "shell", "state": "running"}}` on the call that
 //! started a sub-agent or background shell, with a later update saying how
-//! it ended. Agents speaking ACP directly never send it; their calls stay
-//! ordinary cards.
+//! it ended. Direct ACP calls can supply equivalent activity through
+//! standard fields and provider metadata in the projector.
 
 use acp::v1 as wire;
 use serde::{Deserialize, Serialize};

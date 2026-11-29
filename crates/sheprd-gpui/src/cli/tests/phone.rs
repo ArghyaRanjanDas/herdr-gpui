@@ -195,3 +195,11 @@ fn desktop_guidance_preserves_window_target_and_rejects_extra_input() {
         assert!(parse(&args).is_err());
     }
 }
+
+#[test]
+fn shares_a_local_file_without_a_phone_target() {
+    assert_eq!(
+        command(&["phone", "share", "my demo.mov"]),
+        PhoneCommand::Share("my demo.mov".into())
+    );
+}

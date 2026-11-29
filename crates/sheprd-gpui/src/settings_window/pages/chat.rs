@@ -13,12 +13,33 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let page = div().flex().flex_col();
+        let voice_drill = self.drill_row(
+            "chat-drill-voice",
+            super::super::Section::Voice,
+            None,
+            false,
+            cx,
+        );
+        let shortcuts_drill = self.drill_row(
+            "chat-drill-text-shortcuts",
+            super::super::Section::TextShortcuts,
+            None,
+            true,
+            cx,
+        );
+        let drill_section = div()
+            .flex()
+            .flex_col()
+            .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
+            .child(ui::card(theme).child(voice_drill).child(shortcuts_drill));
         if !self.config.features.acp_chats {
-            return page.child(
-                div()
-                    .debug_selector(|| "chat-off".into())
-                    .child(self.control_note(fl!("settings-chat-off"))),
-            );
+            return page
+                .child(
+                    div()
+                        .debug_selector(|| "chat-off".into())
+                        .child(self.control_note(fl!("settings-chat-off"))),
+                )
+                .child(drill_section);
         }
         let enabled = !self.quitting && self.closing.is_none();
         let chat = &self.config.chat;
@@ -34,7 +55,7 @@ impl SettingsWindow {
             .iter()
             .map(|&mode| (mode, mode.label()))
             .collect();
-        page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
+        let view_card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-layout", fl!("settings-chat-layout"))
                     .description(fl!("settings-chat-layout-description"))
@@ -102,7 +123,51 @@ impl SettingsWindow {
                     cx,
                 )),
             )
-            .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
+            .child(
+                ui::row(
+                    theme,
+                    "chat-agent-modals",
+                    fl!("settings-chat-agent-modals"),
+                )
+                .description(fl!("settings-chat-agent-modals-description"))
+                .switch(self.preference_toggle(
+                    "chat-agent-modals-toggle",
+                    chat.agent_modals,
+                    Preference::ChatAgentModals(!chat.agent_modals),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "chat-global-modals",
+                    fl!("settings-chat-global-modals"),
+                )
+                .description(fl!("settings-chat-global-modals-description"))
+                .switch(self.preference_toggle(
+                    "chat-global-modals-toggle",
+                    chat.global_modals,
+                    Preference::ChatGlobalModals(!chat.global_modals),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "chat-progress-pill",
+                    fl!("settings-chat-progress-pill"),
+                )
+                .description(fl!("settings-chat-progress-pill-description"))
+                .last()
+                .switch(self.preference_toggle(
+                    "chat-progress-pill-toggle",
+                    chat.progress_pill,
+                    Preference::ChatProgressPill(!chat.progress_pill),
+                    cx,
+                )),
+            );
+
+        let code_card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-wrap-code", fl!("settings-chat-wrap-code"))
                     .description(fl!("settings-chat-wrap-code-description"))
@@ -144,6 +209,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-render-html", fl!("settings-chat-render-html"))
                     .description(fl!("settings-chat-render-html-description"))
+                    .last()
                     .control(ui::segmented(
                         theme,
                         "chat-render-html-control",
@@ -154,8 +220,15 @@ impl SettingsWindow {
                             this.save_preference(Preference::ChatRenderHtml(mode), cx)
                         }),
                     )),
-            )
+            );
+
+        page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
+            .child(view_card)
+            .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
+            .child(code_card)
             .child(self.long_text_controls(cx))
+            .child(drill_section)
+            .children(self.render_chat_env_controls(cx))
     }
 
     /// Each long-text rule's switch, then its limits, which only take edits
@@ -163,12 +236,7 @@ impl SettingsWindow {
     fn long_text_controls(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let chat = &self.config.chat;
-        div()
-            .child(ui::section(
-                theme,
-                &fl!("settings-chat-section-long-text"),
-                None,
-            ))
+        let card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-long-paste", fl!("settings-chat-long-paste"))
                     .description(fl!("settings-chat-long-paste-description"))
@@ -217,14 +285,24 @@ impl SettingsWindow {
                 (chat.long_message_chars, chat.long_message_as_file),
                 cx,
             ))
-            .child(self.long_text_limit(
-                "chat-long-message-lines",
-                fl!("settings-chat-long-message-lines"),
-                fl!("settings-chat-long-message-lines-description"),
-                NumberField::LongMessageLines,
-                (chat.long_message_lines, chat.long_message_as_file),
-                cx,
+            .child(
+                self.long_text_limit(
+                    "chat-long-message-lines",
+                    fl!("settings-chat-long-message-lines"),
+                    fl!("settings-chat-long-message-lines-description"),
+                    NumberField::LongMessageLines,
+                    (chat.long_message_lines, chat.long_message_as_file),
+                    cx,
+                )
+                .last(),
+            );
+        div()
+            .child(ui::section(
+                theme,
+                &fl!("settings-chat-section-long-text"),
+                None,
             ))
+            .child(card)
     }
 
     /// A limit's row: the `saved` count, editable only while its rule is `on`.

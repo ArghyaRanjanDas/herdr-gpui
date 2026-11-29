@@ -203,6 +203,7 @@ fn a_sent_prompt_shows_whole_with_its_delivered_note(cx: &mut TestAppContext) {
                 entry: Entry {
                     id: EntryId(41),
                     kind: EntryKind::User {
+                        guest: None,
                         text: "another".into(),
                         files: 0,
                         note: None,
@@ -292,7 +293,7 @@ fn check_burst(cx: &mut TestAppContext, full: bool) {
     // those polls between frames, as when the window has been in the background.
     view.update(cx, |view, _| {
         wait_until(|| {
-            view.chats.poll(Instant::now());
+            view.chats.poll(Instant::now(), |_| true);
             let entries = &view
                 .chats
                 .pane("w1:p1")

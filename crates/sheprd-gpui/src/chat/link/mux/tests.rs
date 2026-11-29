@@ -50,7 +50,10 @@ fn chats_on_one_host_share_one_multiplexer() {
         starts.fetch_add(1, Ordering::SeqCst);
         Ok(echoing())
     };
+    assert!(!registry.multiplexed("host"));
     let first = registry.open("host", &endpoint(), 0, start).unwrap();
+    // Its chats may now attach as many as it carries.
+    assert!(registry.multiplexed("host"));
     let second = registry.open("host", &endpoint(), 0, start).unwrap();
     assert_eq!(starts.load(Ordering::SeqCst), 1);
     assert_ne!(first.id(), second.id());
@@ -74,6 +77,7 @@ fn a_host_that_refuses_falls_back_without_asking_again() {
     assert!(registry.open("old", &endpoint(), 0, refuse).is_none());
     assert!(registry.open("old", &endpoint(), 0, refuse).is_none());
     assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert!(!registry.multiplexed("old"));
 }
 
 #[test]
@@ -112,9 +116,12 @@ fn an_older_program_is_told_from_an_unreachable_host() {
 
 #[test]
 fn a_greeting_host_multiplexes() {
-    // A host's greeting by hand, then it waits for frames.
+    // A host's greeting by hand, then it waits for frames. The shell stays
+    // to hold its stdout open: `exec cat >/dev/null` would close the only
+    // writer, and the multiplexer would end on that end of file, racing
+    // the check below.
     let hello = r"\001\000\000\000\000\020\000\000\000SHEPRDMX\001\000\000\000\100\000\000\000";
-    let mux = spawn(shell(&format!("printf '{hello}'; exec cat >/dev/null")), ()).unwrap();
+    let mux = spawn(shell(&format!("printf '{hello}'; cat >/dev/null")), ()).unwrap();
     assert!(!mux.is_ended());
     mux.shutdown();
 }

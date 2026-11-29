@@ -50,12 +50,13 @@ sheprd COMMAND --help      # one command
 
 ## Options and output
 
-For app-kept work commands from remote Herdr 2 terminals, the managed shim
-supports notes, mute/status, worktree dialogs/listing, setup/run scripts,
-checkpoint restore, Teleport, and fan-out with scoped replies and the same
-confirmation policy. See [the remote work contract](remote-core-work.md) for
-host/window identity, bounds, cancellation, and the full-binary-only Git
-commands. Remote notes listings are restricted to the caller's host.
+For app-kept work and tab commands from remote Herdr 2 terminals, the managed
+shim supports scoped `tab [list]` and `tab close-finished [ID...] [--dry-run]`,
+notes, mute/status, worktree dialogs/listing, setup/run scripts, checkpoint
+restore, Teleport, and fan-out with scoped replies and the same confirmation
+policy. See [the remote work contract](remote-core-work.md) for host/window
+identity, bounds, cancellation, and the full-binary-only Git commands. Remote
+tab and notes listings are restricted to the caller's workspace/host.
 
 Every command accepts:
 
@@ -139,7 +140,8 @@ Sheprd** entry, which both Windows installers add, runs this command through
 
 | Command | What it does |
 | --- | --- |
-| `tab [list]` | Pages, code, reviews, and Devices tabs with IDs |
+| `tab [list] [--workspace]` | Pages, code, reviews, Devices, and Herdr 2 terminal tabs with IDs. `--workspace` restricts the listing to the caller's workspace and host, includes per-pane agent/lifecycle status and `close_finished` eligibility, and with `--json` returns `{"tabs": [...], "omitted": N}` |
+| `tab close-finished [ID...] [--dry-run]` | Revalidate live core state and close only Herdr 2 terminal tabs in the caller's workspace and host whose panes are all definitively finished (`done` while running). Protects the caller's tab, preserves focus, rejects cross-workspace/cross-host IDs, and returns closed and skipped tabs with reasons (`--dry-run` previews without closing) |
 | `tab focus\|close ID` | |
 | `browser open\|reload\|feedback` | Files and web addresses open in a background tab. Use `--focus` to select it or `--beside` for a visible split. See [browser tabs](../crates/sheprd-gpui/README.md#browser-tabs) |
 | `browser list` | Page tabs only |
@@ -554,8 +556,19 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone guide TEXT [--highlight TARGET]` | Replace the persistent top banner, optionally highlighting a control; maximum three lines including the source |
 | `phone guide --clear` | Clear this computer's banner and highlight; tapping the banner also dismisses both and opens the caller's chat, and its close button only dismisses |
 | `phone show TEXT` | A note on the phone, from this computer's agent (at most 500 characters); tapping it opens the caller's chat |
+| `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
+| `phone luau DIR --reset` | Back to the bundled Luau of that screen |
+| `phone share FILE` | Publish a private copy on this computer and print its seven-day iOS chat link. With `--json`, read the `url` field |
+| `phone snapshot [--out FILE]` | A JPEG of what the app shows, written to FILE or printed as a path; the person sees a note that it was taken. Refused while it shows another computer's chat or terminal, or a tab while another computer is paired. A debug build only |
 
-Every `phone` command takes `--device ID|NAME`; without it, the phone with
+For a screencast, run `sheprd phone share walkthrough.mp4` on the paired
+computer that serves the chat. Use the returned URL as the target of a Markdown
+link. A tap downloads the copy through the paired connection, plays movies, previews
+supported documents, and offers Share to save it. The computer must be reachable
+during download. Each file can be up to 512 MiB. The host holds up to 256 files
+and 2 GiB in total. Expired copies are reclaimed by the daemon or the next share.
+
+Phone-driving commands take `--device ID|NAME`; without it, the phone with
 the most recent connection traffic is selected. This is not proof of user
 attention. Each native phone chat prompt carries the authenticated device
 ID in its Sheprd note. Agents should pass that ID explicitly, including
@@ -592,6 +605,8 @@ of `locked`, `not_found`, `off`, or `other`.
 sheprd phone open
 sheprd phone open changes
 sheprd phone show "Tests pass; the PR is ready for review"
+sheprd phone luau ios/Luau/pull-requests --watch
+sheprd phone snapshot --out /tmp/phone.jpg
 sheprd phone state --json
 ```
 
@@ -716,6 +731,26 @@ event the new run has kept, so a restart never hides events.
 sheprd events --follow --kind tab_closed
 sheprd wait tab-closed 12 --timeout 600
 sheprd wait window            # also waits for the app to start
+```
+
+### Persistent modals & agent interactions
+
+`modal` triggers persistent in-window modals, always-on-top global HUD alerts (such as YubiKey touch prompts), secret-safe vault injection (`0600` `.env` file or private vault without entering chat history or LLM context), the floating Dynamic Progress Pill, shared human + agent runbooks, drop-zones, focused mini-diffs, spotlights, and semantic audio + Edge Light cues. Every subcommand accepts `--json` and `--window`.
+
+```sh
+sheprd modal [list]
+sheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [BODY...]
+sheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [BODY...]
+sheprd modal otp [--title TITLE] [BODY...]
+sheprd modal oauth --url URL [--code CODE] [--title TITLE] [BODY...]
+sheprd modal secret --key NAME --dest env-file:PATH|keychain:NAME [--title TITLE] [--reason TEXT] [--save-keychain]
+sheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done]
+sheprd modal runbook --title TITLE 'agent: Step 1 | you: Tap YubiKey'
+sheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window]
+sheprd modal diff [--title TITLE] [--file PATH] DIFF...
+sheprd modal spotlight --title TITLE --target TARGET [--step '1/2'] [BODY...]
+sheprd modal cue yubikey|decision|secret|countdown|done
+sheprd modal clear [--id ID | --all]
 ```
 
 ## Updating Sheprd on other machines

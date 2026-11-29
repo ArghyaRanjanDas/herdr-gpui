@@ -16,6 +16,43 @@ sheprd-acp restore ENDPOINT  # recover the chat in its kept Herdr 2 shell
 
 `sheprd-acp --help` lists every option and key.
 
+## Scripted chats for recordings
+
+From the repository root, start a scripted chat in a terminal pane:
+
+```sh
+cargo run --locked -p sheprd-acp --features integration-test -- mockup scripts/screencast/fixtures/chat.json
+```
+
+Send **What changed in the sidebar?** in the chat, then **Show me an example.**
+Both prompts use the regular chat session, including streaming Markdown,
+queuing another prompt, and stopping a reply. The `mockup` command is compiled
+only with the `sheprd-acp/integration-test` feature.
+
+A Herdr 1 pane advertises the chat to Sheprd automatically. For a Herdr 2
+native chat, create a recording terminal with the endpoint label that Sheprd
+uses to discover chats. From the repository root on macOS or Linux, with
+`hc` on the path and the test build in the default Cargo target directory:
+
+```sh
+cargo build --locked -p sheprd-acp --features integration-test
+endpoint=$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
+hc run --bg --label "acp=$endpoint" -- env HERDR_PANE_ID= HERDR_ACP_ENDPOINT="$endpoint" \
+  "$PWD/target/debug/sheprd-acp" mockup "$PWD/scripts/screencast/fixtures/chat.json"
+```
+
+Open that terminal in Sheprd to record. An automated attach client can use
+`mockup --headless FILE` to drive the same chat without a terminal display.
+
+Copy the [example script](../../scripts/screencast/fixtures/chat.json) to
+prepare another take. Each key in `replies` is the exact text to type and its
+value is the Markdown to stream. Prompts can be repeated or used in any order.
+An unmatched prompt shows an error and the next prompt can still run. Set
+`tokens_per_second` to an integer from 1 to 240. Each simulated token is up to
+four Unicode characters, including whitespace. An optional top-level `name`
+sets the display name (default `Mockup`). Restart the chat to load an edited
+script. Scripts may be up to 1 MiB.
+
 ## Herdr-core session helpers
 
 These commands connect to the local core using `HC_SOCKET`, its configured
@@ -429,9 +466,12 @@ wheel scroll back through the transcript without changing the prompt.
 
 ## Choosing the agent
 
-`--choose` starts a built-in agent but lets any client switch the chat to
-another one installed on the same machine whenever the agent is idle. A
-switch during a turn is refused with `agent_fixed`. The transcript then carries `harnesses`: the agents installed here (and
+Every built-in agent chat (whether started interactively, by another agent, or
+continued with `--load`, `--resume`, or `restore`) lets any client switch the
+chat to another built-in agent installed on the same machine whenever the agent
+is idle. `--choose` is accepted for compatibility and refused only for a custom
+command (`-- COMMAND`). A switch during a turn is refused with `agent_fixed`.
+The transcript then carries `harnesses`: the agents installed here (and
 the one the chat started with, even when only `npx` can run it) and the one
 running now. **Ctrl+O** shows it as the first row here; a client sends
 `SetAgent`.
@@ -461,8 +501,8 @@ handed only what happened since it last took part. When it cannot continue
 that session, it starts a new one and is handed the whole conversation. The
 handoff is built by `sheprd_chat_protocol::handoff`.
 
-`--choose` refuses a custom command, extra agent arguments, `--load`, and
-`--resume`, since another agent could not take any of them over.
+A custom command (`-- COMMAND`) keeps agent switching off, and passing
+`--choose` with one is refused.
 
 ## Behaviour
 
@@ -524,7 +564,19 @@ handoff is built by `sheprd_chat_protocol::handoff`.
     which it belongs to, and its words stay out of the conversation. Copilot
     sends none of its sub-agent's steps. Neither can be stopped, as ACP has no
     request for it.
-  - **Gemini** and **Pi** report no sub-agents or background shells.
+  - **All supported agents**: ordinary ACP execution calls populate **Shells**.
+    Tool updates are matched by call ID, including updates carrying only a status.
+    Explicit bridge reports take precedence for background work and stop controls.
+    Antigravity's `invoke_subagent` and workflow tools and Muse's monitor and
+    workflow calls also appear under their activity sections.
+  - **Antigravity**: `update_steps` supplies the plan. Older `run_command`
+    background receipts keep the shell active until a final exit or the held
+    prompt returns. **Muse**: `write_todos` or a native ACP plan supplies the
+    checklist. A managed bash invocation can outlive the prompt and ends with
+    its final ACP status, even when its raw output repeats the launch receipt.
+  - **Kimi**: the adapter streams a title such as `Shell: pwd` and JSON arguments
+    in the tool's text block. Complete arguments supply commands, file locations
+    and checklist entries. A later ACP plan takes precedence.
   - Anything still running when the agent exits is marked as stopped.
 
 ## Limits

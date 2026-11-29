@@ -229,6 +229,7 @@ chat-rail-changed = Changed
 chat-rail-pull-requests = Pull requests
 chat-rail-subagents = Sub-agents
 chat-rail-shells = Shells
+chat-rail-tasks = Tasks
 chat-rail-monitors = Monitors
 chat-rail-running = { $count } running
 chat-rail-ended = { $count } ended
@@ -246,8 +247,8 @@ chat-running-subagents = { $count ->
    *[other] { $count } sub-agents
 }
 chat-running-shells = { $count ->
-    [one] { $count } background shell
-   *[other] { $count } background shells
+    [one] { $count } shell
+   *[other] { $count } shells
 }
 chat-running-monitors = { $count ->
     [one] { $count } monitor

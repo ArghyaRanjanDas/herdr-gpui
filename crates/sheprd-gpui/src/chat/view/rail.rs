@@ -257,6 +257,7 @@ impl SheprdWindow {
             (RailSection::Subagents, fl!("chat-rail-subagents")),
             (RailSection::Shells, fl!("chat-rail-shells")),
             (RailSection::Monitors, fl!("chat-rail-monitors")),
+            (RailSection::Tasks, fl!("chat-rail-tasks")),
         ]
         .into_iter()
         .filter_map(|(section, title)| {

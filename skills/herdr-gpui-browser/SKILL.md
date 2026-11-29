@@ -326,13 +326,19 @@ are returned (WSL maps the saved artifact). If transfer is unavailable or fails,
 the app warns and returns textual notes without unreadable local paths. SSH/cloud
 screenshot transfer currently requires a Linux or macOS desktop client.
 
-The remote Herdr 2 shim also supports `worktree status|mute|unmute|list`,
+The remote Herdr 2 shim also supports `tab [list]`,
+`tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list`,
 `worktree create [BRANCH]`, `worktree open|delete`, `notes list|get|set|clear`,
 `scripts setup|run`, `checkpoint restore [ID]`, `teleport --to HOST`, and
 `fan-out PROMPT [--agent KIND[:N]]...`. These require Python 3 and a driving
 tab in a connected window. `--window ID` must name a window holding that
 terminal on that host; dialogs require its host selected and retain normal
-confirmation/trust. Remote `notes list` lists only that host's notes.
+confirmation/trust. Remote `tab list` and `tab close-finished` are strictly
+scoped to the caller's workspace and host, protect the caller's own tab,
+revalidate authoritative live agent status (`done` while running) immediately
+before closing without changing focus, and report closed and skipped tabs with
+reasons; arbitrary `tab focus`/`tab close` remain unsupported on the shim.
+Remote `notes list` lists only that host's notes.
 Replies confirm preparation, not the user's approval. After timeout or
 cancellation, inspect the app before retrying: the request is never replayed
 automatically, and an already launched trusted script cannot be undone by
@@ -508,7 +514,8 @@ what Sheprd shows or keeps.
 | List a pull request you changed without `gh` in your chat's side rail (`gh pr` commands show there on their own) | `sheprd chat pr add https://github.com/OWNER/REPO/pull/N`; `sheprd chat pr` lists them |
 | Move a terminal agent into a native chat, keeping its conversation (an agent that is idle, in another pane) | `sheprd chat convert --pane ID`, then `sheprd chat` for its status |
 | Render existing Linux Codex/Claude conversations in their current panes | `sheprd config set chat.render_existing true` (needs `features.acp_chats`, on by default); `chat status --json` reports the session and input mode |
-| List or focus the app's windows and its own tabs | `sheprd window`, `sheprd tab`, `sheprd tab focus ID` |
+| List or focus the app's windows and its own tabs | `sheprd window`, `sheprd tab`, `sheprd tab list --workspace`, `sheprd tab focus ID` |
+| Close only definitively finished Herdr 2 agent tabs in your workspace without changing focus | `sheprd tab close-finished [ID...] [--dry-run]` |
 | Read the alerts the user may have missed | `sheprd window alerts` |
 | Block until something happens in the app | `sheprd wait tab-closed ID --timeout 600`, `sheprd events --follow` |
 | Read or change a Sheprd setting | `sheprd config get KEY`, `sheprd config set KEY VALUE` |
@@ -525,16 +532,19 @@ what Sheprd shows or keeps.
 | Check whether iPhone pushes go out (off, or through the push relay) and whether the last ones worked, here and on each linked host; read-only, the user turns the push relay off or on in Settings | `sheprd remote push-status --json` |
 | Check that iPhone notifications arrive: send each paired phone a test alert through the push relay | `sheprd remote test-push --json` |
 | See the user's fleet of computers and phones and which hosts each reaches, ask to remove one, invite the computers this Sheprd reaches, or join another computer's fleet (the user confirms in Settings > Fleet) | `sheprd fleet status --json`, `sheprd fleet remove MEMBER`, `sheprd fleet invite --all`, `sheprd fleet join [MACHINE]` |
+| Link a screencast or document in a conversation for iPhone or iPad | Run `sheprd phone share FILE` on the computer serving the chat. Put the returned URL in a Markdown link. Opening it downloads the file. |
 | Bring the user to a screen in the Sheprd phone app (your chat, a terminal, a workspace or its changes, a tab), read which screen it shows, or put a note in front of them there; only while the app is open and they allowed agents on this computer | `sheprd phone open`, `sheprd phone open changes`, `sheprd phone state --json`, `sheprd phone show TEXT` |
+| Change a Luau screen of the phone app while it runs and check it landed (a debug build of the app only) | `sheprd phone luau ios/Luau/pull-requests --watch`, `sheprd phone luau DIR --reset`, `sheprd phone snapshot --out /tmp/phone.jpg` then read the picture |
 | Add another computer running Sheprd on any network from its pairing link (piped on stdin, never an argument); the user clicks Pair | `sheprd remote add-link < FILE` |
 | Keep this computer's listen token for a private relay (piped on stdin, never an argument), or forget it | `sheprd remote relays token ENDPOINT < FILE`, `sheprd remote relays token ENDPOINT --clear` |
 | List active read-only shared sessions, or open the Share this session dialog for the user to preview and confirm | `sheprd remote shares --json`, `sheprd remote share [--pane ID]` |
 | Open speaking voice settings to connect or preview a provider | `sheprd ui settings voice`, `sheprd phone open settings voice --device ID` |
 | Point out a Settings control with a persistent explanation on desktop or phone | `sheprd ui settings --json`, `sheprd ui guide TEXT --highlight ROW_ID`, `sheprd phone targets --json`, `sheprd phone guide TEXT --highlight TARGET --device ID` |
+| Trigger a persistent window modal, global always-on-top YubiKey/urgent HUD, secret-safe vault prompt, floating progress pill, runbook, drop-zone, mini-diff, spotlight, or semantic cue | `sheprd modal show\|urgent --title "..."`, `sheprd modal secret --key K --dest env-file:.env.local`, `sheprd modal progress --title "..." --percent 68`, `sheprd modal clear` |
 | Keep the machine awake during a long job | `sheprd caffeine on --for 2h` |
 | Check whether the app runs, and which windows and hosts it has | `sheprd status` |
 
-Phone commands accept `--device ID` (or a unique name). Each native phone
+Phone control commands accept `--device ID` (or a unique name). Each native phone
 message's Sheprd note gives its authenticated device ID: pass that ID on
 every phone control command. A later message can come from
 a different phone or the desktop; use the latest message's target, never

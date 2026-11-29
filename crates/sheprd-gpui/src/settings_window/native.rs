@@ -12,10 +12,10 @@ use fonts::verify_fonts;
 use themes::verify_themes;
 pub(crate) use window_close::verify_native_close;
 
-/// Where the Sidebar page painted, after the section rows.
-pub(super) const SIDEBAR_PAGE: usize = Section::ALL.len();
+/// Where the Sidebar page painted, after the sidebar pane rows.
+pub(super) const SIDEBAR_PAGE: usize = Pane::ALL.len();
 
-/// The section rows, by index in `Section::ALL`, then the Sidebar page.
+/// The sidebar pane rows, by index in `Pane::ALL`, then the Sidebar page.
 #[derive(Default)]
 struct Layout([Option<Bounds<Pixels>>; SIDEBAR_PAGE + 1]);
 impl Global for Layout {}
@@ -159,12 +159,13 @@ pub(crate) async fn verify_native(
                 .timer(Duration::from_millis(10))
                 .await;
         }
-        for (index, section) in Section::ALL.iter().copied().enumerate() {
+        for (index, pane) in Pane::ALL.iter().copied().enumerate() {
+            let section = pane.root();
             // A short window scrolls the category list; bring this one into view.
             AnyWindowHandle::from(settings)
                 .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
             settings.update(cx, |view, _, cx| {
-                view.navigation_scroll.scroll_to_item(section.nav_item());
+                view.navigation_scroll.scroll_to_item(pane.nav_item());
                 cx.notify();
             })?;
             let (target, bounds) =
@@ -225,7 +226,7 @@ pub(crate) async fn verify_native(
                     "Settings category list escapes the window: {list:?}"
                 );
                 let mut bottom = None;
-                for (index, bounds) in cx.global::<Layout>().0[..Section::ALL.len()]
+                for (index, bounds) in cx.global::<Layout>().0[..Pane::ALL.len()]
                     .iter()
                     .enumerate()
                 {
@@ -242,49 +243,6 @@ pub(crate) async fn verify_native(
                 ensure!(!view.saving, "navigation started a settings write");
                 Ok(())
             })??;
-            if section == Section::Fonts {
-                verify_fonts(settings, source, expected, cx).await?;
-            }
-            #[cfg(feature = "mockup")]
-            if section == Section::Plugins {
-                let extension = if expected.width == px(960.) {
-                    "plugins.png"
-                } else {
-                    "plugins-narrow.png"
-                };
-                capture_settings(settings, extension, cx).await?;
-            }
-            #[cfg(feature = "mockup")]
-            if std::env::var_os("HERDR_TEST_SETTINGS_CAPTURE").is_some()
-                && matches!(section, Section::Sidebar | Section::General)
-            {
-                let extension = match (section, expected.width == px(960.)) {
-                    (Section::Sidebar, true) => Some("sidebar.png"),
-                    (Section::Sidebar, false) => Some("sidebar-narrow.png"),
-                    (_, true) => Some("general.png"),
-                    _ => None,
-                };
-                if let Some(extension) = extension {
-                    // Example hosts so the shot shows swatch rows: a draft
-                    // only, discarded below, so the sandbox file is untouched.
-                    let seeded = section == Section::Sidebar;
-                    settings.update(cx, |view, _, cx| {
-                        if seeded {
-                            let mut intent = SidebarIntent::of(&view.config);
-                            intent.style.hosts.insert("Personal".into(), 0x3a4a6b); // i18n: data
-                            intent.style.hosts.insert("Work".into(), 0x5a3a3a); // i18n: data
-                            view.preview_sidebar(intent, cx);
-                        }
-                        view.body_scroll.set_offset(Point::default());
-                        cx.notify();
-                    })?;
-                    let captured = capture_settings(settings, extension, cx).await;
-                    if seeded {
-                        settings.update(cx, |view, _, cx| view.discard_sidebar_draft(cx))?;
-                    }
-                    captured?;
-                }
-            }
             if section == Section::Theme {
                 let columns = if expected.width == px(960.) { 4 } else { 2 };
                 if columns == 2 {
@@ -365,6 +323,55 @@ pub(crate) async fn verify_native(
                         cx.notify();
                     })?;
                     capture_settings(settings, "theme.png", cx).await?;
+                }
+            }
+            if pane == Pane::Appearance {
+                settings.update(cx, |view, window, cx| {
+                    view.select_section(Section::Fonts, window, cx)
+                })?;
+                verify_fonts(settings, source, expected, cx).await?;
+            }
+            #[cfg(feature = "mockup")]
+            if pane == Pane::Code {
+                settings.update(cx, |view, window, cx| {
+                    view.select_section(Section::Plugins, window, cx)
+                })?;
+                let extension = if expected.width == px(960.) {
+                    "plugins.png"
+                } else {
+                    "plugins-narrow.png"
+                };
+                capture_settings(settings, extension, cx).await?;
+            }
+            #[cfg(feature = "mockup")]
+            if std::env::var_os("HERDR_TEST_SETTINGS_CAPTURE").is_some()
+                && matches!(section, Section::Sidebar | Section::General)
+            {
+                let extension = match (section, expected.width == px(960.)) {
+                    (Section::Sidebar, true) => Some("sidebar.png"),
+                    (Section::Sidebar, false) => Some("sidebar-narrow.png"),
+                    (_, true) => Some("general.png"),
+                    _ => None,
+                };
+                if let Some(extension) = extension {
+                    // Example hosts so the shot shows swatch rows: a draft
+                    // only, discarded below, so the sandbox file is untouched.
+                    let seeded = section == Section::Sidebar;
+                    settings.update(cx, |view, _, cx| {
+                        if seeded {
+                            let mut intent = SidebarIntent::of(&view.config);
+                            intent.style.hosts.insert("Personal".into(), 0x3a4a6b); // i18n: data
+                            intent.style.hosts.insert("Work".into(), 0x5a3a3a); // i18n: data
+                            view.preview_sidebar(intent, cx);
+                        }
+                        view.body_scroll.set_offset(Point::default());
+                        cx.notify();
+                    })?;
+                    let captured = capture_settings(settings, extension, cx).await;
+                    if seeded {
+                        settings.update(cx, |view, _, cx| view.discard_sidebar_draft(cx))?;
+                    }
+                    captured?;
                 }
             }
         }

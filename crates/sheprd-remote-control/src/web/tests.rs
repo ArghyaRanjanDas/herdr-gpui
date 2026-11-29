@@ -16,6 +16,7 @@ use tower::ServiceExt;
 mod apns_delivery;
 mod apps;
 mod attention;
+mod browser_pages;
 mod changes;
 mod convert;
 #[cfg(unix)]
@@ -43,6 +44,7 @@ mod pull_requests;
 mod rename;
 mod routes;
 mod service_worker;
+mod shared_files;
 mod shortcuts;
 mod stream;
 #[cfg(unix)]
@@ -90,6 +92,7 @@ pub(crate) fn state_lending(
     let seen = Origins::load(dir, authority.fingerprint());
     let auth = Auth::load(dir, Limits::default()).unwrap();
     let (pull_requests, _) = tokio::sync::watch::channel(Arc::new(Default::default()));
+    let (browser_tabs, _) = tokio::sync::watch::channel(Arc::new(Default::default()));
     Arc::new(State {
         apns: crate::apns::Delivery::Off,
         apps: auth.apps(),
@@ -116,6 +119,7 @@ pub(crate) fn state_lending(
         previews: Default::default(),
         privacy: Privacy::Generic,
         pull_requests,
+        browser_tabs,
         push: None,
         launches: Default::default(),
         pushes: Default::default(),
@@ -235,11 +239,11 @@ fn a_bearer_token_is_read_from_its_header() {
 #[test]
 fn branch_names_follow_gits_rules() {
     for good in ["feat/remote", "fix-1.2", "a_b"] {
-        assert!(api::valid_branch(good), "{good}");
+        assert!(valid_branch(good), "{good}");
     }
     for bad in [
         "-x", "a..b", "a b", "a/", "x.lock", "a@{1}", "/a", "a//b", "a;rm",
     ] {
-        assert!(!api::valid_branch(bad), "{bad}");
+        assert!(!valid_branch(bad), "{bad}");
     }
 }

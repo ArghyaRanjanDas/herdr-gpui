@@ -3,7 +3,7 @@
 //! still exist. Titles and descriptions are message IDs in `settings.ftl`,
 //! which the pages show the rows by too.
 // i18n: migrated
-use super::Section;
+use super::{Section, ui};
 use crate::{config::Feature, i18n};
 
 pub(super) struct Entry {
@@ -13,6 +13,8 @@ pub(super) struct Entry {
     pub title: &'static str,
     /// The message describing it, or empty when it has none.
     pub description: &'static str,
+    /// Which config file stores this setting (for Herdr/Sheprd scope filters).
+    pub source: ui::Source,
     /// When the page renders this row; search offers it only then.
     pub availability: Availability,
 }
@@ -50,6 +52,13 @@ impl Entry {
             ..self
         }
     }
+
+    const fn herdr(self) -> Self {
+        Self {
+            source: ui::Source::Herdr,
+            ..self
+        }
+    }
 }
 
 const fn entry(
@@ -63,14 +72,28 @@ const fn entry(
         id,
         title,
         description,
+        source: ui::Source::Sheprd,
         availability: Availability::Always,
     }
 }
 
-/// A `[features]` flag's row on the General page.
+/// A `[features]` flag's row: cloud toggles live in Cloud & VMs, other flags
+/// live in Labs.
 const fn feature(feature: Feature) -> Entry {
+    let section = if feature.is_cloud() {
+        #[cfg(feature = "cloud")]
+        {
+            Section::CloudDevices
+        }
+        #[cfg(not(feature = "cloud"))]
+        {
+            Section::Labs
+        }
+    } else {
+        Section::Labs
+    };
     entry(
-        Section::General,
+        section,
         feature.setting_id(),
         feature.message(),
         feature.description_message(),
@@ -96,7 +119,8 @@ pub(super) const CATALOG: &[Entry] = &[
         "theme-follow",
         "settings-theme-follow",
         "settings-theme-follow-description",
-    ),
+    )
+    .herdr(),
     entry(
         Section::Theme,
         "theme-contrast",
@@ -162,6 +186,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "sidebar-change-counts",
         "settings-sidebar-change-counts",
         "settings-sidebar-change-counts-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-show-changes-panel",
+        "settings-sidebar-show-changes-panel",
+        "settings-sidebar-show-changes-panel-description",
     ),
     entry(
         Section::Sidebar,
@@ -396,7 +426,7 @@ pub(super) const CATALOG: &[Entry] = &[
     // Under the flags; its button works while the MCP server is on.
     #[cfg(feature = "mcp")]
     entry(
-        Section::General,
+        Section::Labs,
         "general-mcp-config",
         "mcp-settings-copy",
         "mcp-settings-copy-description",
@@ -406,7 +436,8 @@ pub(super) const CATALOG: &[Entry] = &[
         "general-copy-on-select",
         "settings-general-copy-on-select",
         "settings-general-copy-on-select-description",
-    ),
+    )
+    .herdr(),
     entry(
         Section::General,
         "general-copied-toast",
@@ -450,7 +481,7 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-tabs-layout",
         "settings-tabs-layout-description",
     ),
-    entry(Section::Tabs, "tabs-position", "settings-tabs-position", ""),
+    entry(Section::Tabs, "tabs-position", "settings-tabs-position", "").herdr(),
     entry(
         Section::Tabs,
         "tabs-agent-title",
@@ -462,7 +493,8 @@ pub(super) const CATALOG: &[Entry] = &[
         "tabs-hide-single",
         "settings-tabs-hide-single",
         "",
-    ),
+    )
+    .herdr(),
     entry(
         Section::Tabs,
         "tabs-confirm-tab",
@@ -504,7 +536,8 @@ pub(super) const CATALOG: &[Entry] = &[
         "tabs-pane-history",
         "settings-tabs-pane-history",
         "settings-tabs-pane-history-description",
-    ),
+    )
+    .herdr(),
     entry(
         Section::Chat,
         "chat-layout",
@@ -546,6 +579,24 @@ pub(super) const CATALOG: &[Entry] = &[
         "chat-message-effects",
         "settings-chat-message-effects",
         "settings-chat-message-effects-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-agent-modals",
+        "settings-chat-agent-modals",
+        "settings-chat-agent-modals-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-global-modals",
+        "settings-chat-global-modals",
+        "settings-chat-global-modals-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-progress-pill",
+        "settings-chat-progress-pill",
+        "settings-chat-progress-pill-description",
     ),
     entry(
         Section::Chat,
@@ -618,7 +669,8 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-delivery",
         "settings-notif-delivery",
         "settings-notif-delivery-description",
-    ),
+    )
+    .herdr(),
     entry(
         Section::Notifications,
         "notif-finished",
@@ -654,7 +706,8 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-sound",
         "settings-notif-sound",
         "settings-notif-sound-description",
-    ),
+    )
+    .herdr(),
     entry(
         Section::Notifications,
         "notif-volume",
@@ -783,7 +836,8 @@ pub(super) const CATALOG: &[Entry] = &[
         "config-shared",
         "settings-config-shared",
         "settings-config-shared-description",
-    ),
+    )
+    .herdr(),
     entry(
         Section::Configuration,
         "config-reload",
@@ -792,9 +846,9 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
 ];
 
-/// Indices into [`CATALOG`] of the entries whose title, description or page
-/// name contains `query`, ignoring case, in catalog order. Each is matched in
-/// the current locale and in English, as the palette matches commands.
+/// Indices into [`CATALOG`] of the entries whose title, description, page, or
+/// owning pane name contains `query`, ignoring case, in catalog order. Each is
+/// matched in the current locale and in English, as the palette matches commands.
 pub(super) fn search(query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -804,11 +858,16 @@ pub(super) fn search(query: &str) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, entry)| {
-            [entry.title, entry.description, entry.section.message()]
-                .iter()
-                .filter(|id| !id.is_empty())
-                .flat_map(|id| [i18n::message(id, &[]), i18n::english(id, &[])])
-                .any(|text| text.to_lowercase().contains(&query))
+            [
+                entry.title,
+                entry.description,
+                entry.section.message(),
+                entry.section.pane().message(),
+            ]
+            .iter()
+            .filter(|id| !id.is_empty())
+            .flat_map(|id| [i18n::message(id, &[]), i18n::english(id, &[])])
+            .any(|text| text.to_lowercase().contains(&query))
         })
         .map(|(index, _)| index)
         .collect()

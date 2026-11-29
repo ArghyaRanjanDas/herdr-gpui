@@ -1,7 +1,12 @@
 //! The app's own tabs: pages, code, reviews, the orchestrator, and the
 //! Devices overview, which Herdr does not know about.
+mod finished;
 mod machine;
 
+pub use finished::{
+    AgentStatus, CloseFinishedSummary, ClosedTab, MAX_CLOSE_FINISHED_IDS, PaneLifecycle,
+    SkipReason, SkippedTab, TabCloseEligibility, TabPaneInfo,
+};
 pub use machine::{AgentCapabilities, GuestArch, GuestOs, MachineCapabilities};
 
 use super::cloud::ExecInfo;
@@ -36,10 +41,21 @@ pub const MAX_MACHINE_HOST: usize = 256;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TabOp {
-    /// Every app tab, or only browser pages.
+    /// Every app tab, or only browser pages, optionally scoped to the caller's workspace.
     List {
         #[serde(default)]
         pages: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        workspace: bool,
+    },
+    /// Close only Herdr 2 terminal tabs in the caller's workspace whose agents
+    /// are definitively finished (`done` while running), never closing the
+    /// caller's own tab or working/blocked/idle/unknown/mixed tabs.
+    CloseFinished {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ids: Option<Vec<u64>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
     },
     Focus {
         id: u64,
@@ -289,7 +305,8 @@ impl TabOp {
                 } else {
                     0
                 }),
-            Self::Code { .. }
+            Self::CloseFinished { .. }
+            | Self::Code { .. }
             | Self::Edit { .. }
             | Self::Devices
             | Self::Machine { .. }
@@ -406,6 +423,10 @@ pub enum TabKind {
     Machine,
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabInfo {
     pub id: u64,
@@ -418,6 +439,18 @@ pub struct TabInfo {
     pub host: String,
     /// The pane that opened the tab, when an agent did.
     pub opened_by: Option<String>,
+    /// Whether this tab is the caller's own driving tab.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caller: bool,
+    /// Whether this tab is a read-only mirror rather than driving its terminals.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirror: bool,
+    /// Authoritative per-pane agent and lifecycle info for Herdr 2 terminal tabs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panes: Vec<TabPaneInfo>,
+    /// Whether `tab close-finished` may close this tab now, based on authoritative state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_finished: Option<TabCloseEligibility>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,7 +458,10 @@ pub struct TabInfo {
 pub enum Reply {
     Tabs {
         tabs: Vec<TabInfo>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted: usize,
     },
+    ClosedFinished(CloseFinishedSummary),
     Opened {
         id: u64,
         workspace: String,

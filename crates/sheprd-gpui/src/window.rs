@@ -496,6 +496,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) wheel: WheelAccumulator,
     /// A press on a workspace row that may lift it for reordering.
     pub(crate) workspace_drag: Option<sidebar::WorkspaceDrag>,
+    /// Cached worktree task context files (`herdr/context.json`) for checkouts
+    /// created from a PR or issue.
+    pub(crate) worktree_origins: crate::space_origin::WorktreeOriginCache,
     /// The worktree script being located, read, trusted, or opened.
     pub(crate) worktree_script: Option<crate::worktree_scripts::Job>,
     /// Files dropped on a WSL pane whose paths are still being mapped; input
@@ -786,6 +789,7 @@ impl SheprdWindow {
             cx.notify();
         }
         self.publish_remote_pull_requests(cx);
+        self.publish_remote_browser_tabs(cx);
         self.publish_github_account(cx);
         self.sync_remote_hosts(window, cx);
         self.reach_device_tags(cx);
@@ -793,6 +797,9 @@ impl SheprdWindow {
         self.update_merged_cleanup(window, cx);
         self.follow_removed_front(cx);
         if self.update_git() {
+            cx.notify();
+        }
+        if self.follow_changes_panel(cx) {
             cx.notify();
         }
         if self.update_usage(cx) {

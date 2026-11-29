@@ -185,3 +185,53 @@ fn a_terminal_names_the_pane_its_menu_may_move_into_a_chat() {
     let wire = serde_json::to_value(&none).unwrap();
     assert!(wire.get("convert").is_none());
 }
+
+#[test]
+fn browser_tabs_are_listed_in_their_workspace_for_the_same_boot() {
+    use crate::control::browser_tabs::{BrowserTab, BrowserTabs, TabPage};
+    let tab = |id, page| BrowserTab {
+        id,
+        workspace_id: "w1".into(),
+        title: String::new(),
+        page,
+    };
+    let tabs = BrowserTabs {
+        boot_id: "b".into(),
+        tabs: vec![
+            tab(
+                3,
+                TabPage::File {
+                    root: "/tmp/mocks".into(),
+                    entry: "v1/My Mock.html".into(),
+                },
+            ),
+            tab(
+                4,
+                TabPage::Web {
+                    url: "http://localhost:5173/app?x=1#/settings".into(),
+                },
+            ),
+            tab(
+                5,
+                TabPage::Web {
+                    url: "https://docs.rs/".into(),
+                },
+            ),
+        ],
+        theme_css: String::new(),
+    };
+    let mut home = project(HashMap::new(), &PullRequests::default());
+    home.list_browsers(&tabs, "other boot");
+    assert!(home.workspaces[0].browsers.is_empty());
+    home.list_browsers(&tabs, "b");
+    let json = serde_json::to_value(&home.workspaces[0].browsers).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!([
+            {"tab": "3", "title": "My Mock.html", "kind": "file", "start": "/v1/My%20Mock.html"},
+            {"tab": "4", "title": "localhost", "kind": "web",
+             "url": "http://localhost:5173/app?x=1#/settings", "start": "/app?x=1#/settings"},
+            {"tab": "5", "title": "docs.rs", "kind": "web", "url": "https://docs.rs/"},
+        ])
+    );
+}

@@ -44,6 +44,7 @@ mod search_row;
 mod sessions;
 mod sign_in;
 mod source_chip;
+mod space_origin;
 mod stack;
 mod stack_actions;
 mod stack_inferred;

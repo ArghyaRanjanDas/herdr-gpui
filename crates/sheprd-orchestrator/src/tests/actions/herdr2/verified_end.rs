@@ -5,16 +5,7 @@ use super::*;
 
 /// A core whose `ls` lists `listed` and whose kill may leave `t9` running.
 fn core_listing(dir: &Path, listed: &str) {
-    let script = r#"#!/bin/sh
-printf '%s\n' "$*" >> "$HOME/core-calls"
-case "$1" in
-run) echo '{"address":"t9"}' ;;
-wait) echo '{"ended":true,"exit_code":null,"reason":"status","status":"idle","turn":0}' ;;
-ls) if [ -f "$HOME/listing" ]; then cat "$HOME/listing"; else echo '{"terminals":[]}'; fi ;;
-*) echo '{}' ;;
-esac
-"#;
-    test_executable::write(dir.join("home/.local/bin/herdr-core"), script, 0o755).unwrap();
+    fake_core(dir, "idle");
     if !listed.is_empty() {
         std::fs::write(dir.join("home/listing"), listed).unwrap();
     }
@@ -30,22 +21,9 @@ fn live(address: &str, cwd: &Path) -> String {
 /// The run's own agent in `t9`, as herdr-core lists it: started with the
 /// dispatch's owner label, command, and checkout, so Remove recognizes it.
 fn owned_agent(dir: &Path) -> String {
-    let calls = core_calls(dir);
-    let run = calls.iter().find(|call| call.starts_with("run ")).unwrap();
-    let words: Vec<&str> = run.split(' ').collect();
-    let label = words[words.iter().position(|word| *word == "--label").unwrap() + 1];
-    let (key, value) = label.split_once('=').unwrap();
-    let argv = &words[words.iter().position(|word| *word == "--").unwrap() + 1..];
-    let cwd = checkout(dir);
-    serde_json::json!({
-        "address": "t9",
-        "cwd": cwd,
-        "argv": argv,
-        "labels": {key: value},
-        "state": "live",
-        "foreground": {"argv": argv, "name": argv[0], "cwd": cwd, "pid": 9},
-    })
-    .to_string()
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("home/core-inventory")).unwrap()).unwrap();
+    inventory["terminals"][0].to_string()
 }
 
 fn dispatched(dir: &Path) -> (Site, String) {
@@ -115,15 +93,8 @@ fn a_shell_left_by_a_lost_start_reply_keeps_the_rolled_back_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let site = site(dir.path(), "");
     // The shell starts, but its reply never arrives: no address to record.
-    let script = r#"#!/bin/sh
-printf '%s\n' "$*" >> "$HOME/core-calls"
-case "$1" in
-run) exit 75 ;;
-ls) cat "$HOME/listing" ;;
-*) echo '{}' ;;
-esac
-"#;
-    test_executable::write(dir.path().join("home/.local/bin/herdr-core"), script, 0o755).unwrap();
+    fake_core(dir.path(), "idle");
+    std::fs::write(dir.path().join("home/reject-run"), "").unwrap();
     let listing = format!(r#"{{"terminals":[{}]}}"#, live("t9", &checkout(dir.path())));
     std::fs::write(dir.path().join("home/listing"), listing).unwrap();
     assert!(

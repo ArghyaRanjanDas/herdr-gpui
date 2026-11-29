@@ -24,12 +24,17 @@ extension EnvironmentValues {
 
 private struct ScreenLinkOpening: ViewModifier {
     let device: String
+    @State private var file: SharedFileLink?
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var outer
     @Environment(\.windowRoutes) private var windowRoutes
 
     func body(content: Content) -> some View {
         content.environment(\.openURL, OpenURLAction { url in
+            if let shared = SharedFileLink(url) {
+                file = shared
+                return .handled
+            }
             guard let screen = ScreenLink.screen(url) else {
                 outer(url)
                 return .handled
@@ -47,6 +52,7 @@ private struct ScreenLinkOpening: ViewModifier {
             if !opened { model.message = "That is no longer on \(computerName)." }
             return .handled
         })
+        .sheet(item: $file) { SharedFileViewer(file: $0, device: device) }
     }
 
     private var computerName: String {

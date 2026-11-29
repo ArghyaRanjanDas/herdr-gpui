@@ -30,12 +30,12 @@ pub(super) struct Group<'a> {
 }
 
 impl<'a> Group<'a> {
-    /// `section`'s share of `transcript`. A kind from a newer program is
-    /// listed with the shells, as something left running.
+    /// `section`'s share of `transcript`.
     pub(super) fn of(transcript: &'a Transcript, section: RailSection) -> Self {
         let mine = |activity: &&Activity| match activity.kind {
             ActivityKind::Subagent => section == RailSection::Subagents,
-            ActivityKind::Shell | ActivityKind::Other => section == RailSection::Shells,
+            ActivityKind::Other => section == RailSection::Tasks,
+            ActivityKind::Shell => section == RailSection::Shells,
             ActivityKind::Monitor => section == RailSection::Monitors,
         };
         let (running, mut ended): (Vec<_>, Vec<_>) = transcript
