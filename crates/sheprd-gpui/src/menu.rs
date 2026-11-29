@@ -44,6 +44,8 @@ mod worktree_open;
 mod worktree_render;
 mod worktree_shortcut;
 mod worktree_source;
+#[cfg(test)]
+pub(crate) use worktree_source::Note;
 
 #[cfg(test)]
 mod announcement_tests;

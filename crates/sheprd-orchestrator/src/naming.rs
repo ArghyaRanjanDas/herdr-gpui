@@ -87,6 +87,15 @@ fn branch_hash(branch: &str) -> Option<&str> {
     .then_some(hash)
 }
 
+/// The item whose canonical key matches the hash suffix of an
+/// `agent/<name>-<hash>` branch.
+pub fn item_for_branch<'a>(items: &'a [Item], branch: &str) -> Option<&'a Item> {
+    let hash = branch_hash(branch)?;
+    items
+        .iter()
+        .find(|item| &key_hash(&item.key.canonical())[..HASH] == hash)
+}
+
 /// A Herdr workspace on some branch, on a connected host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveBranch {

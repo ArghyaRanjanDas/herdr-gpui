@@ -117,6 +117,8 @@ mod short_list_scroll;
 #[cfg(test)]
 mod sidebar_cache;
 #[cfg(test)]
+mod space_origin;
+#[cfg(test)]
 mod spacing_overrides;
 #[cfg(test)]
 mod split_pane;
@@ -867,6 +869,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         _chat_drafts: SheprdWindow::observe_chat_drafts(cx),
         _device_tags: cx.observe_global::<crate::device_tags::DeviceTags>(|_, cx| cx.notify()),
         _worktree_notes: SheprdWindow::observe_worktree_notes(window, cx),
+        worktree_origins: Default::default(),
         prefix_armed: false,
         resize_mode: false,
         server_keys: None,

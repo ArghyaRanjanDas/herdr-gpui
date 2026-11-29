@@ -471,7 +471,7 @@ impl SheprdWindow {
         }
         if matches!(ask, Ask::Create { .. }) {
             if let Some(note) = landing.note {
-                crate::menu::worktree_source::write_note(note, path.clone(), cx);
+                self.write_note(Some(landing.endpoint.clone()), note, path.clone(), cx);
             }
             if let Some(mut setup) = landing.setup {
                 setup.checkout = Some(crate::worktree_scripts::Checkout {

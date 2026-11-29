@@ -17,7 +17,7 @@ mod tests;
 
 pub(crate) use {
     branches::{Branch, list_on as list_branches_on},
-    context::write_on as write_context,
+    context::{SavedContext, read_local as read_local_context, write_on as write_context},
     lookup::{Accounts, Lookup},
     model::{Item, Kind},
 };

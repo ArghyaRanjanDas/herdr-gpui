@@ -19,6 +19,121 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const DIRECTORY: &str = "herdr";
+const MAX_GIT_FILE_BYTES: u64 = 4096;
+const MAX_CONTEXT_BYTES: u64 = 64 * 1024;
+const SCHEMA: &str = "herdr-gpui/agent-context/1";
+
+/// The persisted task context read back from a checkout's `herdr/context.json`,
+/// or captured when Sheprd writes one for a new worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedContext {
+    pub(crate) kind: Kind,
+    pub(crate) forge: String,
+    pub(crate) repository: String,
+    pub(crate) number: u64,
+    pub(crate) title: String,
+    pub(crate) url: String,
+}
+
+impl SavedContext {
+    pub(crate) fn from_item(item: &Item, origin: &Origin) -> Self {
+        Self {
+            kind: item.kind,
+            forge: forge(origin).to_ascii_lowercase(),
+            repository: origin.slug(),
+            number: item.number,
+            title: crate::notifications::safe_text(&item.title, 160),
+            url: item.url.clone(),
+        }
+    }
+
+    pub(crate) fn identifier(&self) -> String {
+        if self.kind == Kind::PullRequest && self.forge == "gitlab" {
+            format!("!{}", self.number)
+        } else {
+            format!("#{}", self.number)
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RawContext {
+    schema: String,
+    kind: String,
+    forge: String,
+    repository: String,
+    number: u64,
+    title: String,
+    url: String,
+}
+
+/// Reads `herdr/context.json` from a local checkout's Git directory without
+/// spawning `git`. Blocking: callers run it on a background thread.
+pub(crate) fn read_local(checkout: &Path) -> Option<SavedContext> {
+    let git_dir = local_git_dir(checkout)?;
+    let bytes = read_bounded(
+        &git_dir.join(DIRECTORY).join("context.json"),
+        MAX_CONTEXT_BYTES,
+    )?;
+    parse_context(&bytes)
+}
+
+fn local_git_dir(checkout: &Path) -> Option<PathBuf> {
+    if !checkout.is_absolute() {
+        return None;
+    }
+    let dot_git = checkout.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    if meta.is_dir() {
+        return Some(dot_git);
+    }
+    if !meta.is_file() {
+        return None;
+    }
+    let bytes = read_bounded(&dot_git, MAX_GIT_FILE_BYTES)?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let line = text.lines().next()?;
+    let raw = line.strip_prefix("gitdir:")?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        checkout.join(path)
+    })
+}
+
+fn read_bounded(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= max_bytes).then_some(buf)
+}
+
+fn parse_context(bytes: &[u8]) -> Option<SavedContext> {
+    let raw: RawContext = serde_json::from_slice(bytes).ok()?;
+    if raw.schema != SCHEMA || raw.number == 0 || raw.repository.trim().is_empty() {
+        return None;
+    }
+    let kind = match raw.kind.as_str() {
+        "pull_request" => Kind::PullRequest,
+        "issue" => Kind::Issue,
+        _ => return None,
+    };
+    let url = crate::browser::WebUrl::try_from(raw.url.as_str()).ok()?;
+    let title = crate::notifications::safe_text(&raw.title, 160);
+    Some(SavedContext {
+        kind,
+        forge: raw.forge.to_ascii_lowercase(),
+        repository: raw.repository,
+        number: raw.number,
+        title,
+        url: url.as_str().to_owned(),
+    })
+}
 
 /// Keep daemon-reported paths on their owning host, even when the same path
 /// happens to exist on this computer.
