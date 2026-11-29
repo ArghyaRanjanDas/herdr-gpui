@@ -127,7 +127,7 @@ socket2        = { optional = true, workspace = true }
 sysinfo        = { optional = true, workspace = true }
 time           = { optional = true, workspace = true }
 # `relay-connect` carries SSH between its stdio and the tunnel.
-tokio          = { features = ["io-std", "io-util"], optional = true, workspace = true }
+tokio          = { features = ["fs", "io-std", "io-util"], optional = true, workspace = true }
 tokio-rustls   = { optional = true, workspace = true }
 # The daemon log: requests, refused handshakes, and errors phones report.
 tracing-subscriber = { features = ["fmt"], optional = true, workspace = true }

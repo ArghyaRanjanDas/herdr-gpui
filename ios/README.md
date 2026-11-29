@@ -196,6 +196,14 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   pass the same arguments and read `Documents/prs-bench.json` or the
   `PRS_BENCH` log line.
 
+## Files shared in chat
+
+Tap a shared screencast to download it from the chat’s paired computer and
+play it in the native video player. Supported documents open in Quick Look.
+Use Share to keep a copy in Files. Closing the viewer releases its temporary
+copy. Only the link is stored in the chat. Desktop agents create these links
+with [`sheprd phone share FILE`](../docs/cli.md#phone).
+
 ## Speaking voices and dictation
 
 In Settings > Voice, tap Change to open the provider sheet. The active provider is marked In use. Choose Apple on-device speech or connect a personal ElevenLabs, OpenAI, Deepgram or OpenRouter account. Preview uses a sample sentence and the provider bills your account. Cloud voices play as MP3 packets arrive. Stop preview cancels the download and clears queued audio. OpenRouter sign-in opens the browser, then asks for the authorization code using PKCE. ElevenLabs can load the first 100 account voices, or accept a voice ID. Use This Voice saves the active account.

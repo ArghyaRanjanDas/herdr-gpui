@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub enum PhoneCommand {
     /// The phones connected that let agents drive them.
     Phones,
+    Share(PathBuf),
     Targets,
     Guide {
         device: Option<String>,
@@ -71,6 +72,7 @@ pub(super) fn phone(args: &mut Args) -> Result<PhoneCommand, CliError> {
     };
     Ok(match verb.to_str() {
         Some("list" | "phones") => PhoneCommand::Phones,
+        Some("share") if device.is_none() => PhoneCommand::Share(args.required("FILE")?.into()),
         Some("targets") => PhoneCommand::Targets,
         Some("highlight") => PhoneCommand::Highlight {
             device,

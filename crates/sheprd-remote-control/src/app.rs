@@ -17,6 +17,7 @@ pub mod read;
 pub mod relay_enroll;
 pub mod relay_tokens;
 pub mod service;
+pub mod shared_files;
 pub mod shortcuts;
 pub mod tags;
 pub mod voice;

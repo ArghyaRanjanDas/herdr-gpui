@@ -48,7 +48,7 @@ fn ordinary_markdown_keeps_hierarchy_lists_and_inline_semantics_without_visual_j
 #[test]
 fn prose_links_accept_web_file_and_screen_targets_but_leave_unsafe_schemes_literal() {
     let blocks = parse(
-        "[docs](https://example.org/docs) https://example.org/raw. `https://example.org/code` [bad](javascript:alert) [file](/tmp/x) [space](sheprd://workspace/wF9) [app](herdr-remote://chat?id=1)",
+        "[docs](https://example.org/docs) https://example.org/raw. `https://example.org/code` [bad](javascript:alert) [file](/tmp/x) [space](sheprd://workspace/wF9) [movie](sheprd://file/2593998d-e22d-4cb9-9784-ac478cb1e11f-film.mp4) [app](herdr-remote://chat?id=1)",
         &mut Visuals::default(),
     ).unwrap();
     let Block::Paragraph { content, .. } = &blocks[0] else {
@@ -67,7 +67,8 @@ fn prose_links_accept_web_file_and_screen_targets_but_leave_unsafe_schemes_liter
             "https://example.org/docs",
             "https://example.org/raw",
             "/tmp/x",
-            "sheprd://workspace/wF9"
+            "sheprd://workspace/wF9",
+            "sheprd://file/2593998d-e22d-4cb9-9784-ac478cb1e11f-film.mp4"
         ]
     );
     let visible = content

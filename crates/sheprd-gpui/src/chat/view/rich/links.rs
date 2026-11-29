@@ -68,6 +68,17 @@ impl Links {
     }
 
     pub(super) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
+        use sheprd_remote_control::app::shared_files;
+        if let Some(key) = shared_files::link_key(destination) {
+            if self.local
+                && let Ok(dir) = crate::remote::state_dir()
+                && let Some(path) = shared_files::resolve(&dir, key)
+                && let Some(path) = path.to_str()
+            {
+                self.open_with(path, true, cx);
+            }
+            return;
+        }
         if let Some(target) = crate::chat::screen_link::target(destination) {
             self.open_screen(&target, window, cx);
             return;
