@@ -27,6 +27,7 @@ pub(crate) mod selection;
 mod sent;
 mod settings;
 mod shortcuts;
+mod spoken;
 mod summary;
 mod text;
 mod uploads;
@@ -501,6 +502,7 @@ impl SheprdWindow {
             )
             .children(self.render_chat_screen(chat, cx))
             .children(self.render_chat_viewer(chat, bounds, cx))
+            .children(self.render_chat_voice(chat, cx))
             .into_any_element()
     }
 

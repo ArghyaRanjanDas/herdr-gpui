@@ -54,6 +54,19 @@ impl Origin {
     }
 }
 
+/// What the opening tag of the chat program's note says when the person
+/// said the words after it aloud.
+pub const SPOKEN_TAG: &str = " spoken=\"yes\"";
+
+/// Whether `note`, the note a user entry keeps, says the person said its
+/// words aloud, so a client marks the message as spoken.
+pub fn note_is_spoken(note: &str) -> bool {
+    note.starts_with("<sheprd ")
+        && note
+            .find('>')
+            .is_some_and(|end| note[..end].contains(SPOKEN_TAG))
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Device {
@@ -86,4 +99,20 @@ pub enum Via {
     // Serde's forward-compatible fallback must be last.
     #[serde(other)]
     Other,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::note_is_spoken;
+
+    #[test]
+    fn only_the_opening_tag_marks_a_note_spoken() {
+        assert!(note_is_spoken(
+            "<sheprd device=\"phone_app\" paths=\"elsewhere\" spoken=\"yes\" sum=\"0\">\nbody</sheprd>"
+        ));
+        assert!(!note_is_spoken(
+            "<sheprd device=\"phone_app\" sum=\"0\">\n spoken=\"yes\"</sheprd>"
+        ));
+        assert!(!note_is_spoken("hello spoken=\"yes\">"));
+    }
 }

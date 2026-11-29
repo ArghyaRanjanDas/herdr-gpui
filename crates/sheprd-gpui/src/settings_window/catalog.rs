@@ -656,6 +656,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-voice-lead",
     ),
     entry(
+        Section::Voice,
+        "voice-transcription",
+        "settings-voice-transcription-provider",
+        "settings-voice-transcription-lead",
+    ),
+    entry(
         Section::TextShortcuts,
         "text-shortcuts-add",
         "settings-text-shortcuts-add",

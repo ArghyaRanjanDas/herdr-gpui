@@ -59,6 +59,10 @@ fn chat_replies_round_trip() {
             pane_id: "w1:p1".into(),
             shown: false,
         },
+        Reply::Voice {
+            pane_id: "w1:p1".into(),
+            on: true,
+        },
     ] {
         let response = Response::Chat { reply };
         let text = serde_json::to_string(&response).unwrap();
@@ -119,3 +123,26 @@ fn chat_convert_has_a_stable_wire_form() {
 
 mod brief;
 mod shortcuts;
+
+#[test]
+fn chat_voice_has_a_stable_wire_form() {
+    let request = Request::Chat(Call {
+        caller: Caller::default(),
+        op: ChatOp::Voice {
+            switch: Switch::On,
+            pane: Some("core:t7".into()),
+        },
+    });
+    let text = serde_json::to_string(&request).unwrap();
+    assert_eq!(
+        text,
+        r#"{"method":"chat","caller":{"pane_id":null,"workspace_id":null,"daemon_socket":null},"op":{"op":"voice","switch":"on","pane":"core:t7"}}"#
+    );
+    assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+    let reply = serde_json::to_string(&Reply::Voice {
+        pane_id: "core:t7".into(),
+        on: false,
+    })
+    .unwrap();
+    assert_eq!(reply, r#"{"kind":"voice","pane_id":"core:t7","on":false}"#);
+}

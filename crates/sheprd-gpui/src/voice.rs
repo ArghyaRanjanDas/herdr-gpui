@@ -1,5 +1,9 @@
 //! Blocking speech requests and audio playback, run by a background worker.
+mod chunks;
+pub(crate) mod listen;
+pub(crate) mod reply;
 mod stream;
+pub(crate) mod transcribe;
 pub(crate) use stream::{Kind, Session};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -30,6 +34,12 @@ pub(crate) enum Error {
     Device(#[from] rodio::DeviceSinkError),
     #[error("Could not start secure sign-in.")]
     Random(#[from] getrandom::Error),
+    #[error("Check the transcription provider's API key, model, and address.")]
+    TranscriptionInvalid,
+    #[error("The transcription provider sent an answer Sheprd cannot read.")]
+    TranscriptionUnreadable,
+    #[error("The transcription provider returned HTTP {0}. Check the account's key and credits.")]
+    TranscriptionStatus(u16),
     #[error(transparent)]
     Account(#[from] sheprd_remote_control::app::voice::Error),
     #[error(transparent)]
@@ -63,6 +73,13 @@ pub(crate) fn save(account: Option<&Account>) -> Result<(), Error> {
     Ok(accounts()?.save(account, false)?)
 }
 
+/// Whether `key` is not a key ElevenLabs issues now, which start with
+/// `sk_`: most likely the ID its list of keys shows, which it refuses.
+pub(crate) fn looks_like_elevenlabs_id(key: &str) -> bool {
+    let key = key.trim();
+    !key.is_empty() && !key.starts_with("sk_")
+}
+
 pub(crate) const SAMPLE: &str = "Two chats need you. Would you like to open the first?";
 
 pub(crate) fn read_message(words: &str, session: &Session) -> Result<(), Error> {
@@ -74,15 +91,47 @@ pub(crate) fn speak(account: &Account, words: &str, session: &Session) -> Result
     if session.cancelled() {
         return Ok(());
     }
+    let body = request_speech(account, words, false, session.agent())?;
+    stream::play(body, session)
+}
+
+/// Sends a speech request for `words` and returns the MP3 body as it
+/// arrives. `fast` picks the provider's quickest model, for voice mode.
+fn request_speech(
+    account: &Account,
+    words: &str,
+    fast: bool,
+    agent: &ureq::Agent,
+) -> Result<ureq::Body, Error> {
     if !account.valid() || words.is_empty() || words.len() > 8000 {
         return Err(Error::Invalid);
     }
+    let (url, body) = speech_request(account, words, fast);
+    let request = agent.post(&url).header("Content-Type", "application/json");
+    let key = account.key.expose();
+    let request = match account.provider {
+        Provider::ElevenLabs => request.header("xi-api-key", key),
+        Provider::Deepgram => request.header("Authorization", format!("Token {key}")),
+        _ => request.header("Authorization", format!("Bearer {key}")),
+    };
+    let response = request.send(serde_json::to_vec(&body)?.as_slice())?;
+    Ok(response.into_body())
+}
+
+fn speech_request(account: &Account, words: &str, fast: bool) -> (String, serde_json::Value) {
     let voice = &account.voice;
-    let (url, body) = match account.provider {
-        Provider::ElevenLabs => (
-            format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream"),
-            json!({"text":words,"model_id":"eleven_multilingual_v2"}),
-        ),
+    match account.provider {
+        Provider::ElevenLabs => {
+            let model = if fast {
+                "eleven_flash_v2_5"
+            } else {
+                "eleven_multilingual_v2"
+            };
+            (
+                format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream"),
+                json!({"text":words,"model_id":model}),
+            )
+        }
         Provider::OpenAI => (
             "https://api.openai.com/v1/audio/speech".into(),
             json!({"input":words,"voice":voice,"model":"gpt-4o-mini-tts","response_format":"mp3"}),
@@ -95,19 +144,7 @@ pub(crate) fn speak(account: &Account, words: &str, session: &Session) -> Result
             format!("https://api.deepgram.com/v1/speak?encoding=mp3&model={voice}"),
             json!({"text":words}),
         ),
-    };
-    let request = session
-        .agent()
-        .post(&url)
-        .header("Content-Type", "application/json");
-    let key = account.key.expose();
-    let request = match account.provider {
-        Provider::ElevenLabs => request.header("xi-api-key", key),
-        Provider::Deepgram => request.header("Authorization", format!("Token {key}")),
-        _ => request.header("Authorization", format!("Bearer {key}")),
-    };
-    let response = request.send(serde_json::to_vec(&body)?.as_slice())?;
-    stream::play(response.into_body(), session)
+    }
 }
 
 #[derive(Deserialize)]

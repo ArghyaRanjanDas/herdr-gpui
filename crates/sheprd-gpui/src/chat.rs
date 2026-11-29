@@ -50,6 +50,7 @@ mod session;
 mod shortcuts;
 mod start;
 mod summary;
+mod talk;
 mod terminal;
 mod text;
 pub(crate) mod turns;

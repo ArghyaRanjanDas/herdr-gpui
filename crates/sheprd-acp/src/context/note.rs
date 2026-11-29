@@ -113,7 +113,7 @@ pub(super) fn wrap(
         tag.push_str(&format!(" device=\"{name}\" paths=\"{paths}\""));
     }
     if spoken {
-        tag.push_str(" spoken=\"yes\"");
+        tag.push_str(sheprd_chat_protocol::SPOKEN_TAG);
     }
     format!("{tag} sum=\"{:016x}\">\n{body}{CLOSE}", checksum(body))
 }

@@ -204,6 +204,16 @@ Every part of the note is a template you can replace. Copy the built-in file fro
 
 `instructions.md` may use all but `where`, `device`, and `connection`, since it goes once wherever you are; it is filled in when sent, so `{{ agent }}` follows a switch to another agent. Before any client has said where you are, the place names read as an unknown Sheprd client. A name Sheprd does not know is sent as written, and the chat shows a warning, as it does for a file larger than 16 KiB or not UTF-8 text, which is then skipped for the built-in one.
 
+## Voice mode
+
+Click the waveform button beside a chat's send button to talk with its agent. Voice mode covers that chat with big waves, coloured for who is talking: blue while it listens, orange while the agent works, terracotta while it reads the answer, grey when muted. Speak, then pause: what you said is written down by your transcription provider and sent as a prompt, the answer is read aloud as it arrives, and the microphone listens again. Everything stays in the chat as text, and your prompts are marked **Spoken**.
+
+The buttons under the waves mute the microphone, hide or show captions, and do what fits the moment: send now without waiting for a pause, interrupt the answer being read, stop the agent while it works, or try again after a problem. The red button or Escape ends voice mode. Without a transcription provider, voice mode asks you to choose one and opens Settings > Voice. Agents can open it with `sheprd chat voice`.
+
+## Voice settings
+
+Settings > Voice connects the speaking voice that reads answers aloud, and below it the **Transcription** provider that writes down what you say in voice mode. The desktop app has no speech recognition of its own, so voice mode needs a cloud provider: OpenAI, Groq, Deepgram, ElevenLabs, Mistral, Google Cloud, or any OpenAI-compatible service at an `https://` address. Choose one, paste its API key, and leave **Model** empty for the provider's default. When none is chosen and the speaking voice uses OpenAI, ElevenLabs, or Deepgram, its key transcribes too, shown as **Speaking voice's provider**. Your audio goes to the provider and uses your credits; the key stays on this computer and is never copied to a paired phone.
+
 ## Existing CLI sessions
 
 With `render_existing = true`, Sheprd shows running Codex and Claude CLI conversations as a chat above their original terminal input, without restarting or replacing the agent. Typing, approvals, slash commands, and image paste stay with the CLI. Drag the divider above **Agent input · same session** to size the input, or choose **Compact input**.
