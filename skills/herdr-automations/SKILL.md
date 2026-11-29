@@ -12,8 +12,9 @@ approves it, and Sheprd shows its runs in the Automations section. Scripts
 are deterministic: steps are their only effects, and the plan
 `sheprd-automate check` prints is everything the script can do.
 
-The skill identifier, `.herdr` paths, and `herdr.*` Luau API remain stable so
-existing scripts and installed skills continue to work after the rename.
+The skill identifier and `.herdr` paths remain stable so existing scripts and
+installed skills continue to work after the rename. Use `sheprd.*` in Luau
+scripts (`herdr.*` remains accepted for compatibility with older scripts).
 
 Everything here works the same from a Herdr pane (`HERDR_ENV=1`) or a
 Herdr 2 terminal (`HC_TERMINAL_ID` is set). The daemon drives whichever
@@ -49,9 +50,9 @@ runs, needs approval again.
 ## A script
 
 ```lua
-herdr.caps { agents_per_run = 2, tokens_per_day = 2_000_000, wall_time = "3h" }
+sheprd.caps { agents_per_run = 2, tokens_per_day = 2_000_000, wall_time = "3h" }
 
-herdr.at("03:00", { tz = "Europe/Paris", days = "mon-fri" }, function(fire)
+sheprd.at("03:00", { tz = "Europe/Paris", days = "mon-fri" }, function(fire)
   pull("main")
   local v = sh("just ci", { check = false, timeout = "45m" })
   if not v.ok then
@@ -64,7 +65,7 @@ herdr.at("03:00", { tz = "Europe/Paris", days = "mon-fri" }, function(fire)
   agent { harness = "claude", worktree = "nightly-" .. fire.date, prompt = "Review what landed on main yesterday." }
 end)
 
-herdr.manual({ name = "deploy-preview" }, function()
+sheprd.manual({ name = "deploy-preview" }, function()
   sh("./scripts/deploy-preview.sh")
   notify("Preview deployed")
 end)
@@ -72,16 +73,16 @@ end)
 
 ## Reference
 
-`herdr.caps { agents_per_run, tokens_per_day, wall_time }` is required, once,
+`sheprd.caps { agents_per_run, tokens_per_day, wall_time }` is required, once,
 at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 `1d`. Pick caps that fit the job; they are part of what the user approves.
 
 | Trigger | Runs |
 | --- | --- |
-| `herdr.at("HH:MM", { days = "mon-fri", tz = "Europe/Paris" }, fn)` | Daily (default), `weekdays`, `weekends`, ranges or lists |
-| `herdr.every("6h", fn)` | Every interval, `1m` to `30d` |
-| `herdr.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | Five-field cron |
-| `herdr.manual(fn)` | Only by hand |
+| `sheprd.at("HH:MM", { days = "mon-fri", tz = "Europe/Paris" }, fn)` | Daily (default), `weekdays`, `weekends`, ranges or lists |
+| `sheprd.every("6h", fn)` | Every interval, `1m` to `30d` |
+| `sheprd.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | Five-field cron |
+| `sheprd.manual(fn)` | Only by hand |
 
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
 (unique). Times use the host's zone unless `tz` names one.
@@ -115,7 +116,7 @@ worktree, fails the step with nothing typed; it stays open for the user.
 - `fire.date`, `fire.time`, `log_tail` and `run_id` are tokens such as
   `"{date}"` and `"{log_tail:2}"`: pass them into prompts, names and commands,
   but do not compare them, since the runner fills them in only when a step
-  runs. In `sh` they arrive as quoted `$HERDR_...` variables (not on
+  runs. In `sh` they arrive as quoted `$SHEPRD_...` variables (not on
   Windows, where `sh` runs `cmd` and such a command fails). A `sh` command
   that uses one cannot hold `#`, `<<`, `$'`, `$"` or `${`.
 - Branch and worktree names take letters, digits, `. _ / -` and `{date}`.

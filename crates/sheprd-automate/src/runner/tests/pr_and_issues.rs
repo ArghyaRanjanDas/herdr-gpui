@@ -270,8 +270,8 @@ JSON
         fs::write(
             &script,
             r#"
-herdr.caps { agents_per_run = 4, tokens_per_day = 1_000_000, wall_time = "1h" }
-herdr.manual(function()
+sheprd.caps { agents_per_run = 4, tokens_per_day = 1_000_000, wall_time = "1h" }
+sheprd.manual(function()
   pr_agents { when = "greptile_below_5", prompt = "Make greptile 5/5", once_per = "review" }
   pr_agents { when = "ci_failed", prompt = "Fix CI: {failed_checks}", once_per = "commit" }
 end)
@@ -303,8 +303,8 @@ end)
         fs::write(
             &zero_cap,
             r#"
-herdr.caps { agents_per_run = 0, tokens_per_day = 1_000_000, wall_time = "1h" }
-herdr.manual(function()
+sheprd.caps { agents_per_run = 0, tokens_per_day = 1_000_000, wall_time = "1h" }
+sheprd.manual(function()
   pr_agents { when = "ci_failed", prompt = "Fix CI", once_per = "none" }
 end)
 "#,
@@ -387,8 +387,8 @@ esac
         fs::write(
             &script,
             r#"
-herdr.caps { agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = "1h" }
-herdr.manual(function()
+sheprd.caps { agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = "1h" }
+sheprd.manual(function()
   issue_agents {
     harness = "claude",
     mode = "terminal",
@@ -421,8 +421,8 @@ end)
         fs::write(
             &failing,
             r#"
-herdr.caps { agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = "1h" }
-herdr.manual(function()
+sheprd.caps { agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = "1h" }
+sheprd.manual(function()
   issue_agents {
     harness = "claude",
     mode = "terminal",

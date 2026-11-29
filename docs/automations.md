@@ -21,9 +21,9 @@ Scripts live in `.herdr/automations/NAME.luau` in a repository, or in
 `~/.config/herdr-automate/automations/` for personal ones.
 
 ```lua
-herdr.caps { agents_per_run = 2, tokens_per_day = 2_000_000, wall_time = "3h" }
+sheprd.caps { agents_per_run = 2, tokens_per_day = 2_000_000, wall_time = "3h" }
 
-herdr.at("03:00", { tz = "Europe/Paris" }, function(fire)
+sheprd.at("03:00", { tz = "Europe/Paris" }, function(fire)
   pull("main")
   local v = sh("just ci", { check = false })
   if not v.ok then
@@ -36,7 +36,7 @@ herdr.at("03:00", { tz = "Europe/Paris" }, function(fire)
   agent { harness = "claude", worktree = "nightly-" .. fire.date, prompt = "..." }
 end)
 
-herdr.manual({ name = "deploy-preview" }, function(fire)
+sheprd.manual({ name = "deploy-preview" }, function(fire)
   sh("./scripts/deploy-preview.sh")
   notify("Preview deployed")
 end)
@@ -69,10 +69,10 @@ and 2 for a usage error.
 
 | Declaration | Fires |
 | --- | --- |
-| `herdr.at("03:00", { days = "mon-fri", tz = "Europe/Paris" }, fn)` | At a time of day; `days` is `daily` (default), `weekdays`, `weekends`, a range or a list |
-| `herdr.every("6h", fn)` | Every interval, from 1m to 30d |
-| `herdr.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | On a five-field cron expression |
-| `herdr.manual(fn)` | Only when someone starts it |
+| `sheprd.at("03:00", { days = "mon-fri", tz = "Europe/Paris" }, fn)` | At a time of day; `days` is `daily` (default), `weekdays`, `weekends`, a range or a list |
+| `sheprd.every("6h", fn)` | Every interval, from 1m to 30d |
+| `sheprd.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | On a five-field cron expression |
+| `sheprd.manual(fn)` | Only when someone starts it |
 
 Every trigger can also be started by hand. Each takes an optional
 `{ name = "..." }`, unique within the script; a script has at most 16
@@ -82,9 +82,10 @@ The handler gets `fire`, whose `date` and `time` are tokens (see below).
 
 ## Caps
 
-`herdr.caps` is required, once, at the top level: `agents_per_run` (0 to
+`sheprd.caps` is required, once, at the top level: `agents_per_run` (0 to
 16), `tokens_per_day` (up to 1,000,000,000) and `wall_time` (1m to 1d). They
-print in the plan, so they are approved with it.
+print in the plan, so they are approved with it. Existing scripts written with
+the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 
 ## Steps
 
@@ -124,10 +125,10 @@ What a script cannot know reaches it as tokens it can pass along but not
 read: `fire.date` is `"{date}"`, `fire.time` is `"{time}"`, and a result's
 `log_tail` is `"{log_tail:N}"` for step N (`run_id` likewise). The runner fills
 them in only when it runs a step. Step output is untrusted, so in a `sh`
-command an output token becomes a reference to a `HERDR_LOG_TAIL_N` variable
+command an output token becomes a reference to a `SHEPRD_LOG_TAIL_N` variable
 and the value travels in the environment, never in the command text. The
-reference is quoted for where the token sits (`"$HERDR_LOG_TAIL_1"` bare,
-`${HERDR_LOG_TAIL_1}` inside double quotes, closing and reopening single
+reference is quoted for where the token sits (`"$SHEPRD_LOG_TAIL_1"` bare,
+`${SHEPRD_LOG_TAIL_1}` inside double quotes, closing and reopening single
 quotes), so it always arrives as one word, unglobbed. A command that uses
 an output token must close its quotes and hold no comment, heredoc, `$'…'`,
 `$"…"` or `${…}`, whose quoting the runner does not model; `check` refuses it

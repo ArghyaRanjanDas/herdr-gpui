@@ -108,7 +108,7 @@ impl Fixture {
         fs::write(
             &path,
             format!(
-                "herdr.caps {{ agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = \"1h\" }}\n{body}"
+                "sheprd.caps {{ agents_per_run = 2, tokens_per_day = 1_000_000, wall_time = \"1h\" }}\n{body}"
             ),
         )
         .unwrap();

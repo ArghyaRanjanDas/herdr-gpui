@@ -17,7 +17,7 @@ mod declare;
 pub use declare::Trigger;
 
 /// The registry slot holding the current run's step dispatcher.
-const DISPATCH: &str = "herdr.dispatch";
+const DISPATCH: &str = "sheprd.dispatch";
 
 pub struct Script {
     name: String,

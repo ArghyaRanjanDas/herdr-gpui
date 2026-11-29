@@ -16,9 +16,9 @@ pub enum Error {
     #[cfg(feature = "engine")]
     #[error(transparent)]
     Luau(#[from] sheprd_luau::Error),
-    #[error("the script declares no caps; call herdr.caps {{ ... }} at its top level")]
+    #[error("the script declares no caps; call sheprd.caps {{ ... }} at its top level")]
     MissingCaps,
-    #[error("the script declares no trigger; add herdr.at, herdr.every or herdr.cron")]
+    #[error("the script declares no trigger; add sheprd.at, sheprd.every or sheprd.cron")]
     NoTriggers,
     #[error("could not read {}", path.display())]
     Read {
@@ -78,7 +78,7 @@ fn is_memory_error(error: &(dyn std::error::Error + 'static)) -> bool {
 pub enum Refusal {
     #[error("the script ran past its {0} budget")]
     Budget(Budget),
-    #[error("herdr.caps can be called only once")]
+    #[error("sheprd.caps can be called only once")]
     CapsTwice,
     #[error("invalid argument to {function}: {problem}")]
     Invalid {

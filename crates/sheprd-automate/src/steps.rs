@@ -273,11 +273,11 @@ fn finished(job: &Job<'_>) -> Outcome {
     if finished.timed_out {
         note(
             job.log,
-            "herdr-automate: the step ran past its timeout and was stopped",
+            "sheprd-automate: the step ran past its timeout and was stopped",
         );
     }
     if finished.stopped {
-        note(job.log, "herdr-automate: the run was stopped");
+        note(job.log, "sheprd-automate: the run was stopped");
     }
     Ok(StepResult {
         ok: finished.ok(),

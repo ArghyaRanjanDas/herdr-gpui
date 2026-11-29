@@ -63,6 +63,8 @@ fn the_automations_skill_is_marked_and_names_its_commands() {
         "{} automation approve FILE",
         shell_word(app.to_str().unwrap())
     )));
+    assert!(text.contains("sheprd.caps {"));
+    assert!(text.contains("sheprd.at("));
     assert!(!text.contains("herdr-gpui automation"));
 }
 

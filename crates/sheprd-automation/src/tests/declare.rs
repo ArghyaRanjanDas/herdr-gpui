@@ -7,7 +7,7 @@ fn invalid(problem: Problem, function: &'static str) -> Refusal {
 #[test]
 fn caps_are_required() {
     let error =
-        Script::load("test", "herdr.manual(function() end)", Limits::default()).unwrap_err();
+        Script::load("test", "sheprd.manual(function() end)", Limits::default()).unwrap_err();
     assert!(matches!(error, Error::MissingCaps));
 }
 
@@ -19,14 +19,14 @@ fn a_trigger_is_required() {
 #[test]
 fn caps_are_declared_once() {
     assert_eq!(
-        refusal(load(&format!("{CAPS}herdr.manual(function() end)"))),
+        refusal(load(&format!("{CAPS}sheprd.manual(function() end)"))),
         Refusal::CapsTwice
     );
 }
 
 #[test]
 fn caps_are_read_and_bounded() {
-    let script = load("herdr.manual(function() end)").unwrap();
+    let script = load("sheprd.manual(function() end)").unwrap();
     assert_eq!(
         *script.caps(),
         Caps {
@@ -37,16 +37,16 @@ fn caps_are_read_and_bounded() {
     );
     let missing = Script::load(
         "test",
-        "herdr.caps { agents_per_run = 1, tokens_per_day = 10 }\nherdr.manual(function() end)",
+        "sheprd.caps { agents_per_run = 1, tokens_per_day = 10 }\nsheprd.manual(function() end)",
         Limits::default(),
     );
     assert_eq!(
         refusal(missing),
-        invalid(Problem::Missing("wall_time"), "herdr.caps")
+        invalid(Problem::Missing("wall_time"), "sheprd.caps")
     );
     let range = Script::load(
         "test",
-        "herdr.caps { agents_per_run = 99, tokens_per_day = 10, wall_time = \"1h\" }\nherdr.manual(function() end)",
+        "sheprd.caps { agents_per_run = 99, tokens_per_day = 10, wall_time = \"1h\" }\nsheprd.manual(function() end)",
         Limits::default(),
     );
     assert!(matches!(
@@ -63,7 +63,7 @@ fn caps_are_read_and_bounded() {
 
 #[test]
 fn at_reads_time_days_zone_and_name() {
-    let script = load("herdr.at(\"03:00\", { days = \"mon-fri\", tz = \"Europe/Paris\", name = \"nightly\" }, function() end)").unwrap();
+    let script = load("sheprd.at(\"03:00\", { days = \"mon-fri\", tz = \"Europe/Paris\", name = \"nightly\" }, function() end)").unwrap();
     let trigger = script.triggers().first().unwrap();
     assert_eq!(trigger.name.as_deref(), Some("nightly"));
     assert_eq!(
@@ -83,29 +83,29 @@ fn at_reads_time_days_zone_and_name() {
 #[test]
 fn at_refuses_bad_values() {
     assert_eq!(
-        refusal(load("herdr.at(\"3am\", function() end)")),
-        invalid(Problem::Time("3am".to_owned()), "herdr.at")
+        refusal(load("sheprd.at(\"3am\", function() end)")),
+        invalid(Problem::Time("3am".to_owned()), "sheprd.at")
     );
     assert_eq!(
         refusal(load(
-            "herdr.at(\"03:00\", { days = \"someday\" }, function() end)"
+            "sheprd.at(\"03:00\", { days = \"someday\" }, function() end)"
         )),
-        invalid(Problem::Days("someday".to_owned()), "herdr.at")
+        invalid(Problem::Days("someday".to_owned()), "sheprd.at")
     );
     assert_eq!(
         refusal(load(
-            "herdr.at(\"03:00\", { tz = \"Mars/Olympus\" }, function() end)"
+            "sheprd.at(\"03:00\", { tz = \"Mars/Olympus\" }, function() end)"
         )),
-        invalid(Problem::TimeZone("Mars/Olympus".to_owned()), "herdr.at")
+        invalid(Problem::TimeZone("Mars/Olympus".to_owned()), "sheprd.at")
     );
     assert_eq!(
         refusal(load(
-            "herdr.at(\"03:00\", { when = \"now\" }, function() end)"
+            "sheprd.at(\"03:00\", { when = \"now\" }, function() end)"
         )),
-        invalid(Problem::Unknown("when".to_owned()), "herdr.at")
+        invalid(Problem::Unknown("when".to_owned()), "sheprd.at")
     );
     assert!(matches!(
-        refusal(load("herdr.at(\"03:00\")")),
+        refusal(load("sheprd.at(\"03:00\")")),
         Refusal::Invalid {
             problem: Problem::Type {
                 field: "handler",
@@ -118,7 +118,7 @@ fn at_refuses_bad_values() {
 
 #[test]
 fn every_and_cron_are_bounded() {
-    let script = load("herdr.every(\"6h\", function() end)\nherdr.cron(\"*/15 9-17 * * mon-fri\", function() end)").unwrap();
+    let script = load("sheprd.every(\"6h\", function() end)\nsheprd.cron(\"*/15 9-17 * * mon-fri\", function() end)").unwrap();
     let schedules = script
         .triggers()
         .iter()
@@ -126,7 +126,7 @@ fn every_and_cron_are_bounded() {
         .collect::<Vec<_>>();
     assert_eq!(schedules, ["every 6h", "cron */15 9-17 * * mon-fri"]);
     assert!(matches!(
-        refusal(load("herdr.every(\"30s\", function() end)")),
+        refusal(load("sheprd.every(\"30s\", function() end)")),
         Refusal::Invalid {
             problem: Problem::Range {
                 field: "interval",
@@ -136,7 +136,7 @@ fn every_and_cron_are_bounded() {
         }
     ));
     assert!(matches!(
-        refusal(load("herdr.cron(\"* * *\", function() end)")),
+        refusal(load("sheprd.cron(\"* * *\", function() end)")),
         Refusal::Invalid {
             problem: Problem::Cron { .. },
             ..
@@ -147,7 +147,7 @@ fn every_and_cron_are_bounded() {
 #[test]
 fn manual_triggers_have_no_schedule() {
     let script =
-        load("herdr.manual(function() end)\nherdr.manual({ name = \"deploy\" }, function() end)")
+        load("sheprd.manual(function() end)\nsheprd.manual({ name = \"deploy\" }, function() end)")
             .unwrap();
     let triggers = script.triggers();
     assert!(
@@ -166,7 +166,7 @@ fn manual_triggers_have_no_schedule() {
 fn trigger_names_are_unique() {
     assert!(matches!(
         refusal(load(
-            "herdr.manual({ name = \"a\" }, function() end)\nherdr.every(\"1h\", { name = \"a\" }, function() end)"
+            "sheprd.manual({ name = \"a\" }, function() end)\nsheprd.every(\"1h\", { name = \"a\" }, function() end)"
         )),
         Refusal::Invalid {
             problem: Problem::Range { field: "name", .. },
@@ -177,7 +177,7 @@ fn trigger_names_are_unique() {
 
 #[test]
 fn triggers_per_script_are_capped() {
-    let many = "herdr.manual(function() end)\n".repeat(17);
+    let many = "sheprd.manual(function() end)\n".repeat(17);
     assert!(matches!(
         refusal(load(&many)),
         Refusal::Invalid {
@@ -188,4 +188,27 @@ fn triggers_per_script_are_capped() {
             ..
         }
     ));
+}
+
+#[test]
+fn legacy_herdr_alias_still_loads_and_shares_caps_and_triggers() {
+    let script = Script::load(
+        "legacy",
+        "herdr.caps { agents_per_run = 1, tokens_per_day = 100, wall_time = \"30m\" }\n\
+         herdr.every(\"15m\", { name = \"tick\" }, function() notify(\"ok\") end)\n",
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(script.caps().agents_per_run, 1);
+    assert_eq!(script.triggers().len(), 1);
+    assert_eq!(script.triggers()[0].name.as_deref(), Some("tick"));
+
+    // Declaring caps via both globals is still refused as duplicate.
+    assert_eq!(
+        refusal(load(
+            "herdr.caps { agents_per_run = 1, tokens_per_day = 10, wall_time = \"1h\" }\n\
+             sheprd.manual(function() end)"
+        )),
+        Refusal::CapsTwice
+    );
 }

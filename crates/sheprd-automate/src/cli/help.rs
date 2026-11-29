@@ -1,5 +1,5 @@
 pub const HELP: &str = "\
-sheprd-automate: scheduled and manual scripts for Herdr
+sheprd-automate: scheduled and manual scripts for Sheprd
 
 Writing scripts:
   check FILE                 Load a script and print its plan, or what is wrong
@@ -40,14 +40,14 @@ declares caps and triggers; each trigger's function calls steps, in order.
 Steps are a script's only effects: there is no clock, randomness, file,
 network, process or require.
 
-  herdr.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = \"3h\" }
+  sheprd.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = \"3h\" }
 
-  herdr.at(\"03:00\", { days = \"mon-fri\", tz = \"Europe/Paris\" }, function(fire) ... end)
-  herdr.every(\"6h\", function(fire) ... end)
-  herdr.cron(\"*/15 9-17 * * mon-fri\", function(fire) ... end)
-  herdr.manual({ name = \"deploy\" }, function(fire) ... end)
+  sheprd.at(\"03:00\", { days = \"mon-fri\", tz = \"Europe/Paris\" }, function(fire) ... end)
+  sheprd.every(\"6h\", function(fire) ... end)
+  sheprd.cron(\"*/15 9-17 * * mon-fri\", function(fire) ... end)
+  sheprd.manual({ name = \"deploy\" }, function(fire) ... end)
 
-Every trigger can also be started by hand; herdr.manual has no schedule.
+Every trigger can also be started by hand; sheprd.manual has no schedule.
 Triggers take an optional { name = \"...\" }.
 
 A step that fails stops the run, unless called with { check = false }: then
@@ -57,7 +57,7 @@ Steps also take { timeout = \"30m\" }.
 What a script cannot know reaches it as tokens it can pass along but not
 read: fire.date is \"{date}\", fire.time is \"{time}\", and a result's log_tail
 is \"{log_tail:N}\" for step N. The runner fills them in when it runs a step;
-in a sh command they become \"$HERDR_...\" variables. So the plan, which tries
+in a sh command they become \"$SHEPRD_...\" variables. So the plan, which tries
 every combination of unchecked results, is every path the script can take,
 and a run that leaves it is halted.
 
