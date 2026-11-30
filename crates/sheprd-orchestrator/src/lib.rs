@@ -48,7 +48,7 @@ pub use service::SourceStatus;
 pub use service::{
     Notice, RemoteRequest, RemoteScope, Request, Service, Snapshot, Stores, SyncState, Timing,
 };
-pub use store::{Access, SCHEMA_VERSION, Store};
+pub use store::{Access, SCHEMA_VERSION, Store, WalCheckpoint};
 
 #[cfg(all(test, unix))]
 #[path = "../../test-support/executable.rs"]

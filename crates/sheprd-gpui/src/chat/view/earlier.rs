@@ -20,14 +20,34 @@ impl SheprdWindow {
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let shown = |cx: &mut Context<Self>| {
+            let entry = self.render_chat_entry_shown(pane_id, index, cx);
+            let Some(chat) = self.chats.pane(pane_id) else {
+                return entry;
+            };
+            let Some(key) = chat
+                .session
+                .transcript()
+                .entries
+                .get(index)
+                .and_then(|e| chat.tool_pane.ends.get(&e.id))
+            else {
+                return entry;
+            };
+            div()
+                .w_full()
+                .child(entry)
+                .child(self.chat_column(self.render_tool_pane(chat, *key, false, cx)))
+                .into_any_element()
+        };
         let fold = self.chats.pane(pane_id).and_then(|chat| chat.earlier());
         let Some(fold) = fold else {
-            return self.render_chat_entry_shown(pane_id, index, cx);
+            return shown(cx);
         };
         if fold.hides(index) {
             return div().into_any_element();
         }
-        let row = self.render_chat_entry_shown(pane_id, index, cx);
+        let row = shown(cx);
         if index != fold.start {
             return row;
         }

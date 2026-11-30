@@ -376,7 +376,7 @@ fn folded_thoughts_and_tools_never_leak_hidden_text_across_messages() {
     selection.select_all(prepared.text());
     assert_eq!(
         selection.text(prepared.text()).as_deref(),
-        Some("before\n\nvisible thought\n\nRead file\n\nafter")
+        Some("before\n\nvisible thought\n\nafter")
     );
     prepared.set_expanded(&std::collections::HashSet::from([EntryId(2), EntryId(3)]));
     prepared.update(&transcript, &keys);

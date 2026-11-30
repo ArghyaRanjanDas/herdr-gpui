@@ -75,6 +75,7 @@ fn avatars_mark_where_the_speaker_changes(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     // The selector is borrowed for as long as the window, so it is leaked.
     let mut drawn = |selector: String| cx.debug_bounds(selector.leak()).is_some();
     for id in [1, 2] {

@@ -374,6 +374,10 @@ impl Prepared {
 
     /// Apply before `update`: folded records contribute only their visible
     /// label/gist, never undisclosed source text between selected messages.
+    pub(super) fn set_inspected_tool(&mut self, id: Option<EntryId>) {
+        self.text.inspected_tool = id;
+    }
+
     pub(crate) fn set_expanded(&mut self, expanded: &HashSet<EntryId>) {
         self.text.set_expanded(expanded);
     }

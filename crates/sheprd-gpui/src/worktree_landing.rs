@@ -4,6 +4,8 @@
 //! runs when chats can start there, and the last choice made is offered
 //! first next time, in every window and across runs.
 
+mod backend;
+
 use crate::{
     SheprdWindow,
     i18n::{Localize, fl},

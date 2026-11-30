@@ -279,10 +279,15 @@ pub(super) const TOOLS: &[Spec] = &[
         title: "Create a worktree",
         description: "Open Sheprd's new-worktree dialog for the caller's workspace, with a branch filled in. The user confirms there.",
         effect: Effect::Changes,
-        properties: || json!({ "branch": string("The new branch's name.", SHORT_TEXT) }),
+        properties: || json!({ "branch": string("The new branch's name.", SHORT_TEXT), "backend": { "type":"string", "enum":["herdr","herdr-core","tmux","t3code"] } }),
         required: &[],
         build: |arguments| {
             Ok(ControlCommand::Worktree(WorktreeCommand::Create {
+                backend: arguments.choice(
+                    "backend",
+                    "herdr, herdr-core, tmux, t3code",
+                    sheprd_backend::WorktreeBackend::parse,
+                )?,
                 branch: arguments.text("branch", SHORT_TEXT)?,
             }))
         },

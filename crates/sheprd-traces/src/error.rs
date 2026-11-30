@@ -25,6 +25,8 @@ pub enum Error {
     Sync(#[from] crate::sync::Error),
     #[error("Could not watch session files: {0}")]
     Watch(#[from] notify::Error),
+    #[error("Traces writer stopped before completing the write")]
+    WriterStopped,
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

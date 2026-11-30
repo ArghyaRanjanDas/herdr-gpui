@@ -49,6 +49,7 @@ For moving a worktree to another machine, see [Teleport](teleport.md).
 Choose **New worktree** from a workspace's menu, or press Cmd-N (Ctrl+Shift+N on Linux and Windows) to open the New worktree dialog for the focused workspace. From a linked worktree, the new worktree starts from that worktree's branch.
 
 - The dialog opens on the **Branch** field with a proposed name selected, so typing replaces it. Characters Git does not allow in a branch name become a dash as you type.
+- **Backend** shows what will open the checkout. Choose **Herdr 1**, **Herdr 2**, **tmux**, or **T3 Code** before creating it. tmux requires a tmux-enabled build and tmux on the destination host. T3 Code opens a thread in the checkout through a paired server on that host. Pair once with `sheprd-t3 pair --token-file ~/.sheprd-t3-token`.
 - **Name** is optional. Left empty, the daemon picks the workspace name. A name you type also shapes the proposed branch: "Fix login" proposes `worktree/fix-login`, until you edit the branch yourself.
 - A branch that already exists is checked out as it is. One still checked out in another worktree is refused with Git's message.
 - The dialog also has pull request and issue tabs. Picking a pull request fetches its head and checks it out (a fork's pull request becomes a local `pr/<number>` branch); picking an issue creates a new branch named after it. These tabs need a GitHub account signed in to Sheprd. A GitLab project fills the issues tab without one; GitLab merge requests are not listed.

@@ -43,12 +43,13 @@ impl Worker {
         else {
             return Ok(());
         };
-        if let Err(error) = store.settle_beads(info.beads_source().as_ref()) {
-            tracing::warn!(
+        match store.settle_beads(info.beads_source().as_ref()) {
+            Ok(()) => self.wal.mark_dirty(),
+            Err(error) => tracing::warn!(
                 category = "orchestrator",
                 %error,
                 "Cannot bring the stored beads to the project's source"
-            );
+            ),
         }
         self.reload()
     }

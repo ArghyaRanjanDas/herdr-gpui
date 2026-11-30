@@ -140,6 +140,7 @@ impl Then {
 }
 
 pub(crate) struct Job {
+    pub(crate) worktree_backend: Option<crate::menu::worktree_backend::Backend>,
     arrival: Option<Dispatched>,
     arrival_deadline: Option<std::time::Instant>,
     /// The destination's name, for the dialog and the flash.
@@ -183,6 +184,7 @@ impl Job {
             tracing::warn!(%error, "could not start the dispatch worker");
         }
         Self {
+            worktree_backend: None,
             arrival: None,
             arrival_deadline: None,
             host,
@@ -302,6 +304,7 @@ impl Job {
         let (sender, events) = mpsc::channel();
         let _ = sender.send(Event::Done(result));
         Self {
+            worktree_backend: None,
             arrival: None,
             arrival_deadline: None,
             host: host.to_owned(),

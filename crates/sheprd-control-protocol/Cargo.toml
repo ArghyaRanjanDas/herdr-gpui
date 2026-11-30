@@ -10,6 +10,7 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
+sheprd-backend.workspace = true
 sheprd-client.workspace = true
 sheprd-github.workspace = true
 # The remote control daemon's status and device types, never its server.

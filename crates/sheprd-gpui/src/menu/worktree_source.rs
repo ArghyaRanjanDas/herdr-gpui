@@ -147,6 +147,7 @@ pub(super) struct Branches {
 /// The dialog's tab state and the listings behind its tabs.
 pub(crate) struct WorktreeSource {
     pub(super) tab: Tab,
+    pub(crate) backend: Option<super::worktree_backend::Backend>,
     pub(super) search: Entity<SearchInput>,
     /// The workspace name for a typed branch. Left empty, the daemon keeps its
     /// own default label.
@@ -399,6 +400,7 @@ impl SheprdWindow {
             .unwrap_or_default();
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
+            backend: None,
             search,
             name,
             written: proposal.clone(),
@@ -812,71 +814,6 @@ impl SheprdWindow {
                     source.pending = Some(pending.clone());
                 }
                 self.submit_pick(&pending, cx);
-            }
-        }
-    }
-
-    /// Queue the daemon request for a picked row, under the same fences a
-    /// typed branch submission uses.
-    fn submit_pick(&mut self, pending: &Pending, cx: &mut Context<Self>) {
-        if self.kept_checkout().is_some() {
-            let ask = self
-                .menu
-                .target
-                .as_ref()
-                .ok_or(crate::Error::StaleWorkspace)
-                .and_then(|target| target.base_ref())
-                .and_then(|base| super::workspace::Ask::of(pending, base));
-            match ask {
-                Ok(ask) => self.submit_kept_checkout(ask, cx),
-                Err(error) => {
-                    if let Some(source) = &mut self.menu.worktree {
-                        source.pending = None;
-                    }
-                    self.menu.error = Some(error.to_string());
-                    cx.notify();
-                }
-            }
-            return;
-        }
-        let result = (|| {
-            if !self.menu_target_current() {
-                return Err(crate::Error::StaleConnection);
-            }
-            if !self.live.status.is_connected() {
-                return Err(crate::Error::NotConnected);
-            }
-            let target = self
-                .menu
-                .target
-                .as_ref()
-                .ok_or(crate::Error::StaleWorkspace)?;
-            let snapshot = self
-                .live
-                .snapshot
-                .as_ref()
-                .ok_or(crate::Error::NoSnapshot)?;
-            let (method, params) = pick_request(target, snapshot, pending)?;
-            let boot = target.boot_id.clone();
-            self.request_checkout(&boot, method, params, pending.opens())
-        })();
-        match result {
-            Ok(id) => {
-                self.menu.creation = Some(id);
-                self.menu.error = None;
-                self.local_error = None;
-                if let Some(source) = &mut self.menu.worktree {
-                    source.superseded();
-                }
-                self.fence_focus_change(None);
-                cx.notify();
-            }
-            Err(error) => {
-                if let Some(source) = &mut self.menu.worktree {
-                    source.pending = None;
-                }
-                self.menu.error = Some(error.to_string());
-                cx.notify();
             }
         }
     }

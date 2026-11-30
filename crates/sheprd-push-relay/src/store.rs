@@ -27,6 +27,8 @@ pub use error::{Error, Result};
 #[cfg(feature = "postgres")]
 pub use postgres::Postgres;
 pub use sqlite::Sqlite;
+#[cfg(test)]
+pub(crate) use sqlite::{CheckpointTracker, WalCheckpoint, open_writer_connection};
 
 /// The most revocations [`Memory`] holds. Past this it refuses a new one, so
 /// the caller hears it failed rather than the relay running out of memory.
@@ -40,14 +42,38 @@ pub enum Revoked {
     Handle(String),
 }
 
+/// Length of `"device:"` plus 32 lowercase hex characters.
+const DEVICE_KEY_LEN: usize = "device:".len() + 32;
+
+/// Formats a device revocation key into `out` without intermediate allocations.
+pub(super) fn write_device_key(device: DeviceId, out: &mut String) {
+    const HEX: [char; 16] = [
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+    ];
+    out.push_str("device:");
+    for byte in device {
+        out.push(HEX[usize::from(byte >> 4)]);
+        out.push(HEX[usize::from(byte & 0x0f)]);
+    }
+}
+
+/// Formats a handle revocation key in a single allocation.
+pub(super) fn handle_key(id: &str) -> String {
+    let mut out = String::with_capacity("handle:".len() + id.len());
+    out.push_str("handle:");
+    out.push_str(id);
+    out
+}
+
 impl Revoked {
     fn key(&self) -> String {
         match self {
             Self::Device(device) => {
-                let hex: String = device.iter().map(|byte| format!("{byte:02x}")).collect();
-                format!("device:{hex}")
+                let mut out = String::with_capacity(DEVICE_KEY_LEN);
+                write_device_key(*device, &mut out);
+                out
             }
-            Self::Handle(id) => format!("handle:{id}"),
+            Self::Handle(id) => handle_key(id),
         }
     }
 }

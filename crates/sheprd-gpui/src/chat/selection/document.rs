@@ -128,6 +128,7 @@ pub(crate) struct Document {
     positions: HashMap<EntryId, usize>,
     epoch: u64,
     remote_links: bool,
+    pub(in crate::chat) inspected_tool: Option<EntryId>,
     expanded: HashSet<EntryId>,
     /// Diagram fences switched to their source, whose text is then shown.
     sources: HashSet<PageKey>,
@@ -241,6 +242,11 @@ impl Document {
                 continue;
             }
             let expanded = self.expanded.contains(&id);
+            if let EntryKind::Tool(tool) = &entry.kind
+                && (tool.parent.is_some() || (!expanded && self.inspected_tool != Some(id)))
+            {
+                continue;
+            }
             let mut sources: Vec<usize> = self
                 .sources
                 .iter()

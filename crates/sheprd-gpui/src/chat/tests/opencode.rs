@@ -26,6 +26,7 @@ fn a_finished_edit_folds_to_one_line_with_its_totals(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     opencode(&view, &program, cx);
 
     assert!(cx.debug_bounds("chat-tool-totals-3").is_some());
@@ -40,6 +41,7 @@ fn opening_a_finished_call_trades_its_totals_for_its_files(cx: &mut TestAppConte
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     opencode(&view, &program, cx);
     let folded = cx.debug_bounds("chat-opencode-3").unwrap();
 
@@ -65,6 +67,7 @@ fn prompts_and_folded_calls_share_a_text_edge(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     opencode(&view, &program, cx);
 
     let prompt = cx.debug_bounds("chat-opencode-1").unwrap();
@@ -78,6 +81,7 @@ fn other_layouts_keep_a_finished_calls_file_rows(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     poll(&view, &program, cx);
 
     assert!(cx.debug_bounds("chat-tool-diff-3-0").is_some());
