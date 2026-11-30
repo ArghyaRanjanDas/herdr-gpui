@@ -32,6 +32,18 @@ stale_days=$(number SHEPRD_CI_STALE_DAYS "${SHEPRD_CI_STALE_DAYS:-3}")
 unit_kb=$(number SHEPRD_CI_UNIT_KB "${SHEPRD_CI_UNIT_KB:-1048576}")
 
 [[ -d target ]] || exit 0
+# Earlier pruners deleted stale-timestamp files inside target/*/build/*/out/
+# (such as libsqlite3-sys's bindgen.rs, copied with a 2006 crate timestamp)
+# while keeping their build-script fingerprints. Clear build-script run state
+# once on existing runners so Cargo regenerates any missing OUT_DIR files.
+if [[ ! -f target/.ci-clean-v2 ]]; then
+  while IFS= read -r -d '' fp; do
+    fp_dir=$(dirname "$fp")
+    profile_dir=$(dirname "$(dirname "$fp_dir")")
+    rm -rf "$fp_dir" "$profile_dir/build/$(basename "$fp_dir")"
+  done < <(find target -path '*/.fingerprint/*/run-build-script-*' -type f -print0)
+  touch target/.ci-clean-v2
+fi
 gb() { echo "$(($1 / unit_kb))"; }
 used_kb() { du -sk target | cut -f1; }
 free_kb() { df -Pk . | awk 'NR == 2 { print $4 }'; }
@@ -50,9 +62,16 @@ find target -type d -name incremental -prune -exec rm -rf {} +
 over $((limit_gb * 3 / 4)) || { report "dropped incremental caches"; exit 0; }
 # Reading a file updates its access time (at most daily on Linux's relatime),
 # so these are artifacts of dependency versions, features, and branches no
-# build has used for days. Their fingerprints go with them.
-find target -type f -atime "+$stale_days" -delete
-find target -mindepth 1 -type d -empty -delete
+# build has used for days. Never delete individual files inside build/ or
+# .fingerprint/ (build scripts copy crate files with old timestamps into out/):
+# remove stale build/<unit> directories together with their .fingerprint/<unit>.
+while IFS= read -r -d '' stamp; do
+  unit_dir=$(dirname "$stamp")
+  profile_dir=$(dirname "$(dirname "$unit_dir")")
+  rm -rf "$unit_dir" "$profile_dir/.fingerprint/$(basename "$unit_dir")"
+done < <(find target \( -path '*/build/*/invoked.timestamp' -o -path '*/build/*/build-script-*' \) -type f -atime "+$stale_days" -print0)
+find target \( -path '*/build' -o -path '*/.fingerprint' -o -name '.ci-clean-v2' \) -prune -o -type f -atime "+$stale_days" -exec rm -f {} +
+find target -mindepth 1 -not -path '*/build/*' -not -path '*/.fingerprint/*' -type d -empty -delete
 over "$limit_gb" || { report "dropped what no build read in $stale_days days"; exit 0; }
 rm -rf target
 echo "target/ removed: still over ${limit_gb} GB, or under ${min_free_gb} GB free"
