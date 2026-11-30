@@ -10,6 +10,10 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+/// The glyphs a nested row's name keeps before the shared checkout pill
+/// beside it gives way.
+const NAME_ROOM: f32 = 10.;
+
 /// What a row shows on its right edge: the cached pull request, the line
 /// counts `[sidebar] change_counts` picks, and whether the checkout has work
 /// that is not committed yet.
@@ -66,7 +70,40 @@ impl RowBadge {
     /// How many lines the badge needs in a row that draws `details`, its
     /// branch or agent line under the name.
     pub(in crate::sidebar) fn lines(&self, layout: &SidebarMetrics, details: bool) -> usize {
-        1 + usize::from(self.shown_counts(layout).is_some() && details)
+        1 + usize::from((self.shown_counts(layout).is_some() || self.shared.is_some()) && details)
+    }
+
+    /// Whether the shared checkout pill sits on the second line, beside the
+    /// branch it shares, so a nested row's name keeps its first line. A
+    /// one-line row keeps it among the first line's marks.
+    fn pill_below(&self, details: bool) -> bool {
+        details && self.shared.is_some()
+    }
+
+    /// The badge for a row with `available` room beside its name: a pill
+    /// on the name's line that would leave the name fewer than
+    /// [`NAME_ROOM`] glyphs is dropped, and with it a badge holding nothing
+    /// else. The popover still says what the pill would have.
+    pub(in crate::sidebar) fn fit_shared(
+        mut self,
+        available: f32,
+        font: &FontConfig,
+        layout: &SidebarMetrics,
+        details: bool,
+    ) -> Option<Self> {
+        if self.shared.is_none() || self.pill_below(details) {
+            return Some(self);
+        }
+        let room = available - self.first_width(font, layout, details);
+        if room >= NAME_ROOM * glyph_width(font) {
+            return Some(self);
+        }
+        self.shared = None;
+        (self.checkout_marks() || self.muted).then_some(self)
+    }
+
+    fn pill_width(&self, font: &FontConfig) -> f32 {
+        self.shared.as_ref().map_or(0., |shared| shared.width(font))
     }
 
     /// Nothing to draw is nothing to reserve, so a row with none keeps its
@@ -100,8 +137,8 @@ impl RowBadge {
         layout: &SidebarMetrics,
         details: bool,
     ) -> f32 {
-        let first = self.first_width(font, layout);
-        let counts = self.counts_width(font, layout);
+        let first = self.first_width(font, layout, details);
+        let counts = self.counts_width(font, layout, details);
         // A one-line row keeps the counts beside the marks, in the same line.
         if !details && counts > 0. {
             first + glyph_width(font) + counts
@@ -115,13 +152,19 @@ impl RowBadge {
         &self,
         font: &FontConfig,
         layout: &SidebarMetrics,
+        details: bool,
     ) -> f32 {
         let glyph = glyph_width(font);
         let counts = self.shown_counts(layout);
-        counts.map_or(0., |counts| match counts.local {
+        let counts = counts.map_or(0., |counts| match counts.local {
             true => counts.chip_width(glyph, chip_icon(font)),
             false => (glyph * counts.glyphs() as f32).ceil(),
-        })
+        });
+        if !self.pill_below(details) {
+            return counts;
+        }
+        let gap = if counts > 0. { glyph } else { 0. };
+        self.pill_width(font) + gap + counts
     }
 
     /// The first line's width: the marks and the pull request number. The
@@ -130,6 +173,7 @@ impl RowBadge {
         &self,
         font: &FontConfig,
         layout: &SidebarMetrics,
+        details: bool,
     ) -> f32 {
         let glyph = glyph_width(font);
         let number = self.pr.as_ref().map_or(0, |pr| visible_chars(&pr.label));
@@ -145,10 +189,11 @@ impl RowBadge {
         .into_iter()
         .filter(|mark| *mark)
         .count();
-        let shared = self
-            .shared
-            .as_ref()
-            .map_or(0., |shared| shared.width(font) + glyph);
+        let shared = if self.shared.is_some() && !self.pill_below(details) {
+            self.pill_width(font) + glyph
+        } else {
+            0.
+        };
         pr + mark * marks as f32 + shared
     }
 
@@ -184,6 +229,7 @@ impl RowBadge {
         let chipped = self.chipped(layout);
         let shown_counts = self.shown_counts(layout).is_some();
         let inline_counts = !details && shown_counts;
+        let pill_below = self.pill_below(details);
         let Self {
             pr,
             counts,
@@ -210,7 +256,7 @@ impl RowBadge {
                     .items_center()
                     .gap(px(glyph_width(font)))
                     .overflow_hidden()
-                    .when_some(shared.as_ref(), |line, shared| {
+                    .when_some(shared.as_ref().filter(|_| !pill_below), |line, shared| {
                         line.child(shared.element(key, font, theme))
                     })
                     .when(muted, |line| {
@@ -260,15 +306,32 @@ impl RowBadge {
                         ))
                     }),
             )
-            .when_some(
-                counts.filter(|_| shown_counts && !inline_counts),
-                |column, badge| {
-                    column.child(
-                        counts_element(key, &badge, glyph_width(font), chip_icon(font), theme)
-                            .h(px(line_height(font))),
-                    )
-                },
-            )
+            .when(pill_below || (shown_counts && !inline_counts), |column| {
+                column.child(
+                    div()
+                        .h(px(line_height(font)))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(glyph_width(font)))
+                        .overflow_hidden()
+                        .when_some(shared.as_ref().filter(|_| pill_below), |line, shared| {
+                            line.child(shared.element(key, font, theme))
+                        })
+                        .when_some(
+                            counts.filter(|_| shown_counts && !inline_counts),
+                            |line, badge| {
+                                line.child(counts_element(
+                                    key,
+                                    &badge,
+                                    glyph_width(font),
+                                    chip_icon(font),
+                                    theme,
+                                ))
+                            },
+                        ),
+                )
+            })
     }
 }
 

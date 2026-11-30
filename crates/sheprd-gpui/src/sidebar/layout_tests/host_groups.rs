@@ -183,11 +183,18 @@ fn a_second_workspace_on_the_main_checkout_nests_in_every_layout_and_host(
         assert!(cx.debug_bounds("collapse-3").is_some(), "{mode:?}");
         assert!(cx.debug_bounds("collapse-7").is_none(), "{mode:?}");
         if matches!(mode, crate::config::LayoutMode::Classic { .. }) {
-            assert!(
-                cx.debug_bounds("shared-checkout-agent-launcher-copy")
-                    .is_some(),
-                "{mode:?}: missing the shared checkout pill"
-            );
+            let name = cx.debug_bounds("name-agent-launcher-copy").unwrap();
+            let row = cx.debug_bounds("workspace-local-w7").unwrap();
+            let pill = cx.debug_bounds("shared-checkout-agent-launcher-copy");
+            if row.size.height >= name.size.height * 2. {
+                // Beside the branch on the second line, so the nested name
+                // keeps the first line's room.
+                let pill = pill.unwrap_or_else(|| panic!("{mode:?}: missing the pill"));
+                assert!(pill.top() >= name.bottom(), "{mode:?}");
+            } else if let Some(pill) = pill {
+                // On a one-line row it stays only beside a readable name.
+                assert!(name.size.width >= pill.size.width, "{mode:?}");
+            }
         }
     }
 }

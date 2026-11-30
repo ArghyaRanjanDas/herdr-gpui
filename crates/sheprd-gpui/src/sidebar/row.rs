@@ -521,6 +521,8 @@ pub(super) fn row(
     };
     let status_gutter = if show_status { status_width + gap } else { 0. };
     let available = (look.content_width(width) - status_gutter - indent - arrow_reserve).max(0.);
+    // The shared checkout pill gives way before the name it marks does.
+    let badge = badge.and_then(|badge| badge.fit_shared(available, font, &layout, show_detail));
     // Narrow sidebars and large fonts can leave less room than a badge needs.
     // Clip its column within the row rather than painting over the terminal.
     let badge_width = badge.as_ref().map_or(0., |badge| {
@@ -539,12 +541,18 @@ pub(super) fn row(
             .is_some();
     let hanging = badge.as_ref().filter(|_| arrow.is_none() && !inline_counts);
     let badge_first = hanging.map_or(badge_width, |badge| {
-        badge.first_width(font, &layout).min(badge_width)
+        badge
+            .first_width(font, &layout, show_detail)
+            .min(badge_width)
     });
     let counts_reserve = (!inline_counts)
         .then_some(hanging)
         .flatten()
-        .map(|badge| badge.counts_width(font, &layout).min(badge_width))
+        .map(|badge| {
+            badge
+                .counts_width(font, &layout, show_detail)
+                .min(badge_width)
+        })
         .filter(|width| *width > 0.)
         .map_or(0., |width| width + gap);
     let pr_reserve = if badge.is_some() {
