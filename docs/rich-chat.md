@@ -445,7 +445,10 @@ composer shows that meter in its header, when the pane is wide enough.
 
 During a turn, the tool activity pane above the composer shows up to five rows.
 **By tool** groups calls by kind and shows the count and latest call in each
-group. Click a group to see its calls. **Timeline** shows calls in the order
+group. A group keeps pending, running, failed and stopped states visible even
+when a newer call succeeds. Expand the group to inspect individual calls.
+Screen readers can expand and collapse both groups and completed-turn summaries.
+**Timeline** shows calls in the order
 they started. Scroll up to read earlier calls and click **Latest** to follow
 new calls again. At the end of the turn, click the tool-call count beneath the
 reply to reopen the pane. Selecting a call opens its original card at its place

@@ -146,3 +146,55 @@ fn reading_earlier_calls_pauses_the_live_timeline(cx: &mut TestAppContext) {
         cx.debug_bounds("chat-tools-call-14").is_some()
     });
 }
+
+#[test]
+fn grouped_status_keeps_live_work_and_failures_when_a_newer_call_finishes() {
+    use crate::chat::{
+        tool_pane::{Row, ToolPane, View},
+        tool_state::ToolState,
+    };
+    use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState};
+
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = (1..=3).map(read).collect();
+    if let EntryKind::Tool(tool) = &mut transcript.entries[1].kind {
+        tool.status = ToolStatus::Failed;
+    }
+    transcript.activities.push(Activity {
+        call_id: "read-1".into(),
+        detail: None,
+        finished_ms: None,
+        kind: ActivityKind::Other,
+        label: "Background reader".into(),
+        started_ms: 0,
+        state: ActivityState::Running,
+        stoppable: false,
+    });
+    let mut pane = ToolPane::default();
+    let view = View::default();
+    pane.sync(&transcript);
+    let key = EntryId(1);
+    assert_eq!(
+        pane.turns[&key].row(0, &view),
+        Some(Row::Group(
+            ToolKind::Read,
+            3,
+            2,
+            &[ToolState::Running, ToolState::Failed]
+        ))
+    );
+    transcript.activities[0].state = ActivityState::Finished;
+    pane.sync(&transcript);
+    assert_eq!(
+        pane.turns[&key].row(0, &view),
+        Some(Row::Group(ToolKind::Read, 3, 2, &[ToolState::Failed]))
+    );
+    if let EntryKind::Tool(tool) = &mut transcript.entries[1].kind {
+        tool.status = ToolStatus::Completed;
+    }
+    pane.sync(&transcript);
+    assert_eq!(
+        pane.turns[&key].row(0, &view),
+        Some(Row::Group(ToolKind::Read, 3, 2, &[]))
+    );
+}

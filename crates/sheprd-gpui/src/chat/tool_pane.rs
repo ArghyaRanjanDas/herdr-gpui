@@ -1,28 +1,43 @@
 //! Turn-local indices into the bounded transcript. The transcript list keeps its
 //! original indices so selection, history navigation and rail links stay valid.
+use super::tool_state::{ToolState, tool_state};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
 use sheprd_chat_protocol::{EntryId, EntryKind, Status, ToolKind, Transcript};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Default)]
 pub(super) struct Calls {
     pub(super) timeline: Vec<usize>,
-    groups: Vec<(ToolKind, Vec<usize>)>,
+    groups: Vec<Group>,
+}
+
+struct Group {
+    kind: ToolKind,
+    calls: Vec<usize>,
+    /// Distinct outstanding or unsuccessful states. Empty when all calls are done.
+    states: Vec<ToolState>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Row {
-    Group(ToolKind, usize, usize),
+pub(super) enum Row<'a> {
+    Group(ToolKind, usize, usize, &'a [ToolState]),
     Call(usize),
 }
 
 impl Calls {
-    fn push(&mut self, index: usize, kind: ToolKind) {
+    fn push(&mut self, index: usize, kind: ToolKind, state: ToolState) {
         self.timeline.push(index);
-        if let Some((_, calls)) = self.groups.iter_mut().find(|(k, _)| *k == kind) {
-            calls.push(index);
-        } else {
-            self.groups.push((kind, vec![index]));
+        let group = match self.groups.iter().position(|g| g.kind == kind) {
+            Some(i) => &mut self.groups[i],
+            None => self.groups.push_mut(Group {
+                kind,
+                calls: Vec::new(),
+                states: Vec::new(),
+            }),
+        };
+        group.calls.push(index);
+        if state != ToolState::Done && !group.states.contains(&state) {
+            group.states.push(state);
         }
     }
 
@@ -34,18 +49,23 @@ impl Calls {
             + self
                 .groups
                 .iter()
-                .filter(|(k, _)| view.group == Some(*k))
-                .map(|(_, calls)| calls.len())
+                .filter(|g| view.group == Some(g.kind))
+                .map(|g| g.calls.len())
                 .sum::<usize>()
     }
 
-    pub(super) fn row(&self, mut row: usize, view: &View) -> Option<Row> {
+    pub(super) fn row(&self, mut row: usize, view: &View) -> Option<Row<'_>> {
         if view.timeline {
             return self.timeline.get(row).copied().map(Row::Call);
         }
-        for (kind, calls) in &self.groups {
+        for Group {
+            kind,
+            calls,
+            states,
+        } in &self.groups
+        {
             if row == 0 {
-                return Some(Row::Group(*kind, calls.len(), *calls.last()?));
+                return Some(Row::Group(*kind, calls.len(), *calls.last()?, states));
             }
             row -= 1;
             if view.group == Some(*kind) {
@@ -71,16 +91,22 @@ pub(super) struct View {
 enum Place {
     Start,
     End,
-    Tool(ToolKind),
+    Tool(ToolKind, ToolState),
     Message,
 }
 
 impl Place {
-    fn of(kind: &EntryKind) -> Self {
+    fn of(
+        kind: &EntryKind,
+        activities: &HashMap<&str, sheprd_chat_protocol::ActivityState>,
+    ) -> Self {
         match kind {
             EntryKind::User { .. } | EntryKind::Handoff(_) => Self::Start,
             EntryKind::Turn(_) => Self::End,
-            EntryKind::Tool(tool) if tool.parent.is_none() => Self::Tool(tool.kind),
+            EntryKind::Tool(tool) if tool.parent.is_none() => Self::Tool(
+                tool.kind,
+                tool_state(activities.get(tool.call_id.as_str()).copied(), tool.status),
+            ),
             _ => Self::Message,
         }
     }
@@ -102,10 +128,15 @@ pub(super) struct ToolPane {
 impl ToolPane {
     pub(super) fn sync(&mut self, transcript: &Transcript) -> Vec<EntryId> {
         let working = transcript.status == Status::Working;
+        let activities = transcript
+            .activities
+            .iter()
+            .map(|a| (a.call_id.as_str(), a.state))
+            .collect();
         let places = transcript
             .entries
             .iter()
-            .map(|e| (e.id, Place::of(&e.kind)));
+            .map(|e| (e.id, Place::of(&e.kind, &activities)));
         // Text chunks and streaming output do not change the list of calls.
         if self.working == working && places.clone().eq(self.places.iter().copied()) {
             return Vec::new();
@@ -131,9 +162,9 @@ impl ToolPane {
                         self.ends.insert(id, key);
                     }
                 }
-                Place::Tool(kind) => {
+                Place::Tool(kind, state) => {
                     let key = *first.get_or_insert(id);
-                    self.turns.entry(key).or_default().push(index, kind);
+                    self.turns.entry(key).or_default().push(index, kind, state);
                 }
                 Place::Message => {}
             }

@@ -1,12 +1,12 @@
 //! Compact tool activity shared by every desktop chat layout.
-use super::{
-    ChatPane,
-    disclosure::chevron,
-    entries::{tool_kind, tool_state},
-};
+use super::{ChatPane, disclosure::chevron, entries::tool_kind};
 use crate::{
     SheprdWindow,
-    chat::{prepared::tool_header, tool_pane::Row},
+    chat::{
+        prepared::tool_header,
+        tool_pane::Row,
+        tool_state::{ToolState, tool_state},
+    },
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -17,9 +17,9 @@ const MAX_ROWS: usize = 5;
 
 #[derive(Clone, Copy)]
 enum Action {
-    Fold,
+    Fold(bool),
     Timeline(bool),
-    Group(ToolKind),
+    Group(ToolKind, bool),
     Latest,
     Inspect(EntryId),
 }
@@ -41,8 +41,7 @@ impl SheprdWindow {
             bar = bar.child(div().flex_1().truncate().child(count));
         } else {
             let fold = self
-                .tool_pane_button(pane, key, Action::Fold, count, cx)
-                .aria_expanded(view.open)
+                .tool_pane_button(pane, key, Action::Fold(view.open), count, cx)
                 .debug_selector(|| "chat-tools-fold".into())
                 .child(chevron(view.open, &self.theme));
             bar = bar.child(fold).child(div().flex_1());
@@ -133,15 +132,16 @@ impl SheprdWindow {
         range
             .filter_map(|row| {
                 let (index, group) = match calls.row(row, view)? {
-                    Row::Group(kind, n, i) => (i, Some((kind, n))),
+                    Row::Group(kind, n, i, states) => (i, Some((kind, n, states))),
                     Row::Call(i) => (i, None),
                 };
                 let entry = transcript.entries.get(index)?;
                 let EntryKind::Tool(tool) = &entry.kind else {
                     return None;
                 };
-                let action =
-                    group.map_or(Action::Inspect(entry.id), |(kind, _)| Action::Group(kind));
+                let action = group.map_or(Action::Inspect(entry.id), |(kind, _, _)| {
+                    Action::Group(kind, view.group == Some(kind))
+                });
                 let title = match tool.kind {
                     ToolKind::Read | ToolKind::Edit | ToolKind::Delete => tool
                         .locations
@@ -156,11 +156,22 @@ impl SheprdWindow {
                     transcript.activity(&tool.call_id).map(|a| a.state),
                     tool.status,
                 );
-                let status = state.label();
-                let status_color = match state {
-                    super::entries::ToolState::Running => self.theme.primary(),
-                    super::entries::ToolState::Failed => self.theme.ink(self.theme.palette[1]),
-                    _ => self.theme.subtext(),
+                let states = group.map_or(std::slice::from_ref(&state), |(_, _, states)| states);
+                let status = if states.is_empty() {
+                    ToolState::Done.label()
+                } else {
+                    states
+                        .iter()
+                        .map(|state| state.label())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                };
+                let status_color = if states.contains(&ToolState::Failed) {
+                    self.theme.ink(self.theme.palette[1])
+                } else if states.contains(&ToolState::Running) {
+                    self.theme.primary()
+                } else {
+                    self.theme.subtext()
                 };
                 let id = entry.id.0;
                 Some(
@@ -177,9 +188,8 @@ impl SheprdWindow {
                         .h(self.tool_pane_line_height())
                         .gap(px(6.))
                         .px(px(8.))
-                        .when_some(group, |r, (kind, n)| {
-                            r.aria_expanded(view.group == Some(kind))
-                                .child(chevron(view.group == Some(kind), &self.theme))
+                        .when_some(group, |r, (kind, n, _)| {
+                            r.child(chevron(view.group == Some(kind), &self.theme))
                                 .child(n.to_string())
                         })
                         .when(group.is_none() && !view.timeline, |r| r.pl(px(24.)))
@@ -224,52 +234,64 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = match action {
-            Action::Fold => "fold".into(),
+            Action::Fold(_) => "fold".into(),
             Action::Latest => "latest".into(),
             Action::Timeline(mode) => format!("timeline-{mode}"),
-            Action::Group(kind) => format!("group-{kind:?}"),
+            Action::Group(kind, _) => format!("group-{kind:?}"),
             Action::Inspect(id) => format!("call-{}", id.0),
         };
         let pane = pane.to_owned();
-        div()
+        let control = div()
             .id(SharedString::from(format!("tools-{pane}-{}-{id}", key.0)))
             .role(Role::Button)
             .flex()
             .items_center()
             .cursor_pointer()
             .hover(|r| r.bg(rgb(self.theme.active)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                if let Action::Inspect(id) = action {
-                    this.inspect_chat_tool(&pane, id, cx);
-                    return;
-                }
-                let Some(chat) = this.chats.pane_mut(&pane) else {
-                    return;
-                };
-                let Some(view) = chat.tool_pane.views.get_mut(&key) else {
-                    return;
-                };
-                match action {
-                    Action::Fold => view.open = !view.open,
-                    Action::Timeline(timeline) => {
-                        view.timeline = timeline;
-                        if timeline {
-                            view.scroll.scroll_to_bottom();
-                        } else {
-                            view.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
-                        }
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let activate = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if let Action::Inspect(id) = action {
+                this.inspect_chat_tool(&pane, id, cx);
+                return;
+            }
+            let Some(chat) = this.chats.pane_mut(&pane) else {
+                return;
+            };
+            let Some(view) = chat.tool_pane.views.get_mut(&key) else {
+                return;
+            };
+            match action {
+                Action::Fold(open) => view.open = !open,
+                Action::Timeline(timeline) => {
+                    view.timeline = timeline;
+                    if timeline {
+                        view.scroll.scroll_to_bottom();
+                    } else {
+                        view.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
                     }
-                    Action::Latest => view.scroll.scroll_to_bottom(),
-                    Action::Group(kind) => view.group = (view.group != Some(kind)).then_some(kind),
-                    Action::Inspect(_) => {}
                 }
-                if let Some((&end, _)) = chat.tool_pane.ends.iter().find(|(_, k)| **k == key) {
-                    chat.remeasure(end);
-                }
-                cx.notify();
-            }))
+                Action::Latest => view.scroll.scroll_to_bottom(),
+                Action::Group(kind, open) => view.group = (!open).then_some(kind),
+                Action::Inspect(_) => {}
+            }
+            if let Some((&end, _)) = chat.tool_pane.ends.iter().find(|(_, k)| **k == key) {
+                chat.remeasure(end);
+            }
+            cx.notify();
+        };
+        let control = match action {
+            Action::Fold(open) | Action::Group(_, open) => crate::accessibility::expandable(
+                control,
+                open,
+                cx.entity().downgrade(),
+                activate.clone(),
+            ),
+            _ => control,
+        };
+        control.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            activate(this, window, cx);
+        }))
     }
 
     pub(super) fn inspect_chat_tool(&mut self, pane: &str, id: EntryId, cx: &mut Context<Self>) {
