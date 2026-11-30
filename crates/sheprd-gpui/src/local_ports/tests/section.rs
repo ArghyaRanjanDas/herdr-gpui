@@ -312,21 +312,36 @@ fn scope_tabs_and_search_filter_listeners(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("local-port-1").is_none());
 
     // Search narrows across fields and shows a no-match note when empty.
-    cx.update(|window, cx| {
-        let focus = view
-            .read(cx)
-            .local_ports_search
-            .input
-            .read(cx)
-            .focus
-            .clone();
-        window.focus(&focus, cx);
-    });
-    cx.simulate_input("no-such-port");
+    // On Windows the search input is hidden because local port scanning is
+    // unsupported, so update the SearchInput entity directly there.
+    if SUPPORTED {
+        cx.update(|window, cx| {
+            let focus = view
+                .read(cx)
+                .local_ports_search
+                .input
+                .read(cx)
+                .focus
+                .clone();
+            window.focus(&focus, cx);
+        });
+        cx.simulate_input("no-such-port");
+    } else {
+        assert!(cx.debug_bounds("local-ports-search").is_none());
+        let input = view.read_with(cx, |v, _| v.local_ports_search.input.clone());
+        cx.update(|_, cx| {
+            input.update(cx, |input, cx| {
+                input.set_text_at("no-such-port", "no-such-port".len(), cx);
+            });
+        });
+    }
     redraw(cx);
     assert!(cx.debug_bounds("local-ports-no-match").is_some());
     assert!(cx.debug_bounds("local-port-0").is_none());
-    assert!(cx.debug_bounds("local-ports-search-clear").is_some());
+    assert_eq!(
+        cx.debug_bounds("local-ports-search-clear").is_some(),
+        SUPPORTED
+    );
 }
 
 #[test]
