@@ -12,6 +12,9 @@ pub(crate) mod io;
 pub(crate) mod model;
 mod view;
 
+#[cfg(feature = "integration-test")]
+pub(crate) mod native;
+
 #[cfg(test)]
 mod tests;
 
@@ -327,6 +330,23 @@ impl SheprdWindow {
             });
         }));
         cx.notify();
+    }
+
+    /// Installs synthetic repositories for native screenshot captures without
+    /// triggering background disk reads.
+    #[cfg(feature = "integration-test")]
+    pub(crate) fn install_memory_fixture(
+        &mut self,
+        repos: Vec<RepoMemory>,
+        cx: &mut Context<Self>,
+    ) {
+        self.memory.shown = true;
+        self.memory.loading = false;
+        self.memory.load_task = None;
+        self.memory.last_candidates = self.memory_candidates();
+        self.memory.last_refresh = Some(Instant::now());
+        self.ensure_memory_page(cx);
+        self.install_memory_repos(repos, cx);
     }
 
     /// Replaces the loaded repositories and reconciles navigation/selection

@@ -15,7 +15,7 @@ use gpui::{prelude::*, *};
 use sheprd_memory::{KINDS, Kind, MAX_ENTRIES, MAX_PINNED};
 use std::{collections::HashSet, path::PathBuf};
 
-const RAIL_WIDTH: f32 = 212.;
+const RAIL_WIDTH: f32 = 196.;
 
 impl SheprdWindow {
     pub(crate) fn render_memory_section(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -106,7 +106,8 @@ impl SheprdWindow {
             .id("memory-rail")
             .debug_selector(|| "memory-rail".into())
             .w(px(RAIL_WIDTH))
-            .flex_none()
+            .min_w(px(160.))
+            .flex_shrink(1.)
             .h_full()
             .min_h_0()
             .overflow_y_scroll()
@@ -429,7 +430,7 @@ impl SheprdWindow {
         div()
             .debug_selector(|| "memory-list".into())
             .flex_1()
-            .min_w(px(260.))
+            .min_w(px(240.))
             .h_full()
             .min_h_0()
             .border_r_1()
@@ -480,13 +481,14 @@ impl SheprdWindow {
                 .border_b_1()
                 .border_color(rgba((warn << 8) | 0x55))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(180.))
                         .text_size(small)
                         .child(fl!("memory-prune-banner", count = stale.len())),
                 )
