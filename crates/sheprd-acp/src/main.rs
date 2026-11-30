@@ -15,6 +15,7 @@ mod harness;
 mod herdr;
 mod history;
 mod known;
+mod mcp;
 mod mirror;
 #[cfg(feature = "integration-test")]
 mod mockup;

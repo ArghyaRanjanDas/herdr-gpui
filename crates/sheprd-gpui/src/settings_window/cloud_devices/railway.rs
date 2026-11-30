@@ -56,6 +56,15 @@ pub(in crate::settings_window) struct RailwayCard {
 }
 
 impl RailwayCard {
+    pub(super) fn sync_appearance(
+        &self,
+        config: &crate::config::Config,
+        theme: &crate::config::Theme,
+        cx: &mut App,
+    ) {
+        super::sync_inputs(&[self.path.clone(), self.name.clone()], config, theme, cx);
+    }
+
     fn new(
         config: &crate::config::Config,
         theme: &crate::config::Theme,

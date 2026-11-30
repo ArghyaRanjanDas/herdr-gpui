@@ -64,9 +64,7 @@ struct WorkspaceScreen: View {
             .max { ($0.lastAnswer ?? .distantPast) < ($1.lastAnswer ?? .distantPast) }
         return endingDialogs(List {
             Section {
-                NavigationLink {
-                    WorktreesScreen(key: key).makesRoomForConnectionToast()
-                } label: {
+                StackLink(.worktrees(key)) {
                     WorkspaceRowLabel { Summary(workspace: workspace) }
                 }
                 NavigationLink {

@@ -157,6 +157,21 @@ pub(in crate::settings_window) struct AzureCard {
 }
 
 impl AzureCard {
+    pub(super) fn sync_appearance(
+        &self,
+        config: &Config,
+        theme: &crate::config::Theme,
+        cx: &mut App,
+    ) {
+        super::sync_inputs(&self.fields, config, theme, cx);
+        super::sync_inputs(
+            &[self.client_id.clone(), self.secret.clone()],
+            config,
+            theme,
+            cx,
+        );
+    }
+
     fn new(
         config: &Config,
         theme: &crate::config::Theme,
@@ -713,7 +728,6 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(24.))
             .min_w_0()
             .child(account)
             .child(vm)

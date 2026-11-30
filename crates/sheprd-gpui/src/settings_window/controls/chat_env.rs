@@ -5,6 +5,7 @@
 use super::*;
 use crate::{
     config::chat::{env_text, parse_env},
+    direction::Logical,
     i18n::fl,
 };
 
@@ -100,28 +101,37 @@ impl SettingsWindow {
         if !self.config.features.acp_chats {
             return None;
         }
+        let apply = crate::settings_window::ui::button(
+            &self.theme,
+            "settings-chat-env-apply",
+            fl!("settings-integrations-chat-env-apply"),
+            !self.busy(),
+        )
+        .when(!self.busy(), |button| {
+            button.on_click(cx.listener(|this, _, _, cx| this.apply_chat_env(cx)))
+        });
         Some(
             self.control_card(&fl!("settings-integrations-chat-env"))
                 .child(self.control_note(fl!("settings-integrations-chat-env-note")))
-                .children(self.chat_env.input.as_ref().map(|input| {
+                .child(
                     div()
-                        .debug_selector(|| "settings-chat-env".into())
-                        .child(input.clone())
-                }))
+                        .row()
+                        .items_center()
+                        .gap(px(8.))
+                        .min_w_0()
+                        .children(self.chat_env.input.as_ref().map(|input| {
+                            div()
+                                .debug_selector(|| "settings-chat-env".into())
+                                .flex_1()
+                                .min_w_0()
+                                .child(input.clone())
+                        }))
+                        .child(apply),
+                )
                 .when(self.chat_env.invalid, |card| {
                     card.child(self.control_note(fl!("settings-integrations-chat-env-invalid")))
                 })
-                .child(
-                    self.control_choice(
-                        "settings-chat-env-apply",
-                        fl!("settings-integrations-chat-env-apply"),
-                        false,
-                        !self.busy(),
-                    )
-                    .when(!self.busy(), |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| this.apply_chat_env(cx)))
-                    }),
-                ),
+                .into_element(),
         )
     }
 }

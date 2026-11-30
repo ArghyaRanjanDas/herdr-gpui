@@ -562,8 +562,8 @@ private struct ChatDocument: View {
             AgentMessageView(id: id, text: text, parsed: message)
         case let .markdownBlock(block):
             BlockView(block: block)
-        case let .diff(path, old, new):
-            DiffBlock(path: path, old: old, new: new)
+        case let .changes(files):
+            ChatChangesRow(files: files)
         case let .showFullHere(turnId):
             ChatShowFullRow {
                 shownTurns = TurnFilterState.expandedShownTurns(

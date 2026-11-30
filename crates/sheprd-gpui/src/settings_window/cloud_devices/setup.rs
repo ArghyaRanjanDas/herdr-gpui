@@ -57,15 +57,17 @@ impl SettingsWindow {
 
     /// The card choosing what every new cloud device runs.
     pub(super) fn render_cloud_setup(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
         let picked = self.config.cloud.shared_agents();
         // A click while a save runs would be dropped, so the switches wait.
         let ready = !self.busy();
-        let mut card = self
-            .cloud_card(fl!("settings-cloud-setup"))
-            .relative()
-            .debug_selector(|| "cloud-setup".into())
-            .child(super::super::search::track_bounds("cloud-setup".into()))
-            .child(self.control_note(fl!("settings-cloud-setup-note")));
+        let mut card = super::super::ui::card(theme).child(
+            div()
+                .py(px(8.))
+                .border_b_1()
+                .border_color(rgb(theme.active))
+                .child(self.control_note(fl!("settings-cloud-setup-note"))),
+        );
         for agent in Agent::ALL.iter().copied() {
             let on = picked.contains(&agent);
             card = card.child(
@@ -82,8 +84,28 @@ impl SettingsWindow {
                 }),
             );
         }
-        card.child(self.cloud_setup_preview())
-            .children(self.cloud_setup_edit())
+        card = card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .py(px(10.))
+                .child(self.cloud_setup_preview())
+                .children(self.cloud_setup_edit()),
+        );
+        div()
+            .relative()
+            .debug_selector(|| "cloud-setup".into())
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(super::super::search::track_bounds("cloud-setup".into()))
+            .child(super::super::ui::section(
+                theme,
+                &fl!("settings-cloud-setup"),
+                None,
+            ))
+            .child(card)
     }
 
     fn toggle_cloud_agent(&mut self, agent: Agent, cx: &mut Context<Self>) {
