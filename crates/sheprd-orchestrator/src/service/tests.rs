@@ -36,6 +36,7 @@ mod refresh;
 mod stores;
 mod syncing_count;
 mod unreached;
+mod wal;
 
 /// A worker for a fresh repository in `dir`, with its repository found,
 /// shown, and cached.

@@ -343,6 +343,8 @@ fn bench_concurrent_reads_during_writes(label: &str, via_import: bool) -> BenchR
     // 2a: open_read_only + data_version + items + runs + sessions per iteration
     let done = Arc::new(AtomicBool::new(false));
     let writer_samples = Arc::new(Mutex::new(Vec::<Duration>::new()));
+    let writer_errors = Arc::new(AtomicUsize::new(0));
+    let writer_open_error = Arc::new(Mutex::new(None::<String>));
     let reader_open_samples = Arc::new(Mutex::new(Vec::<Duration>::new()));
     let reader_open_errors = Arc::new(AtomicUsize::new(0));
     let reader_steady_samples = Arc::new(Mutex::new(Vec::<Duration>::new()));
@@ -353,23 +355,41 @@ fn bench_concurrent_reads_during_writes(label: &str, via_import: bool) -> BenchR
         let writer_path = path.clone();
         let done_w = done.clone();
         let ws = writer_samples.clone();
+        let we = writer_errors.clone();
+        let woe = writer_open_error.clone();
         scope.spawn(move || {
             let mut local = Vec::with_capacity(160);
-            if let Ok(mut writer) = Store::open(&writer_path) {
-                let gh = github_source();
-                let cp = Checkpoint::default();
-                for round in 0..80 {
-                    let items = make_items(&gh, 100, round);
-                    let t0 = Instant::now();
-                    let _ = writer.replace_items(&gh, &items, &cp);
-                    local.push(t0.elapsed());
+            match Store::open(&writer_path) {
+                Ok(mut writer) => {
+                    let gh = github_source();
+                    let cp = Checkpoint::default();
+                    for round in 0..80 {
+                        let items = make_items(&gh, 100, round);
+                        let t0 = Instant::now();
+                        match writer.replace_items(&gh, &items, &cp) {
+                            Ok(()) => local.push(t0.elapsed()),
+                            Err(_) => {
+                                we.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
 
-                    let id = format!("conc-run-{}", round % 20);
-                    let run = make_run(&id, round % 100, RunState::Running);
-                    let sess = make_session(&id, round);
-                    let t1 = Instant::now();
-                    let _ = writer.save_run(&run, Some(&sess));
-                    local.push(t1.elapsed());
+                        let id = format!("conc-run-{}", round % 20);
+                        let run = make_run(&id, round % 100, RunState::Running);
+                        let sess = make_session(&id, round);
+                        let t1 = Instant::now();
+                        match writer.save_run(&run, Some(&sess)) {
+                            Ok(()) => local.push(t1.elapsed()),
+                            Err(_) => {
+                                we.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    we.fetch_add(1, Ordering::Relaxed);
+                    if let Ok(mut guard) = woe.lock() {
+                        *guard = Some(format!("writer failed to open database: {error}"));
+                    }
                 }
             }
             done_w.store(true, Ordering::Release);
@@ -460,7 +480,14 @@ fn bench_concurrent_reads_during_writes(label: &str, via_import: bool) -> BenchR
         .map(|g| g.clone())
         .unwrap_or_default();
 
-    Stats::from_samples(ws, 0, elapsed).print("writer (replace_items + save_run)");
+    if let Ok(mut guard) = writer_open_error.lock()
+        && let Some(error) = guard.take()
+    {
+        return Err(error.into());
+    }
+
+    Stats::from_samples(ws, writer_errors.load(Ordering::Relaxed), elapsed)
+        .print("writer (replace_items + save_run)");
     Stats::from_samples(ros, reader_open_errors.load(Ordering::Relaxed), elapsed)
         .print("reader (open_read_only + full read)");
     Stats::from_samples(rss, reader_steady_errors.load(Ordering::Relaxed), elapsed)
