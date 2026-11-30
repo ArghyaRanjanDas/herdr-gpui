@@ -87,6 +87,12 @@ fn search_command_marks_hits_used_and_never_stalls_behind_writers() {
     assert_eq!(after[0].uses, 1);
 
     // Concurrent writers hammering the database never stall the complete CLI search command.
+    struct StopOnDrop<'a>(&'a AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let ready = Arc::new(Barrier::new(2));
     std::thread::scope(|scope| {
@@ -114,6 +120,7 @@ fn search_command_marks_hits_used_and_never_stalls_behind_writers() {
             }
         });
 
+        let _stop_writer = StopOnDrop(&stop);
         ready.wait();
         for _ in 0..20 {
             let t0 = Instant::now();
@@ -134,7 +141,6 @@ fn search_command_marks_hits_used_and_never_stalls_behind_writers() {
                 t0.elapsed()
             );
         }
-        stop.store(true, Ordering::Release);
     });
 }
 
