@@ -114,4 +114,51 @@ class RelayProxyCacheTest {
             cache.closeAll()
         }
     }
+
+    @Test
+    fun olderCallPausedInKeysProviderDoesNotReplaceOrCloseNewerRelays() {
+        val createdEndpoints = mutableListOf<String>()
+        val cache = RelayProxyCache { endpoint, routeBytes, identity, dialKey, tunnelKey ->
+            synchronized(createdEndpoints) { createdEndpoints.add(endpoint) }
+            RelayProxy(endpoint, routeBytes, identity, dialKey, tunnelKey)
+        }
+        val keys = testKeys()
+        val route = Base64Url.encode(ByteArray(32) { 3 })
+        val id = randomIdentityB64()
+        val olderRecord = RelayRecord(route = route, identity = id, relays = listOf("https://old.example"))
+        val newerRecord = RelayRecord(route = route, identity = id, relays = listOf("https://new.example"))
+
+        val olderEnteredKeys = CountDownLatch(1)
+        val newerInstalled = CountDownLatch(1)
+        val olderDone = CountDownLatch(1)
+        var olderResult: List<String>? = null
+
+        try {
+            val olderThread = thread {
+                olderResult = cache.originsFor("dev-overlap", olderRecord) {
+                    olderEnteredKeys.countDown()
+                    assertTrue(newerInstalled.await(5, TimeUnit.SECONDS))
+                    keys
+                }
+                olderDone.countDown()
+            }
+
+            assertTrue(olderEnteredKeys.await(5, TimeUnit.SECONDS))
+            val newerResult = cache.originsFor("dev-overlap", newerRecord) { keys }
+            newerInstalled.countDown()
+
+            assertTrue(olderDone.await(5, TimeUnit.SECONDS))
+            olderThread.join(5_000)
+
+            assertEquals(1, newerResult.size)
+            // Older call must not build proxies for old.example or close/replace new.example's proxies.
+            assertEquals(listOf("https://new.example"), createdEndpoints)
+            assertEquals(newerResult, olderResult)
+            // Subsequent call with newerRecord hits the still-open cached proxy without rebuilding.
+            assertEquals(newerResult, cache.originsFor("dev-overlap", newerRecord) { keys })
+            assertEquals(listOf("https://new.example"), createdEndpoints)
+        } finally {
+            cache.closeAll()
+        }
+    }
 }

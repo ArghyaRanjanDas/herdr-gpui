@@ -11,6 +11,8 @@ import org.sheprd.tunnel.Tunnel
  *
  * The internal lock is strictly a leaf lock: [keysProvider] and [RelayProxy.close] are always
  * invoked outside the lock so callers with their own locks cannot deadlock with [close].
+ * Per-device close and replacement generations prevent stale overlapping calls from resurrecting
+ * closed proxies or overwriting newer relay entries.
  */
 class RelayProxyCache(
     private val proxyFactory: (
@@ -35,8 +37,9 @@ class RelayProxyCache(
     )
 
     private val entries = HashMap<String, CachedEntry>()
-    private val deviceGenerations = HashMap<String, Long>()
-    private var globalGeneration: Long = 0L
+    private val deviceCloseGenerations = HashMap<String, Long>()
+    private val deviceEntryGenerations = HashMap<String, Long>()
+    private var globalCloseGeneration: Long = 0L
 
     fun originsFor(
         deviceId: String,
@@ -48,15 +51,17 @@ class RelayProxyCache(
             return emptyList()
         }
 
-        val startGlobalGen: Long
-        val startDeviceGen: Long
+        val startGlobalCloseGen: Long
+        val startDeviceCloseGen: Long
+        val startDeviceEntryGen: Long
         synchronized(this) {
             val existing = entries[deviceId]
             if (existing != null && existing.record == record && existing.proxies.isNotEmpty()) {
                 return existing.proxies.map { it.origin }
             }
-            startGlobalGen = globalGeneration
-            startDeviceGen = deviceGenerations[deviceId] ?: 0L
+            startGlobalCloseGen = globalCloseGeneration
+            startDeviceCloseGen = deviceCloseGenerations[deviceId] ?: 0L
+            startDeviceEntryGen = deviceEntryGenerations[deviceId] ?: 0L
         }
 
         // Decode and load keys outside the cache lock so external locks (such as RelayManager)
@@ -66,7 +71,18 @@ class RelayProxyCache(
         val identity = identityBytes?.let { runCatching { Tunnel.Identity.fromBytes(it) }.getOrNull() }
         val keys = if (routeBytes != null && identity != null) keysProvider() else null
         if (routeBytes == null || identity == null || keys == null) {
-            close(deviceId)
+            val staleToClose = synchronized(this) {
+                if (globalCloseGeneration == startGlobalCloseGen &&
+                    (deviceCloseGenerations[deviceId] ?: 0L) == startDeviceCloseGen &&
+                    (deviceEntryGenerations[deviceId] ?: 0L) == startDeviceEntryGen
+                ) {
+                    deviceEntryGenerations[deviceId] = startDeviceEntryGen + 1L
+                    entries.remove(deviceId)?.proxies
+                } else {
+                    null
+                }
+            }
+            staleToClose?.forEach { it.close() }
             return emptyList()
         }
 
@@ -74,18 +90,26 @@ class RelayProxyCache(
         val origins: List<String>
         synchronized(this) {
             // If close(deviceId) or closeAll() ran while keys were loading, do not resurrect proxies.
-            if (globalGeneration != startGlobalGen || (deviceGenerations[deviceId] ?: 0L) != startDeviceGen) {
+            if (globalCloseGeneration != startGlobalCloseGen ||
+                (deviceCloseGenerations[deviceId] ?: 0L) != startDeviceCloseGen
+            ) {
                 return emptyList()
             }
             val existing = entries[deviceId]
             if (existing != null && existing.record == record && existing.proxies.isNotEmpty()) {
                 return existing.proxies.map { it.origin }
             }
+            // If another call already replaced this device's entry while keys were loading,
+            // reject this older build rather than overwriting and closing the newer proxies.
+            if ((deviceEntryGenerations[deviceId] ?: 0L) != startDeviceEntryGen) {
+                return existing?.proxies?.map { it.origin }.orEmpty()
+            }
             val created = record.relays.mapNotNull { endpoint ->
                 runCatching {
                     proxyFactory(endpoint, routeBytes, identity, keys.first, keys.second)
                 }.getOrNull()
             }
+            deviceEntryGenerations[deviceId] = startDeviceEntryGen + 1L
             val previous = if (created.isNotEmpty()) {
                 entries.put(deviceId, CachedEntry(record, created))
             } else {
@@ -100,7 +124,8 @@ class RelayProxyCache(
 
     fun close(deviceId: String) {
         val removed = synchronized(this) {
-            deviceGenerations[deviceId] = (deviceGenerations[deviceId] ?: 0L) + 1L
+            deviceCloseGenerations[deviceId] = (deviceCloseGenerations[deviceId] ?: 0L) + 1L
+            deviceEntryGenerations[deviceId] = (deviceEntryGenerations[deviceId] ?: 0L) + 1L
             entries.remove(deviceId)?.proxies
         }
         removed?.forEach { it.close() }
@@ -108,7 +133,7 @@ class RelayProxyCache(
 
     fun closeAll() {
         val snapshot = synchronized(this) {
-            globalGeneration += 1L
+            globalCloseGeneration += 1L
             val list = entries.values.toList()
             entries.clear()
             list
