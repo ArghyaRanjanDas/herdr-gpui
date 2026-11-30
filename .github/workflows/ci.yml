@@ -241,6 +241,11 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
             OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+            # Self-hosted Tart images may lack it; macOS's own is LibreSSL.
+            if [[ ! -x "$OPENSSL" ]]; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 \
+                brew install --quiet openssl@3
+            fi
           else
             OPENSSL=/usr/bin/openssl
           fi
