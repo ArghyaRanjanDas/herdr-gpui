@@ -1,6 +1,6 @@
 //! User-defined sidebar groups and their local project memberships. The same
 //! JSON file drives the sidebar and gives group agents their current roots.
-use crate::state_file;
+use crate::{i18n::fl, state_file};
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -134,13 +134,13 @@ impl Groups {
         if !valid_text(name, MAX_NAME_BYTES) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("Group names must be 1–{MAX_NAME_BYTES} bytes without control characters."),
+                fl!("project-group-name-invalid", limit = MAX_NAME_BYTES),
             ));
         }
         if self.saved.groups.len() == MAX_GROUPS {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("There can be at most {MAX_GROUPS} project groups."),
+                fl!("project-group-limit", limit = MAX_GROUPS),
             ));
         }
         self.saved.groups.push(Group {
@@ -255,9 +255,11 @@ impl Saved {
                 .iter()
                 .any(|(key, entry)| !valid_project(key, &entry.cwd, &entry.label))
         {
-            return Err(
-                io::Error::new(io::ErrorKind::InvalidData, "Invalid project groups").into(),
-            );
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                fl!("project-group-invalid-state"),
+            )
+            .into());
         }
         saved.projects.retain(|_, entry| ids.contains(&entry.group));
         Ok(saved)
@@ -293,8 +295,12 @@ pub(crate) fn prepare_session(dir: &Path, id: Uuid) -> io::Result<()> {
             && !id.is_nil()
             && workspace_id(dir) == Some(id)
     });
-    let root =
-        root.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid group directory"))?;
+    let root = root.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            fl!("project-group-invalid-directory"),
+        )
+    })?;
     fs::create_dir_all(root.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     create_directory(root)?;
     create_directory(dir)?;
@@ -320,7 +326,7 @@ fn exists_as(path: &Path, valid: impl Fn(&fs::Metadata) -> bool) -> io::Result<b
         Ok(metadata) if valid(&metadata) => Ok(true),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("Unexpected file type at {}", path.display()),
+            fl!("project-group-file-type", path = path.display().to_string()),
         )),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
