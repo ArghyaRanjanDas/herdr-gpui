@@ -5,6 +5,9 @@ extension EnvironmentValues {
     /// Sends a user reply back to the open chat (returns `nil` on success or
     /// an error message when delivery fails). `nil` in read-only previews.
     @Entry var sendChatReply: (@MainActor (String) async -> String?)?
+    /// The person's reply to each agent message holding an interaction, by
+    /// entry, so answered cards stay muted after a reload or scroll.
+    @Entry var interactionReplies: [EntryId: String] = [:]
 }
 
 /// Native SwiftUI presentation for persistent agent interactions (`:::modal`,
@@ -14,6 +17,8 @@ extension EnvironmentValues {
 /// behind Face ID App Lock.
 struct AgentInteractionCard: View {
     let interaction: AgentInteraction
+    /// What the person replied after this card's message, if anything.
+    var reply: String?
     var onReply: (@MainActor (String) async -> String?)?
 
     @State private var completedSteps: Set<Int> = []
@@ -21,6 +26,8 @@ struct AgentInteractionCard: View {
     @State private var errorMessage: String?
     @State private var sending = false
     @State private var dismissed = false
+    /// The choice tapped here, before the transcript shows the reply.
+    @State private var picked: String?
     @Environment(\.openURL) private var openURL
     @Environment(\.sendChatReply) private var envSendReply
 
@@ -78,6 +85,15 @@ struct AgentInteractionCard: View {
         }
     }
 
+    /// A card that asks for one reply is done once the person sent one,
+    /// from this card or by typing.
+    private var answered: Bool {
+        switch interaction.payload {
+        case .modal, .diff, .countdown: picked != nil || reply != nil
+        default: false
+        }
+    }
+
     private var iconName: String {
         switch interaction.directive {
         case .urgent: "key.fill"
@@ -95,7 +111,8 @@ struct AgentInteractionCard: View {
     }
 
     private var accentColor: Color {
-        switch interaction.directive {
+        if answered { return .secondary }
+        return switch interaction.directive {
         case .urgent, .otp, .oauth, .countdown: .orange
         case .secret: .purple
         case .progress:
@@ -148,8 +165,31 @@ struct AgentInteractionCard: View {
                 Text(feedback)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.green)
+            } else if answered {
+                Label("Answered", systemImage: "checkmark.circle.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// An answered card's choice: a muted pill that still reads clearly,
+    /// since the system's disabled button fades too far in light mode. A ✓
+    /// marks the one the person picked.
+    private func answeredChoice(_ choice: String, chosen: Bool) -> some View {
+        HStack(spacing: 4) {
+            if chosen {
+                Image(systemName: "checkmark").fontWeight(.semibold)
+            }
+            Text(choice)
+        }
+        .font(.subheadline)
+        .foregroundStyle(chosen ? .primary : .secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.quaternary, in: .capsule)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -157,14 +197,19 @@ struct AgentInteractionCard: View {
         switch interaction.payload {
         case let .modal(_, choices, _):
             if !choices.isEmpty {
+                let chosen = picked ?? reply.flatMap { InteractionReplies.chosen($0, among: choices) }
                 HStack(spacing: 8) {
                     ForEach(choices, id: \.self) { choice in
-                        Button(choice) {
-                            send(choice, confirmation: "Sent: \(choice)")
+                        if answered {
+                            answeredChoice(choice, chosen: choice == chosen)
+                        } else {
+                            Button(choice) {
+                                send(choice, confirmation: "Sent: \(choice)") { picked = choice }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(replySender == nil || sending)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(replySender == nil || sending)
                     }
                 }
             }
@@ -175,11 +220,11 @@ struct AgentInteractionCard: View {
                     .foregroundStyle(.orange)
                 Spacer()
                 Button("Cancel", role: .destructive) {
-                    send("Cancel the scheduled action.", confirmation: "Cancelled")
+                    send("Cancel the scheduled action.", confirmation: "Cancelled") { picked = "Cancel" }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(replySender == nil || sending)
+                .disabled(replySender == nil || sending || answered)
             }
         case .otp:
             Label(
@@ -272,17 +317,17 @@ struct AgentInteractionCard: View {
                 }
                 HStack(spacing: 8) {
                     Button("Reject", role: .destructive) {
-                        send("Rejected proposed diff.", confirmation: "Rejected")
+                        send("Rejected proposed diff.", confirmation: "Rejected") { picked = "Reject" }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(replySender == nil || sending)
+                    .disabled(replySender == nil || sending || answered)
                     Button("Approve") {
-                        send("Approved proposed diff — proceed.", confirmation: "Approved")
+                        send("Approved proposed diff — proceed.", confirmation: "Approved") { picked = "Approve" }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(replySender == nil || sending)
+                    .disabled(replySender == nil || sending || answered)
                 }
             }
         case let .spotlight(target, step):
