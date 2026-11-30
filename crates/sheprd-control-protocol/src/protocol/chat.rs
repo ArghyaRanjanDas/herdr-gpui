@@ -88,6 +88,10 @@ pub enum InputMode {
 /// One chat pane of the window's selected host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     pub pane_id: String,
     pub agent: String,
     /// "starting", "idle", "working", "blocked", "failed", or "exited".

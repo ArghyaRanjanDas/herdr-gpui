@@ -47,6 +47,7 @@ fn script_listings_show_first_lines_and_whole_scripts() {
 #[test]
 fn a_mute_says_what_silences_the_worktree() {
     let mute = |muted, host_muted| MuteInfo {
+        backend: None,
         host: "studio".into(),
         workspace: "herdr".into(),
         muted,

@@ -31,6 +31,10 @@ fn a_live_turn_reaches_the_chat_as_it_happens() {
     let first = &seen[0];
     let last = seen.last().unwrap();
     assert!(!first.read_only && !last.read_only);
+    assert_eq!(
+        last.service,
+        Some(sheprd_chat_protocol::ChatService::T3Code)
+    );
     assert_eq!(last.agent, "fakeacp in T3 Code");
     assert!(last.entries.len() > first.entries.len());
     assert!(last.entries.iter().any(|entry| matches!(

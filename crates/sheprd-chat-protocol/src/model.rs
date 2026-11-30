@@ -28,6 +28,15 @@ pub struct EntryId(pub u64);
 #[serde(transparent)]
 pub struct PermissionId(pub u64);
 
+/// The service that owns a conversation when it runs independently of the pane.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatService {
+    T3Code,
+    #[serde(other)]
+    Unknown,
+}
+
 /// Everything a client needs to draw the conversation.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Transcript {
@@ -62,6 +71,9 @@ pub struct Transcript {
     pub harnesses: Option<crate::Harnesses>,
     #[serde(default)]
     pub modes: Option<Modes>,
+    /// Older chat programs omit the conversation service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<ChatService>,
     /// The session's settings the agent lets a client change, such as the
     /// model and the thinking level.
     #[serde(default)]

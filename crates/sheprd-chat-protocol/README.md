@@ -22,6 +22,8 @@ disagree about what a change means. A change that does not fit (an unknown
 entry, a resolved permission that was never asked) is an error, and the client
 answers it by asking for a fresh snapshot.
 
+The optional `service` field identifies the conversation service independently of the pane’s terminal backend. T3 threads send `t3_code`. Clients accept older snapshots without the field and ignore unknown service names.
+
 A chat of a built-in agent is a **thread** (`thread`): a `ThreadId` and its
 segments, one per agent session that held the conversation, each with the
 agent, its session id, the model it last ran, and the entry it began after.

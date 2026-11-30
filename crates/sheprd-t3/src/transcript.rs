@@ -27,6 +27,7 @@ pub const MAX_OUTPUT: usize = 16 * 1024;
 /// `thread` as a transcript, named for `agent`.
 pub fn transcript(thread: &Thread, agent: &str) -> Transcript {
     let mut transcript = Transcript::new(agent);
+    transcript.service = Some(sheprd_chat_protocol::ChatService::T3Code);
     transcript.entries = thread
         .items()
         .into_iter()
