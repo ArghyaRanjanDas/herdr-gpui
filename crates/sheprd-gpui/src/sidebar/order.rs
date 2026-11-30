@@ -61,6 +61,30 @@ impl SheprdWindow {
         sessions
     }
 
+    pub(super) fn live_workspace_count(
+        &self,
+        rows: &[sheprd_session::Workspace],
+        cx: &App,
+    ) -> usize {
+        let endpoint = &self.endpoints[self.selected_endpoint].id;
+        rows.iter()
+            .position(|row| self.is_closed_project_row(endpoint, &row.id, cx))
+            .unwrap_or(rows.len())
+    }
+
+    pub(crate) fn sidebar_fold_key(&self, id: &str, cx: &App) -> Option<String> {
+        let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
+        let session = sessions.each().find(|s| s.workspace(id).is_some())?;
+        visible_workspace_entries(
+            &session.workspaces,
+            &Default::default(),
+            &self.config.sidebar_style.workspace_groups,
+        )
+        .into_iter()
+        .find(|(i, _, _)| session.workspaces[*i].id == id)?
+        .2
+    }
+
     /// Whether `id` names a retained project rather than a live daemon space.
     pub(crate) fn is_closed_project_row(&self, endpoint: &str, id: &str, cx: &App) -> bool {
         let Some(endpoint) = self.endpoints.iter().find(|host| host.id == endpoint) else {

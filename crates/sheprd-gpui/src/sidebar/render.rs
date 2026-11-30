@@ -296,7 +296,14 @@ impl SheprdWindow {
                     .as_ref()
                     .filter(|drag| selected && drag.keeper == keeper && drag.previewing(live_rows));
                 let floating = drag.is_some_and(|drag| drag.floating());
-                let plan = drag.and_then(|drag| Plan::new(live_rows, &drag.workspace));
+                let plan = drag.and_then(|drag| {
+                    Plan::new(
+                        workspaces,
+                        live_rows.len(),
+                        &self.config.sidebar_style.workspace_groups,
+                        &drag.workspace,
+                    )
+                });
                 // Each unit's shift for the drop in preview, from the heights the
                 // last frame laid out: shifting moves rows, never resizes them.
                 let base = space_rows;

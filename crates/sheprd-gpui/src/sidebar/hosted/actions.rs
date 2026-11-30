@@ -374,14 +374,18 @@ impl SheprdWindow {
     fn fold_all_repositories(&mut self, fold: bool, cx: &mut Context<Self>) {
         let groups: Vec<(usize, Vec<String>)> = (0..self.endpoints.len())
             .map(|index| {
-                let sessions = self.sessions(index);
+                let sessions = self.sidebar_sessions(index, cx);
                 let keys = sessions
                     .each()
                     .flat_map(|session| {
-                        super::super::workspaces::grouped_keys(&session.workspaces)
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>()
+                        super::super::visible_workspace_entries(
+                            &session.workspaces,
+                            &Default::default(),
+                            &self.config.sidebar_style.workspace_groups,
+                        )
+                        .into_iter()
+                        .filter_map(|(_, _, group)| group)
+                        .collect::<Vec<_>>()
                     })
                     .collect();
                 (index, keys)

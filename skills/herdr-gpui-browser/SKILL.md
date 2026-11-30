@@ -327,7 +327,7 @@ the app warns and returns textual notes without unreadable local paths. SSH/clou
 screenshot transfer currently requires a Linux or macOS desktop client.
 
 The remote Herdr 2 shim also supports `tab [list]`,
-`tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list|groups`,
+`tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list`,
 `worktree create [BRANCH]`, `worktree open|delete`, `notes list|get|set|clear`,
 `scripts setup|run`, `checkpoint restore [ID]`, `teleport --to HOST`, and
 `fan-out PROMPT [--agent KIND[:N]]...`. These require Python 3 and a driving
@@ -490,6 +490,7 @@ what Sheprd shows or keeps.
 | Keep a note on this worktree (repository and branch) | `sheprd notes set waiting on CI` |
 | Silence this worktree's notifications | `sheprd worktree mute` |
 | List app-kept Git workspaces on your host | `sheprd worktree list` |
+| List named project groups on the local Moonframe desktop | `sheprd worktree groups --json` |
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
 | Silence a whole host's notifications | `sheprd host mute studio` |
 | Keep a host listed but stop connecting to it, then reconnect | `sheprd host pause studio`, `sheprd host resume studio` |

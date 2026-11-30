@@ -7,9 +7,8 @@ pub(crate) struct WorkspaceTarget {
     pub(in crate::menu) label: String,
     pub(in crate::menu) worktree: Option<ClientShellWorktree>,
     pub(in crate::menu) close_members: Vec<String>,
-    /// Whether linked worktrees of this parent's repository are open, so its
-    /// row folds a group even when another parent closes on its own.
-    pub(in crate::menu) heads_group: bool,
+    /// The key toggled by the sidebar row's chevron.
+    pub(in crate::menu) fold_key: Option<String>,
     pub(in crate::menu) branch: Option<String>,
     /// The branch a new worktree starts from, when it is not this checkout's
     /// `HEAD`: a linked checkout asks its main checkout, the only source the
@@ -50,7 +49,7 @@ impl WorkspaceTarget {
             label,
             worktree: None,
             close_members: Vec::new(),
-            heads_group: false,
+            fold_key: None,
             branch,
             base: None,
             source: Source::Directory(cwd),

@@ -320,13 +320,18 @@ impl SheprdWindow {
         #[cfg(feature = "moonframe")]
         let group = super::group_actions::for_endpoint(place.endpoint, cx);
         #[cfg(feature = "moonframe")]
+        let project_key = group.and_then(|_| super::group_actions::project_key(workspace));
+        #[cfg(feature = "moonframe")]
         let (membership, session) = (
-            group.and_then(|g| g.group_of(super::group_actions::project_key(workspace)?)),
+            group.and_then(|g| g.group_of(project_key?)),
             group.and_then(|g| g.workspace_group(std::path::Path::new(&workspace.cwd))),
         );
         #[cfg(not(feature = "moonframe"))]
         let (membership, session): (Option<uuid::Uuid>, Option<uuid::Uuid>) = (None, None);
+        #[cfg(not(feature = "moonframe"))]
+        let project_key: Option<&str> = None;
         json!({
+            "project_key": project_key,
             "local_folder": (place.endpoint.id == crate::endpoint::LOCAL && !place.endpoint.connection.target.is_remote() && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index)) && !retained).then_some(&workspace.cwd),
             "project_group": membership, "group_session": session,
             "added": counts.map(|counts| counts.additions.clone()),

@@ -9,7 +9,7 @@ local function button(text, message, to)
 	}
 end
 
-local function section(group, members, rows)
+local function section(group, members, rows, mains)
 	local id = if group then group.id else true
 	table.insert(rows, ui.row {
 		align = "center", gap = "small", accept = { drop = id },
@@ -26,7 +26,7 @@ local function section(group, members, rows)
 	for _, row in members do
 		table.insert(rows, ui.row {
 			align = "center", gap = "small", padding = "small", selected = row.focused,
-			carry = if not row.linked then { workspace = row.id } else nil,
+			carry = if row.linked and mains[row.project_key] then nil else { workspace = row.id },
 			msg = { focus_workspace = row.id, endpoint = row.endpoint }, to = SHEPRD,
 			context = { menu = "workspace", workspace = row.id, endpoint = row.endpoint },
 			ui.icon { if row.linked then "git-branch" else "folder", size = "small" },
@@ -70,12 +70,16 @@ return mod {
 		local rows = {}
 		if grouped then
 			local by_group = { ungrouped = {} }
+			local mains = {}
 			for _, group in device.project_groups do by_group[group.id] = {} end
 			for _, row in sheprd.workspaces or {} do
-				if not row.group_session then table.insert(by_group[row.project_group or "ungrouped"] or by_group.ungrouped, row) end
+				if not row.group_session then
+					if row.project_key and not row.linked then mains[row.project_key] = true end
+					table.insert(by_group[row.project_group or "ungrouped"] or by_group.ungrouped, row)
+				end
 			end
-			for _, group in device.project_groups do section(group, by_group[group.id], rows) end
-			section(nil, by_group.ungrouped, rows)
+			for _, group in device.project_groups do section(group, by_group[group.id], rows, mains) end
+			section(nil, by_group.ungrouped, rows, mains)
 		end
 		local height = sheprd.sidebar_title_height or 0
 		return ui.column {

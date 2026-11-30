@@ -9,6 +9,7 @@ mod close_unconfirmed;
 mod dialog_layout;
 mod dispatch;
 mod en_xa;
+mod folder_fold;
 mod issues;
 mod kept_close;
 // Only POSIX clients script other hosts, so only they dispatch.

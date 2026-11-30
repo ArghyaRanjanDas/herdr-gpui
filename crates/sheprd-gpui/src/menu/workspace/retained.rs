@@ -38,12 +38,10 @@ impl SheprdWindow {
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
         );
-        self.menu.target = Some(WorkspaceTarget::retained(
-            project.id,
-            project.label,
-            project.cwd,
-            project.branch,
-        ));
+        self.menu.target = Some(WorkspaceTarget {
+            fold_key: self.sidebar_fold_key(id, cx),
+            ..WorkspaceTarget::retained(project.id, project.label, project.cwd, project.branch)
+        });
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Workspace);
         self.menu.opening_right_click = true;

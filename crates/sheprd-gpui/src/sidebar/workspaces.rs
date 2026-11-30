@@ -94,7 +94,10 @@ fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup>
         let Some(children) = by_parent.get(root) else {
             continue;
         };
-        if root.is_empty() || candidates.contains_key(root) {
+        if parent.worktree.as_ref().is_some_and(|tree| tree.linked)
+            || root.is_empty()
+            || candidates.contains_key(root)
+        {
             continue;
         }
         let prefix = Path::new(root)

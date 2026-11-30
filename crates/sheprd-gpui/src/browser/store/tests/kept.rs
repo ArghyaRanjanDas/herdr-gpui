@@ -1,5 +1,4 @@
 use super::*;
-use crate::reorder::Beside;
 
 fn ids<'a>(store: &'a Store, scope: &'a Scope) -> Vec<&'a str> {
     store
@@ -45,12 +44,12 @@ fn a_kept_workspace_renames_moves_and_closes_with_its_tabs() {
     assert!(store.rename_kept(&scope, &a, "  api\n"));
     assert_eq!(store.kept_workspace(&scope, &a).unwrap().label, "api");
     assert!(!store.rename_kept(&scope, &a, " "), "a name is kept");
-    assert!(store.move_kept(&scope, &c, Beside::Before(a.as_str())));
+    assert!(store.move_kept(&scope, std::slice::from_ref(&c), Some(&a)));
     assert_eq!(ids(&store, &scope), [c.as_str(), &a, &b]);
-    assert!(store.move_kept(&scope, &c, Beside::After(b.as_str())));
+    assert!(store.move_kept(&scope, std::slice::from_ref(&c), None));
     assert_eq!(ids(&store, &scope), [a.as_str(), &b, &c]);
     assert!(
-        !store.move_kept(&scope, &c, Beside::After(b.as_str())),
+        !store.move_kept(&scope, std::slice::from_ref(&c), None),
         "already there"
     );
     store
@@ -64,6 +63,25 @@ fn a_kept_workspace_renames_moves_and_closes_with_its_tabs() {
     assert_eq!(ids(&store, &scope), [a.as_str(), &c]);
     assert_eq!(store.in_workspace(&scope, &b).count(), 0);
     assert_eq!(store.in_workspace(&scope, &a).count(), 1);
+}
+
+#[test]
+fn a_kept_folder_moves_as_one_block_or_stays_in_place_when_a_member_is_stale() {
+    let scope = Scope::endpoint("local");
+    let mut store = Store::default();
+    let child = store
+        .keep_workspace(&scope, "child", "/hub/child", false)
+        .unwrap();
+    let other = store
+        .keep_workspace(&scope, "other", "/other", false)
+        .unwrap();
+    let hub = store.keep_workspace(&scope, "hub", "/hub", false).unwrap();
+    let group = [hub.clone(), child.clone()];
+    assert!(!store.move_kept(&scope, &[hub.clone(), "gone".into()], Some(&other)));
+    assert!(!store.move_kept(&scope, &group, Some("gone")));
+    assert_eq!(ids(&store, &scope), [&child, &other, &hub]);
+    assert!(store.move_kept(&scope, &group, Some(&other)));
+    assert_eq!(ids(&store, &scope), [&hub, &child, &other]);
 }
 
 #[test]

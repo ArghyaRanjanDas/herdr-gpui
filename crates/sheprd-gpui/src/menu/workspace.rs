@@ -43,7 +43,7 @@ impl WorkspaceTarget {
             label: workspace.label.clone(),
             worktree: known_worktree(workspace),
             close_members: close_members(snapshot, workspace),
-            heads_group: heads_group(snapshot, workspace),
+            fold_key: None,
             branch: workspace.branch.clone(),
             base: None,
             source: Source::of(snapshot, workspace),
@@ -192,14 +192,6 @@ impl WorkspaceTarget {
             return Err(crate::Error::WorkspaceRepositoryChanged);
         }
         Ok(())
-    }
-
-    /// The worktree key this workspace heads, when linked checkouts hang off it.
-    pub(super) fn group_key(&self) -> Option<&str> {
-        self.worktree
-            .as_ref()
-            .filter(|_| self.heads_group)
-            .map(|tree| tree.key.as_str())
     }
 
     pub(super) fn close_label(&self) -> Label {
@@ -410,21 +402,6 @@ fn close_members(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspac
     members
 }
 
-/// Whether `workspace` is a parent with linked worktrees of its repository open.
-fn heads_group(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> bool {
-    workspace
-        .worktree
-        .as_ref()
-        .filter(|tree| !tree.is_linked_worktree)
-        .is_some_and(|tree| {
-            snapshot.workspaces.iter().any(|w| {
-                w.worktree
-                    .as_ref()
-                    .is_some_and(|other| other.key == tree.key && other.is_linked_worktree)
-            })
-        })
-}
-
 impl SheprdWindow {
     /// The selected endpoint's workspace a workspace menu is open for. A
     /// hover menu can target a row that is not focused, so the row marks
@@ -466,6 +443,7 @@ impl SheprdWindow {
         let muted = self.muted_on_selected(crate::notification_mutes::Scope::Workspace, id, cx);
         self.menu.target = Some(WorkspaceTarget {
             muted,
+            fold_key: self.sidebar_fold_key(id, cx),
             ..WorkspaceTarget::new(snapshot, workspace)
         });
         self.menu.anchor = anchor;
@@ -599,7 +577,9 @@ impl SheprdWindow {
             return vec![];
         };
         if target.retained {
-            return vec![(WorkspaceMenuAction::RemoveProject, Label::REMOVE_PROJECT)];
+            let mut items: Vec<_> = self.workspace_fold_item(target).into_iter().collect();
+            items.push((WorkspaceMenuAction::RemoveProject, Label::REMOVE_PROJECT));
+            return items;
         }
         if target.keeper == sheprd_session::Keeper::App {
             // Scripts run on the shown host, so only for a workspace it
@@ -616,6 +596,7 @@ impl SheprdWindow {
                 self.checkpoint_checkout().is_some(),
                 self.fan_out_item(),
             );
+            items.extend(self.workspace_fold_item(target));
             items.extend(self.teleport_items());
             return items;
         }
@@ -664,14 +645,7 @@ impl SheprdWindow {
                 ));
             }
         }
-        // Only a workspace that heads a group of checkouts can fold anything.
-        if let Some(key) = target.group_key() {
-            items.push(if self.collapsed_repos_for_selection().contains(key) {
-                (WorkspaceMenuAction::Expand, Label::EXPAND_GROUP)
-            } else {
-                (WorkspaceMenuAction::Collapse, Label::COLLAPSE_GROUP)
-            });
-        }
+        items.extend(self.workspace_fold_item(target));
         if target.can_delete() {
             items.push((
                 Dialog(WorkspaceAction::DeleteWorktree),
@@ -679,6 +653,18 @@ impl SheprdWindow {
             ));
         }
         items
+    }
+
+    fn workspace_fold_item(
+        &self,
+        target: &WorkspaceTarget,
+    ) -> Option<(WorkspaceMenuAction, Label)> {
+        let key = target.fold_key.as_deref()?;
+        Some(if self.collapsed_repos_for_selection().contains(key) {
+            (WorkspaceMenuAction::Expand, Label::EXPAND_GROUP)
+        } else {
+            (WorkspaceMenuAction::Collapse, Label::COLLAPSE_GROUP)
+        })
     }
 
     /// The collapsed set the sidebar paints for the selected endpoint.
@@ -704,7 +690,7 @@ impl SheprdWindow {
             .menu
             .target
             .as_ref()
-            .and_then(|target| target.group_key())
+            .and_then(|target| target.fold_key.as_deref())
             .map(str::to_owned)
         else {
             return;
