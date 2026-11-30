@@ -98,7 +98,7 @@ private struct RepositoryCard: View {
 }
 
 /// A computer above its checkouts, and whether the phone reaches it.
-private struct ComputerHeader: View {
+struct ComputerHeader: View {
     @Environment(AppModel.self) private var model
     var device: String
 
