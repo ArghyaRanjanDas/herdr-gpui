@@ -12,7 +12,11 @@ pub enum WorkOp {
     /// List the app-kept worktrees on the caller's host.
     KeptList {},
     /// Open the new-worktree dialog; the user confirms creation.
-    KeptCreate { branch: Option<String> },
+    KeptCreate {
+        branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<sheprd_backend::WorktreeBackend>,
+    },
     /// Open the existing-checkout picker for the caller's repository.
     KeptOpen {},
     /// Open the caller's checkout deletion dialog.

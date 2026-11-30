@@ -57,3 +57,5 @@ workspace-dialog-daemon-waiting = 正在等待守护进程。关闭此窗口后�
 workspace-dialog-remove-failed = 移除工作树失败：{ $error }
 workspace-dialog-unexpected = 守护进程返回了意外响应。请检查当前工作区的状态后再试。
 workspace-dialog-setup-failed = 设置脚本未能启动：{ $error }
+workspace-dialog-backend = 后端
+workspace-dialog-t3-pair = T3 Code 会在此工作树中打开一个会话。在所选主机上运行 sheprd-t3 pair --token-file ~/.sheprd-t3-token 完成配对。

@@ -45,9 +45,17 @@ pub(super) fn serve(
     let response = match op {
         WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
-        WorkOp::KeptCreate { branch } => in_free_window(&caller, cx, |view, window, cx| {
-            worktrees::dialog(view, &caller, worktrees::Dialog::Create(branch), window, cx)
-        }),
+        WorkOp::KeptCreate { branch, backend } => {
+            in_free_window(&caller, cx, |view, window, cx| {
+                worktrees::dialog(
+                    view,
+                    &caller,
+                    worktrees::Dialog::Create(branch, backend),
+                    window,
+                    cx,
+                )
+            })
+        }
         WorkOp::KeptOpen {} => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(view, &caller, worktrees::Dialog::Open, window, cx)
         }),

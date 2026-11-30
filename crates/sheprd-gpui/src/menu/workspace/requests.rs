@@ -142,9 +142,12 @@ impl SheprdWindow {
         // its boot; only a change of shown host makes it stale.
         if self
             .menu
-            .target
-            .as_ref()
-            .is_some_and(|target| target.keeper == sheprd_session::Keeper::App)
+            .creation
+            .as_deref()
+            .is_some_and(|id| id.starts_with("kept-"))
+            || self.menu.target.as_ref().is_some_and(|target| {
+                target.keeper == sheprd_session::Keeper::App && target.boot_id.is_empty()
+            })
         {
             if !self.menu_target_current() {
                 self.menu.reset();
@@ -416,24 +419,8 @@ impl SheprdWindow {
             self.save_worktree_note(window, cx);
             return;
         }
-        if self
-            .menu
-            .target
-            .as_ref()
-            .is_some_and(|target| target.keeper == sheprd_session::Keeper::App)
-        {
-            // Sent to another host, a kept workspace's new worktree is a
-            // dispatch, as a Herdr 1 workspace's is.
-            if let Some(target) = self.dispatch_choice(action) {
-                let name = self.worktree_name(cx);
-                match self.submit_dispatch(action, &target, name) {
-                    Ok(()) => self.local_error = None,
-                    Err(error) => self.menu.error = Some(error.to_string()),
-                }
-                cx.notify();
-                return;
-            }
-            self.submit_kept_workspace_dialog(action, window, cx);
+        let new_form = action == WorkspaceAction::NewWorktree && !self.worktree_listing();
+        if new_form && (self.menu.creation.is_some() || self.dispatch_job.is_some()) {
             return;
         }
         if action == WorkspaceAction::OpenWorktree
@@ -465,6 +452,18 @@ impl SheprdWindow {
                 Err(error) => self.menu.error = Some(error.to_string()),
             }
             cx.notify();
+            return;
+        }
+        let kept = if new_form {
+            self.worktree_backend() != sheprd_backend::WorktreeBackend::HERDR
+        } else {
+            self.menu
+                .target
+                .as_ref()
+                .is_some_and(|target| target.keeper == sheprd_session::Keeper::App)
+        };
+        if kept {
+            self.submit_kept_workspace_dialog(action, window, cx);
             return;
         }
         let result = (|| {
@@ -499,7 +498,12 @@ impl SheprdWindow {
                     .map(|input| input.text.as_str())
                     .unwrap_or("")
             };
-            let (method, mut params) = target.request(snapshot, action, text)?;
+            let from_kept = new_form && target.keeper == sheprd_session::Keeper::App;
+            let (method, mut params) = if from_kept {
+                self.herdr_create_from_kept(text)?
+            } else {
+                target.request(snapshot, action, text)?
+            };
             // The daemon names the workspace as it creates it, so no rename follows.
             if action == WorkspaceAction::NewWorktree
                 && let Some(name) = name
@@ -598,7 +602,10 @@ impl SheprdWindow {
                 }
                 // Correlated, so the daemon's failure reaches the dialog and the
                 // created checkout can be focused once it exists.
-                let boot = target.boot_id.clone();
+                let boot = snapshot.boot_id.clone();
+                if from_kept && let Some(target) = &mut self.menu.target {
+                    target.boot_id.clone_from(&boot);
+                }
                 let opens = action == WorkspaceAction::OpenWorktree;
                 let id = self.request_checkout(&boot, method, params, opens)?;
                 self.menu.creation = Some(id);

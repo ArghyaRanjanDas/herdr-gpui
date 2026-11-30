@@ -122,8 +122,8 @@ pub(super) fn describe_mute(mute: &MuteInfo) -> String {
 pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
         WorktreeCommand::List => WorkOp::KeptList {},
-        WorktreeCommand::Create { branch } => {
-            return context.act(Request::Work, WorkOp::KeptCreate { branch });
+        WorktreeCommand::Create { branch, backend } => {
+            return context.act(Request::Work, WorkOp::KeptCreate { branch, backend });
         }
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),
         WorktreeCommand::Delete => return context.act(Request::Work, WorkOp::KeptDelete {}),

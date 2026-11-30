@@ -331,7 +331,7 @@ impl SheprdWindow {
         self.destination_of(endpoint_id, false)
     }
 
-    fn destination_of(&self, endpoint_id: &str, kept: bool) -> Option<HostRepositories> {
+    pub(crate) fn destination_of(&self, endpoint_id: &str, kept: bool) -> Option<HostRepositories> {
         let index = self.endpoints.iter().position(|e| e.id == endpoint_id)?;
         let endpoint = &self.endpoints[index];
         Some(HostRepositories {
@@ -460,6 +460,7 @@ impl SheprdWindow {
             }
             result => result,
         };
+        let backend = job.worktree_backend;
         let (host, repo) = (job.host.clone(), job.repo.clone());
         self.dispatch_job = None;
         match result {
@@ -479,6 +480,8 @@ impl SheprdWindow {
                     &host_identity,
                     label,
                     path.clone().into(),
+                    backend,
+                    window,
                     cx,
                 ) {
                     self.show_flash(
@@ -571,6 +574,8 @@ impl SheprdWindow {
         host_identity: &str,
         label: Option<String>,
         path: std::path::PathBuf,
+        backend: Option<crate::menu::worktree_backend::Backend>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(endpoint) = self
@@ -591,6 +596,9 @@ impl SheprdWindow {
             path.file_name()
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
         });
+        if let Some(backend) = backend {
+            return self.land_worktree_backend(backend, None, Some(label), path, window, cx);
+        }
         match self.kept_workspace_at(&path) {
             Some(id) => {
                 self.focus_kept_workspace(&id, cx);

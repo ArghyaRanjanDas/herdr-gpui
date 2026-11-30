@@ -176,7 +176,7 @@ fn scripts_and_worktree_dialogs_refuse_a_callers_unselected_host(cx: &mut gpui::
                 assert!(view.worktree_script.is_none());
             }
             for dialog in [
-                worktrees::Dialog::Create(None),
+                worktrees::Dialog::Create(None, None),
                 worktrees::Dialog::Open,
                 worktrees::Dialog::Delete,
             ] {
@@ -205,7 +205,7 @@ fn kept_worktree_commands_open_confirmation_with_a_valid_branch_selection(
             let response = worktrees::dialog(
                 view,
                 &here,
-                worktrees::Dialog::Create(Some(branch.into())),
+                worktrees::Dialog::Create(Some(branch.into()), None),
                 window,
                 cx,
             );

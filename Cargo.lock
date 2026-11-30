@@ -11544,6 +11544,7 @@ dependencies = [
  "interprocess",
  "serde",
  "serde_json",
+ "sheprd-backend",
  "sheprd-client",
  "sheprd-github",
  "sheprd-remote-control",

@@ -161,9 +161,13 @@ impl SheprdWindow {
             WorkOp::Teleport { host } => flows::teleport(self, source, &host, window, cx),
             WorkOp::FanOut(request) => flows::fan_out(self, source, request, window, cx),
             WorkOp::KeptList {} => worktrees::list(self, source),
-            WorkOp::KeptCreate { branch } => {
-                worktrees::dialog(self, source, worktrees::Dialog::Create(branch), window, cx)
-            }
+            WorkOp::KeptCreate { branch, backend } => worktrees::dialog(
+                self,
+                source,
+                worktrees::Dialog::Create(branch, backend),
+                window,
+                cx,
+            ),
             WorkOp::KeptOpen {} => {
                 worktrees::dialog(self, source, worktrees::Dialog::Open, window, cx)
             }
