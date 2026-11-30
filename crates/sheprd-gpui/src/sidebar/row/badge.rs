@@ -25,13 +25,42 @@ pub(in crate::sidebar) struct RowBadge {
     pub(in crate::sidebar) noted: bool,
     /// The user muted the workspace's notifications.
     pub(in crate::sidebar) muted: bool,
+    /// The workspace shares its main checkout with another one.
+    pub(in crate::sidebar) shared: Option<super::shared_pill::SharedPill>,
 }
 
 impl RowBadge {
     /// Whether it says anything about the checkout, beyond the workspace's
     /// mute, which card layouts put on the name's line instead.
     pub(in crate::sidebar) fn checkout_marks(&self) -> bool {
-        self.pr.is_some() || self.counts.is_some() || self.dirty || self.teleported || self.noted
+        self.pr.is_some()
+            || self.counts.is_some()
+            || self.dirty
+            || self.teleported
+            || self.noted
+            || self.shared.is_some()
+    }
+
+    /// `badge` with the shared checkout pill, made for it when the row had
+    /// nothing else to show.
+    pub(in crate::sidebar) fn with_shared(
+        badge: Option<Self>,
+        shared: Option<super::shared_pill::SharedPill>,
+    ) -> Option<Self> {
+        let Some(shared) = shared else {
+            return badge;
+        };
+        let mut badge = badge.unwrap_or(Self {
+            pr: None,
+            counts: None,
+            dirty: false,
+            teleported: false,
+            noted: false,
+            muted: false,
+            shared: None,
+        });
+        badge.shared = Some(shared);
+        Some(badge)
     }
 
     /// How many lines the badge needs in a row that draws `details`, its
@@ -58,6 +87,7 @@ impl RowBadge {
                 teleported,
                 noted,
                 muted,
+                shared: None,
             },
         )
     }
@@ -115,7 +145,11 @@ impl RowBadge {
         .into_iter()
         .filter(|mark| *mark)
         .count();
-        pr + mark * marks as f32
+        let shared = self
+            .shared
+            .as_ref()
+            .map_or(0., |shared| shared.width(font) + glyph);
+        pr + mark * marks as f32 + shared
     }
 
     /// Local counts take the dirty mark's place, in a chip of its hue under
@@ -157,6 +191,7 @@ impl RowBadge {
             teleported,
             noted,
             muted,
+            shared,
         } = self;
         div()
             .debug_selector(|| format!("pr-{key}"))
@@ -175,6 +210,9 @@ impl RowBadge {
                     .items_center()
                     .gap(px(glyph_width(font)))
                     .overflow_hidden()
+                    .when_some(shared.as_ref(), |line, shared| {
+                        line.child(shared.element(key, font, theme))
+                    })
                     .when(muted, |line| {
                         line.child(
                             crate::icons::muted(theme, (line_height(font) * 0.75).round())

@@ -11,7 +11,7 @@ use super::{
     label_text, layout, line_height,
     reorder::{self, Plan},
     repository,
-    row::{RowIcon, RowLift, RowTree},
+    row::{RowBadge, RowIcon, RowLift, RowTree, shared_pill::SharedPill},
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
     workspaces::{
@@ -333,6 +333,7 @@ impl SheprdWindow {
                     crate::reorder::preview(&heights, plan.dragged(), slot)
                 });
                 let places = nesting::places(&entries.iter().map(|e| e.1).collect::<Vec<_>>());
+                let shared = crate::shared_checkout::SharedCheckouts::of(workspaces);
                 // Gap separates one repository from the next, not a parent from
                 // the linked worktrees under it. Reset per host.
                 let mut previous_indented = None;
@@ -570,16 +571,19 @@ impl SheprdWindow {
                             },
                             fold,
                             grouped,
-                            badge: workspace_badge(
-                                workspace,
-                                pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
-                                (
-                                    (endpoint_index == 0).then_some(&self.git),
-                                    self.config.sidebar_style.change_counts,
+                            badge: RowBadge::with_shared(
+                                workspace_badge(
+                                    workspace,
+                                    pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+                                    (
+                                        (endpoint_index == 0).then_some(&self.git),
+                                        self.config.sidebar_style.change_counts,
+                                    ),
+                                    (&self.teleport_marks, &endpoint.id),
+                                    (note.as_deref(), muted),
+                                    theme,
                                 ),
-                                (&self.teleport_marks, &endpoint.id),
-                                (note.as_deref(), muted),
-                                theme,
+                                SharedPill::of(&shared, workspaces, index),
                             ),
                             removing: removing_row,
                             status: shown_status,
@@ -641,6 +645,7 @@ impl SheprdWindow {
                         let name = super::accessibility::workspace_name(
                             label,
                             linked,
+                            shared.sharing(index),
                             shown_status,
                             muted,
                             row_cx.host,

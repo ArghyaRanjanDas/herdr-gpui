@@ -27,15 +27,20 @@ pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Re
         .core
         .as_ref()
         .map(|core| {
+            let shared = crate::shared_checkout::SharedCheckouts::of(&core.workspaces);
             core.workspaces
                 .iter()
-                .filter_map(|workspace| {
+                .enumerate()
+                .filter_map(|(index, workspace)| {
                     Some(WorktreeInfo {
                         host: endpoint.id.clone(),
                         workspace: workspace.id.clone(),
                         path: workspace.cwd.clone(),
                         branch: workspace.branch.clone(),
                         linked: workspace.worktree.as_ref()?.linked,
+                        shared_checkout: shared
+                            .sharing(index)
+                            .map(|sharing| sharing.name().to_owned()),
                     })
                 })
                 .take(512)

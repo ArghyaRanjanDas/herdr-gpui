@@ -15,6 +15,7 @@ mod reuse;
 #[cfg(feature = "cloud")]
 mod sandbox_images;
 mod scripts;
+mod shared_notice;
 mod source;
 mod target;
 

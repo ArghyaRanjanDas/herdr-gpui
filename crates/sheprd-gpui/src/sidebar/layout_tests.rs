@@ -115,6 +115,8 @@ mod search;
 #[cfg(test)]
 mod selection_scroll;
 #[cfg(test)]
+mod shared_checkout_popover;
+#[cfg(test)]
 mod short_list_scroll;
 #[cfg(test)]
 mod sidebar_cache;
