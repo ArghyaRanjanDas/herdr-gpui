@@ -147,6 +147,7 @@ pub(crate) struct ChatPane {
     pub(crate) shortcuts: crate::motion::Toggle,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
+    pub(super) tool_pane: super::tool_pane::ToolPane,
     pub(crate) target: Target,
     /// Expose more of an existing agent's original editor and dialogs inline.
     pub(crate) terminal_size: super::terminal::InputSize,
@@ -294,6 +295,7 @@ impl ChatPane {
             view_stale: false,
             shortcuts: Default::default(),
             steps: Default::default(),
+            tool_pane: Default::default(),
             target,
             terminal_size: Default::default(),
             text_drag: Default::default(),
@@ -503,6 +505,7 @@ impl ChatPane {
             }
         }
         self.list_keys = keys;
+        self.sync_tool_pane(history);
         // Entries the program dropped to keep its transcript bounded do not
         // come back, so neither does what was remembered of them.
         let entries = &self.session.transcript().entries;
@@ -603,6 +606,7 @@ impl ChatPane {
     /// folding a card changes what can be selected without changing it. Only
     /// entries whose visible content changed are reprojected.
     pub(crate) fn refresh_text(&mut self) {
+        self.prepared.set_inspected_tool(self.tool_pane.inspected);
         self.prepared.set_expanded(&self.expanded);
         self.prepared
             .set_diagram_sources(self.code.diagram_sources());

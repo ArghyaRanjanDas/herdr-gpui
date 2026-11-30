@@ -47,3 +47,44 @@ pub(super) fn entries(now_ms: u64) -> Vec<Entry> {
         ),
     ]
 }
+
+/// A working turn with repeated file reads for the five-line activity pane.
+pub(super) fn tool_pane() -> Vec<Entry> {
+    let mut entries =
+        vec![
+        Entry {
+            id: EntryId(1),
+            kind: EntryKind::User {
+                guest: None,
+                text: "The subject spills into the date column. Can you fix it?".into(), // i18n: data
+                files: 0, note: None,
+            },
+        },
+        Entry {
+            id: EntryId(2),
+            kind: EntryKind::Agent {
+                text: "I’ll check how the message list divides space between the subject and date.".into(), // i18n: data
+            },
+        },
+    ];
+    let now = super::super::now_ms();
+    let calls = [
+        (ToolKind::Read, "app/main.luau"),
+        (ToolKind::Read, "src/columns.rs"),
+        (ToolKind::Search, "subject_width"),
+        (ToolKind::Read, "app/style.luau"),
+        (ToolKind::Read, "src/date_format.rs"),
+        (ToolKind::Execute, "cargo check"), // i18n: data
+        (ToolKind::Edit, "app/main.luau"),
+    ];
+    for (i, (kind, target)) in calls.into_iter().enumerate() {
+        let mut entry = step(i as u64 + 3, kind, target, now, target);
+        if i + 1 < calls.len()
+            && let EntryKind::Tool(tool) = &mut entry.kind
+        {
+            tool.status = ToolStatus::Completed;
+        }
+        entries.push(entry);
+    }
+    entries
+}

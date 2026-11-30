@@ -33,6 +33,7 @@ fn tools_start_folded_and_toggle_their_complete_output(cx: &mut TestAppContext) 
         ),
         cx,
     );
+    overlay::show_tool_card(&view, &program, 1, cx);
     assert!(cx.debug_bounds("chat-tool-details-1").is_none());
     assert!(cx.debug_bounds("chat-tool-content-1-0").is_none());
     let header = cx.debug_bounds("chat-tool-1").unwrap();

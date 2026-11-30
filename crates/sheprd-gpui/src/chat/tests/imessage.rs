@@ -25,6 +25,7 @@ fn the_user_speaks_on_the_right_and_the_agent_on_the_left(cx: &mut TestAppContex
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     imessage(&view, &program, cx);
     let chat = cx.debug_bounds("chat-view").unwrap();
     let prompt = cx.debug_bounds("chat-imessage-1").unwrap();
