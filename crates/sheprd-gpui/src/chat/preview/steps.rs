@@ -76,9 +76,9 @@ pub(super) fn tool_pane() -> Vec<Entry> {
         (ToolKind::Search, "subject_width", ToolStatus::Completed),
         (
             ToolKind::Execute,
-            "git status --short",
+            "git status --short", // i18n: data
             ToolStatus::Completed,
-        ), // i18n: data
+        ),
         (ToolKind::Read, "app/style.luau", ToolStatus::Completed),
         (ToolKind::Execute, "cargo check", ToolStatus::Failed), // i18n: data
         (ToolKind::Edit, "app/main.luau", ToolStatus::Completed),
