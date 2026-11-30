@@ -283,14 +283,14 @@ public final class ChatRowCache {
         /// user reply in `entries` yet.
         public let unansweredInteractions: [EntryId]
 
-        /// Replies for visible interaction cards, overlaying the first queued
-        /// prompt onto unanswered cards without re-scanning history.
+        /// Replies for visible interaction cards, overlaying the first non-held
+        /// queued prompt onto unanswered cards without re-scanning history.
         public func interactionStates(queued: [Queued]) -> [EntryId: InteractionReply] {
-            guard !unansweredInteractions.isEmpty, let next = queued.first else {
+            guard !unansweredInteractions.isEmpty,
+                  let reply = InteractionReplies.nextQueuedReply(in: queued) else {
                 return interactionReplies
             }
             var states = interactionReplies
-            let reply = InteractionReply.queued(id: next.id, text: PastedEnvelope.unwrap(next.text))
             for id in unansweredInteractions {
                 states[id] = reply
             }

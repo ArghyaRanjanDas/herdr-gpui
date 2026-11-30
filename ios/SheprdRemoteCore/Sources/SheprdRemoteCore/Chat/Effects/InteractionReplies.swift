@@ -126,13 +126,20 @@ public enum InteractionReplies {
         return replies
     }
 
+    /// The first queued prompt that will be delivered automatically, ignoring
+    /// prompts held back after an earlier turn was stopped.
+    public static func nextQueuedReply(in queued: [Queued]) -> InteractionReply? {
+        queued.first(where: { !$0.held }).map {
+            .queued(id: $0.id, text: PastedEnvelope.unwrap($0.text))
+        }
+    }
+
     /// Maps each interaction entry to either its delivered `.answered` reply
-    /// from `entries`, or the first `.queued` prompt waiting to follow it.
+    /// from `entries`, or the first non-held `.queued` prompt waiting to follow
+    /// it.
     public static func states(in entries: [Entry], queued: [Queued] = []) -> [EntryId: InteractionReply] {
         var result: [EntryId: InteractionReply] = [:]
-        let queuedReply = queued.first.map {
-            InteractionReply.queued(id: $0.id, text: PastedEnvelope.unwrap($0.text))
-        }
+        let queuedReply = nextQueuedReply(in: queued)
         var nextUserRaw: String?
         var nextUserUnwrapped: String?
         for entry in entries.reversed() {

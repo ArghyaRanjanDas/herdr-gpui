@@ -146,4 +146,29 @@ final class InteractionRepliesTests: XCTestCase {
         XCTAssertTrue(state.isAnswered(reply: answered))
         XCTAssertTrue(state.isLocked(reply: answered))
     }
+
+    func testHeldQueuedPromptsDoNotLockUnansweredCards() {
+        let entries = [
+            Entry(id: 1, kind: .agent(text: modal)),
+            Entry(id: 2, kind: .user(text: "Yes, merge 1.0.1", files: 0)),
+            Entry(id: 3, kind: .agent(text: secondModal)),
+        ]
+        let held = Queued(text: "Earlier prompt from stopped turn", held: true)
+        let active = Queued(text: "Publish", held: false)
+
+        let cache = ChatRowCache()
+        let snapshot = cache.snapshot(entries: entries, shownTurns: 10, filter: TurnFilterState())
+
+        // A held prompt alone does not mark the new unanswered card as queued.
+        XCTAssertEqual(snapshot.interactionStates(queued: [held]), [1: .answered("Yes, merge 1.0.1")])
+        XCTAssertEqual(InteractionReplies.states(in: entries, queued: [held]), [1: .answered("Yes, merge 1.0.1")])
+
+        // When an active queued reply follows a held one, the active reply wins.
+        let expected: [EntryId: InteractionReply] = [
+            1: .answered("Yes, merge 1.0.1"),
+            3: .queued(id: active.id, text: "Publish"),
+        ]
+        XCTAssertEqual(snapshot.interactionStates(queued: [held, active]), expected)
+        XCTAssertEqual(InteractionReplies.states(in: entries, queued: [held, active]), expected)
+    }
 }
