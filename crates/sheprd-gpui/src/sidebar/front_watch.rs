@@ -27,6 +27,36 @@ pub(crate) struct FrontWatch {
     gone_at: Option<Instant>,
 }
 
+impl FrontWatch {
+    /// Follows a Herdr 1 workspace promoted into a kept workspace so
+    /// [`SheprdWindow::follow_removed_front`] does not jump to a neighbour.
+    pub(crate) fn retarget_workspace(&mut self, endpoint: usize, from: &str, to: &str) {
+        if let Some(front) = &mut self.front
+            && front.endpoint == endpoint
+            && front.workspace == from
+        {
+            front.workspace = to.to_owned();
+            self.key = None;
+            self.gone_at = None;
+        }
+    }
+
+    /// Drops a deferred watch on `workspace` when the user already navigated
+    /// elsewhere before an async check settled, so a later tick does not jump
+    /// to `workspace`'s old successor.
+    pub(crate) fn forget_workspace(&mut self, endpoint: usize, workspace: &str) {
+        if self
+            .front
+            .as_ref()
+            .is_some_and(|front| front.endpoint == endpoint && front.workspace == workspace)
+        {
+            self.front = None;
+            self.key = None;
+            self.gone_at = None;
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Front {
     endpoint: usize,
@@ -138,6 +168,20 @@ impl SheprdWindow {
             self.menu.page,
             Some(Page::RemoveMerged | Page::Dialog(WorkspaceAction::DeleteWorktree))
         ) {
+            self.front_watch.gone_at = None;
+            return false;
+        }
+        // Defer automatic successor navigation while an archive checkout check
+        // decides whether this workspace is being removed or promoted.
+        if boot.as_deref().is_some_and(|boot| {
+            let scope = crate::browser::scope(&self.endpoints[endpoint]);
+            cx.try_global::<crate::browser::Store>()
+                .is_some_and(|store| {
+                    store
+                        .archiving_herdr_checkout(&scope, boot, &front.workspace)
+                        .is_some()
+                })
+        }) {
             self.front_watch.gone_at = None;
             return false;
         }

@@ -14,7 +14,7 @@ mod closed_projects;
 mod kept;
 pub(crate) mod spaces;
 
-pub(crate) use kept::is_kept_id;
+pub(crate) use kept::{WorkspacePromotion, is_kept_id};
 
 const MAX_TABS: usize = 256;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -322,6 +322,16 @@ pub(crate) struct Store {
     /// herdr-core terminals of closed tabs and the core each runs in, for a
     /// window connected to that core to end.
     ending: Vec<Ending>,
+    /// Herdr 1 workspaces explicitly closed or removed by the app, so their
+    /// disappearance drops their tabs instead of promoting them to kept ones.
+    closing_herdr: Vec<(Scope, String, std::time::Instant)>,
+    /// Herdr 1 workspaces with an active archive-script tab that will run
+    /// `herdr worktree remove` on success. Lives as long as that archive tab
+    /// stays open on that daemon boot (no TTL).
+    archiving_herdr: Vec<kept::ArchivingHerdr>,
+    /// Recent Herdr 1 workspaces promoted or rescued when their last Herdr 1
+    /// pane closed while Herdr 2 tabs remained: `(scope, from, to, is_new_kept, at)`.
+    promoted_herdr: Vec<(Scope, String, String, bool, std::time::Instant)>,
 }
 
 impl Global for Store {}
@@ -463,6 +473,9 @@ impl Store {
             writer,
             quitting: false,
             ending: Vec::new(),
+            closing_herdr: Vec::new(),
+            archiving_herdr: Vec::new(),
+            promoted_herdr: Vec::new(),
         }
     }
 
@@ -828,6 +841,10 @@ impl Store {
 
     /// Drops the tabs of workspaces the daemon closed.
     pub(crate) fn forget_workspaces(&mut self, scope: &Scope, closed: &[String]) -> bool {
+        self.closing_herdr
+            .retain(|(saved, workspace, _)| saved != scope || !closed.contains(workspace));
+        self.archiving_herdr
+            .retain(|entry| !entry.matches_any(scope, closed));
         self.closed.forget_workspaces(scope, closed);
         let before = self.tabs.len();
         let gone = |tab: &Tab| &tab.scope == scope && closed.contains(&tab.workspace_id);
@@ -875,10 +892,18 @@ impl Store {
         moved
     }
 
-    /// Whether any tab belongs to one of `closed`, without claiming the
-    /// store for writing, which would redraw every window.
+    /// Whether any tab or pending close mark belongs to one of `closed`,
+    /// without claiming the store for writing, which would redraw every window.
     pub(crate) fn has_workspaces(&self, scope: &Scope, closed: &[String]) -> bool {
         self.closed.has_workspaces(scope, closed)
+            || self
+                .closing_herdr
+                .iter()
+                .any(|(saved, workspace, _)| saved == scope && closed.contains(workspace))
+            || self
+                .archiving_herdr
+                .iter()
+                .any(|entry| entry.matches_any(scope, closed))
             || self
                 .tabs
                 .iter()

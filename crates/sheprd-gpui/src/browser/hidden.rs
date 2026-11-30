@@ -87,6 +87,18 @@ impl Hidden {
         }
     }
 
+    /// Moves hidden page tabs of a promoted Herdr 1 workspace to `to`,
+    /// dropping Herdr 1 picks that no longer exist.
+    pub(crate) fn promote_workspace(&mut self, scope: &Scope, from: &str, to: &str) {
+        let Some(mut entries) = self.0.remove(&(scope.clone(), from.to_owned())) else {
+            return;
+        };
+        entries.retain(|entry| matches!(entry.pick, Pick::Page(_)));
+        if !entries.is_empty() {
+            self.0.insert((scope.clone(), to.to_owned()), entries);
+        }
+    }
+
     /// Forgets the workspaces the daemon closed.
     pub(crate) fn forget_workspaces(&mut self, scope: &Scope, closed: &[String]) {
         self.0

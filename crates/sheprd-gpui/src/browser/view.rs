@@ -10,9 +10,13 @@ use super::{
 use crate::i18n::fl;
 use crate::{NavigationTarget, SheprdWindow, search_input::SearchInput, window::Flash};
 use gpui::{prelude::*, *};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 mod agent_tab;
+mod closed_workspaces;
 pub(in crate::browser) mod present;
 mod render;
 mod requests;
@@ -38,7 +42,7 @@ pub(crate) struct Browser {
     pub(super) pages: super::Pages,
     /// Each page's icon, as this window's page last reported it.
     #[cfg(any(target_os = "macos", windows))]
-    pub(super) favicons: HashMap<TabId, std::sync::Arc<RenderImage>>,
+    pub(super) favicons: HashMap<TabId, Arc<RenderImage>>,
     /// Groups whose shown tab closed where their strips were not at hand:
     /// in another window, or in a workspace not on screen. Each is given
     /// another of its tabs, or closed, when its workspace next settles.
@@ -80,9 +84,10 @@ pub(crate) struct Browser {
     /// once its workspace is focused, which is when that folder is known.
     pub(super) code_folderless: HashSet<TabId>,
     pub(super) px0: super::px0::Pages,
-    /// Workspaces from each endpoint's last snapshot, so closing a project's
-    /// final tab is noticed even while another endpoint is selected.
-    workspaces: HashMap<Scope, (String, std::sync::Arc<sheprd_session::Session>)>,
+    /// Workspaces from each endpoint's last snapshot, with that snapshot and
+    /// whichever Herdr 1 workspace was in front on the selected endpoint, so
+    /// closing a workspace's final Herdr 1 tab is noticed across endpoints.
+    workspaces: HashMap<Scope, closed_workspaces::SeenEndpoint>,
     /// The Herdr tabs of the last snapshot, with its boot and revision: one
     /// missing from the next snapshot of the same boot, in a workspace still
     /// open, was closed and can be reopened.
@@ -399,88 +404,6 @@ impl SheprdWindow {
         self.sync_addresses(false, window, cx);
     }
 
-    fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
-        let mut closed_workspaces = Vec::new();
-        for (index, endpoint) in self.endpoints.iter().enumerate() {
-            let live = if index == self.selected_endpoint {
-                &self.live
-            } else {
-                &endpoint.live
-            };
-            let Some(snapshot) = live.snapshot.as_ref() else {
-                continue;
-            };
-            let scope = scope(endpoint);
-            let Some(current) = live.session() else {
-                continue;
-            };
-            if self
-                .browser
-                .workspaces
-                .get(&scope)
-                .is_some_and(|(_, seen)| std::sync::Arc::ptr_eq(seen, &current))
-            {
-                continue;
-            }
-            let previous = self
-                .browser
-                .workspaces
-                .insert(scope.clone(), (snapshot.boot_id.clone(), current.clone()));
-            let Some((_, seen)) = previous.filter(|(boot, _)| boot == &snapshot.boot_id) else {
-                continue;
-            };
-            let live_ids: HashSet<&str> = current
-                .workspaces
-                .iter()
-                .map(|row| row.id.as_str())
-                .collect();
-            let closed: Vec<_> = seen
-                .workspaces
-                .iter()
-                .filter(|row| !live_ids.contains(row.id.as_str()))
-                .cloned()
-                .collect();
-            if !closed.is_empty() {
-                let retain_projects = endpoint.id == crate::endpoint::LOCAL
-                    && !endpoint.connection.target.is_remote()
-                    && closed.iter().any(|workspace| !workspace.tabs.is_empty());
-                closed_workspaces.push((scope, snapshot.boot_id.clone(), closed, retain_projects));
-            }
-        }
-        let scopes: HashSet<Scope> = self.endpoints.iter().map(scope).collect();
-        self.browser
-            .workspaces
-            .retain(|scope, _| scopes.contains(scope));
-
-        let mut changed = false;
-        for (scope, boot, closed, retain_projects) in closed_workspaces {
-            let closed_ids: Vec<String> = closed
-                .iter()
-                .map(|workspace| workspace.id.clone())
-                .collect();
-            self.browser
-                .layouts
-                .retain(|(saved, workspace), _| saved != &scope || !closed_ids.contains(workspace));
-            self.browser.hidden.forget_workspaces(&scope, &closed_ids);
-            super::Layouts::forget_workspaces(cx, &scope, &closed_ids);
-            if retain_projects {
-                Store::update(cx, |store| {
-                    for workspace in closed.iter().filter(|workspace| !workspace.tabs.is_empty()) {
-                        store.remember_closed_project(&scope, &boot, workspace);
-                    }
-                });
-                changed = true;
-            }
-            if store(cx).is_some_and(|store| store.has_workspaces(&scope, &closed_ids)) {
-                Store::update(cx, |store| store.forget_workspaces(&scope, &closed_ids));
-                changed = true;
-            }
-        }
-        if changed {
-            cx.notify();
-        }
-    }
-
     #[cfg(any(target_os = "macos", windows))]
     fn apply_page_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use super::native::Event;
@@ -548,9 +471,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let replaced = match favicon {
-            super::favicon::Favicon::Icon(icon) => {
-                self.browser.favicons.insert(id, std::sync::Arc::new(icon))
-            }
+            super::favicon::Favicon::Icon(icon) => self.browser.favicons.insert(id, Arc::new(icon)),
             super::favicon::Favicon::Missing => self.browser.favicons.remove(&id),
         };
         // The old icon's texture is freed rather than kept for the window's life.
@@ -577,7 +498,7 @@ impl SheprdWindow {
 
     /// The icon to show on tab `id` in place of the globe, if its page
     /// reported one.
-    pub(super) fn tab_favicon(&self, id: TabId) -> Option<std::sync::Arc<RenderImage>> {
+    pub(super) fn tab_favicon(&self, id: TabId) -> Option<Arc<RenderImage>> {
         #[cfg(any(target_os = "macos", windows))]
         return self.browser.favicons.get(&id).cloned();
         #[cfg(not(any(target_os = "macos", windows)))]

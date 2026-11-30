@@ -230,6 +230,40 @@ impl ClosedTabs {
             .retain(|((saved, workspace), _)| saved != scope || !closed.contains(workspace));
     }
 
+    /// Moves closed page tabs of a promoted Herdr 1 workspace to `to`, dropping
+    /// Herdr-only closed tabs since the Herdr 1 workspace itself is gone.
+    pub(super) fn promote_workspace(&mut self, scope: &Scope, from: &str, to: &str) {
+        self.recorded_herdr
+            .retain(|((saved, workspace), _)| saved != scope || workspace != from);
+        let Some(index) = self
+            .workspaces
+            .iter()
+            .position(|((saved, workspace), _)| saved == scope && workspace == from)
+        else {
+            return;
+        };
+        let (_, entries) = self.workspaces.remove(index);
+        let pages: Vec<ClosedTab> = entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                ClosedTab::Page(mut tab) => {
+                    tab.workspace_id = to.to_owned();
+                    Some(ClosedTab::Page(tab))
+                }
+                ClosedTab::Herdr(_) => None,
+            })
+            .collect();
+        if !pages.is_empty() {
+            let target = self.workspace_mut((scope.clone(), to.to_owned()));
+            for page in pages {
+                if target.len() >= MAX_CLOSED_TABS {
+                    target.remove(0);
+                }
+                target.push(page);
+            }
+        }
+    }
+
     pub(super) fn has_workspaces(&self, scope: &Scope, closed: &[String]) -> bool {
         self.workspaces
             .iter()

@@ -18,9 +18,11 @@ use crate::{
     worktree_scripts::ScriptKind,
 };
 use gpui::{Context, Window};
+#[cfg(test)]
+use sheprd_client::protocol::ClientShellWorkspace;
 use sheprd_client::{
     ConnectTarget,
-    protocol::{AgentStatus, ClientShellSnapshot, ClientShellWorkspace},
+    protocol::{AgentStatus, ClientShellSnapshot},
 };
 use std::{
     sync::{
@@ -89,6 +91,7 @@ pub(crate) enum Action {
 }
 
 /// Decide a checked candidate. Pure, so every refusal is testable.
+#[cfg(test)]
 pub(crate) fn decide(
     candidate: &Candidate,
     report: &Report,
@@ -517,7 +520,24 @@ impl SheprdWindow {
         // A sweep was confirmed already, so even the focused one goes.
         let focused = snapshot.focused_workspace_id.as_deref() == Some(&candidate.workspace)
             && self.merged_cleanup.sweep.is_none();
-        match decide(&candidate, &report, workspace, focused) {
+        // A Herdr 2 agent working or waiting in this Herdr 1 workspace keeps
+        // merged cleanup from removing the checkout under it.
+        let core_busy = self
+            .sessions(self.selected_endpoint)
+            .core
+            .as_ref()
+            .is_some_and(|core| {
+                core.agents.iter().any(|agent| {
+                    agent.workspace == candidate.workspace
+                        && matches!(agent.status, AgentStatus::Working | AgentStatus::Blocked)
+                })
+            });
+        let status = if core_busy {
+            AgentStatus::Working
+        } else {
+            workspace.agent_status
+        };
+        match decide_status(&candidate, &report, status, focused) {
             Err(skip) => {
                 tracing::debug!(?skip, "Merged worktree kept");
                 self.merged_cleanup.skipped(&candidate);
@@ -542,7 +562,16 @@ impl SheprdWindow {
                             "force": false, "trust_repository": false}),
                     );
                 match request {
-                    Ok(id) => self.merged_cleanup.removing = Some((candidate, id)),
+                    Ok(id) => {
+                        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                        crate::browser::Store::update(cx, |store| {
+                            store.mark_closing_herdr_workspaces(
+                                &scope,
+                                std::slice::from_ref(&candidate.workspace),
+                            )
+                        });
+                        self.merged_cleanup.removing = Some((candidate, id));
+                    }
                     Err(_) => {
                         tracing::warn!(category = "not_queued", "Merged worktree kept");
                         self.merged_cleanup.skipped(&candidate);
@@ -591,6 +620,10 @@ impl SheprdWindow {
                 );
             }
             Some(error) => {
+                let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                crate::browser::Store::update(cx, |store| {
+                    store.unmark_closing_herdr_workspace(&scope, &candidate.workspace)
+                });
                 tracing::warn!(category = "refused", "Merged worktree kept");
                 self.merged_cleanup.skipped(&candidate);
                 self.merged_cleanup
