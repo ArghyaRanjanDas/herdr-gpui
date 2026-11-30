@@ -46,7 +46,7 @@ fn a_ready_event_queue_cannot_starve_a_scheduled_full_scan() {
     let mut found = false;
     watch_loop(
         Scan {
-            store: &mut store,
+            backend: Backend::Direct(&mut store),
             host: &host,
             roots: &roots,
             redactor: &Redactor::new(None),

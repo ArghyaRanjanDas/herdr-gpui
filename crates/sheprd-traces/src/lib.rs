@@ -18,6 +18,7 @@ mod host;
 mod location;
 mod model;
 mod parse;
+mod reader;
 pub mod redact;
 mod roots;
 mod scan;
@@ -26,12 +27,17 @@ pub mod sync;
 #[cfg(test)]
 mod tests;
 mod watch;
+mod writer;
 
 pub use error::{Error, Result};
 pub use host::Host;
 pub use location::{FILE, path};
 pub use model::{ActiveAgent, Activity, Event, EventKind, Session, Visibility};
+pub use reader::StoreReadPool;
 pub use roots::{configured_roots, default_roots};
-pub use scan::{Report, Root, index, index_paths};
-pub use store::{MAX_LIMIT, Overlap, OverlapCache, OverlapPoint, SCHEMA_VERSION, Store};
-pub use watch::{RESCAN, SETTLE, Tick, watch};
+pub use scan::{Report, Root, index, index_paths, index_paths_with_writer, index_with_writer};
+pub use store::{
+    MAX_LIMIT, Overlap, OverlapCache, OverlapPoint, SCHEMA_VERSION, Store, WalCheckpoint,
+};
+pub use watch::{RESCAN, SETTLE, Tick, watch, watch_with_writer};
+pub use writer::{StoreWriter, StoreWriterHandle};

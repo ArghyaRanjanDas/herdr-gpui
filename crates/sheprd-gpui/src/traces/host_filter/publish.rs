@@ -3,6 +3,7 @@
 use super::super::service::{self, Mailbox, Snapshot, Status};
 use crate::{device_tags::DeviceTags, teleport::Host, window::main_window::MainWindow};
 use sheprd_client::device_tags::ComputerTags;
+use sheprd_traces::{StoreReadPool, StoreWriterHandle};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -64,7 +65,13 @@ pub(in crate::traces) struct Publisher {
 }
 
 impl Publisher {
-    pub(in crate::traces) fn poll(&mut self, wanted: Wanted, mailbox: &Mailbox) {
+    pub(in crate::traces) fn poll(
+        &mut self,
+        wanted: Wanted,
+        mailbox: &Mailbox,
+        writer: Option<&StoreWriterHandle>,
+        readers: Option<&StoreReadPool>,
+    ) {
         if let Some(job) = &self.job {
             match job.result.try_recv() {
                 Ok(Ok(snapshot)) => {
@@ -87,6 +94,9 @@ impl Publisher {
         if self.applied == wanted || self.retry.is_some_and(|at| Instant::now() < at) {
             return;
         }
+        let (Some(writer), Some(readers)) = (writer.cloned(), readers.cloned()) else {
+            return;
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let copy = wanted.clone();
@@ -94,7 +104,7 @@ impl Publisher {
         match std::thread::Builder::new()
             .name("traces-tags".into())
             .spawn(move || {
-                let _ = sender.send(write(copy, &flag));
+                let _ = sender.send(write(copy, &flag, &writer, &readers));
             }) {
             Ok(_) => {
                 self.job = Some(Job {
@@ -111,15 +121,20 @@ impl Publisher {
     }
 }
 
-fn write(wanted: Wanted, cancelled: &AtomicBool) -> sheprd_traces::Result<Snapshot> {
-    let path = sheprd_traces::path().ok_or(sheprd_traces::Error::NoStateDirectory)?;
-    let mut store = sheprd_traces::Store::open(&path)?;
+fn write(
+    wanted: Wanted,
+    cancelled: &AtomicBool,
+    writer: &StoreWriterHandle,
+    readers: &StoreReadPool,
+) -> sheprd_traces::Result<Snapshot> {
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
     for (host, tags) in wanted {
         if cancelled.load(Ordering::Acquire) {
             break;
         }
-        store.set_host_tags(&host, tags, now)?;
+        writer.write_high(move |store| store.set_host_tags(&host, tags, now))?;
     }
-    service::snapshot(&store)
+    readers
+        .with_read_only(service::snapshot)?
+        .ok_or(sheprd_traces::Error::NoStateDirectory)
 }
