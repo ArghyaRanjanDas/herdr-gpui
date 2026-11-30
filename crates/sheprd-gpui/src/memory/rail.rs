@@ -149,15 +149,18 @@ impl SheprdWindow {
     }
 
     /// Top scope switcher shown when the window is too narrow for the left rail,
-    /// preserving access to smart views, repositories, Repo-wide, and branch scopes.
+    /// preserving access to smart views, repositories, Repo-wide, and branch scopes
+    /// inside a height-limited scrollable bar so many branches never hide entries.
     pub(super) fn render_memory_compact_nav(
         &self,
         page: &Page,
         hidden: &HashSet<(PathBuf, i64)>,
+        max_height: Pixels,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let theme = &self.theme;
         let mut primary = div()
+            .flex_none()
             .flex()
             .flex_wrap()
             .items_center()
@@ -197,6 +200,7 @@ impl SheprdWindow {
                 let repo_dir = repo.common_dir.clone();
                 let mut row = div()
                     .debug_selector(|| "memory-compact-scopes".into())
+                    .flex_none()
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -238,18 +242,25 @@ impl SheprdWindow {
             });
 
         div()
+            .id("memory-compact-nav")
             .debug_selector(|| "memory-compact-nav".into())
             .flex_none()
-            .px_3()
-            .py_2()
+            .max_h(max_height)
+            .overflow_y_scroll()
+            .track_scroll(&page.compact_nav_scroll)
             .border_b_1()
             .border_color(rgb(theme.active))
             .bg(rgb(theme.sidebar_background()))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(primary)
-            .children(scope_row)
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(primary)
+                    .children(scope_row),
+            )
     }
 
     fn memory_rail_heading(&self, title: String) -> Div {

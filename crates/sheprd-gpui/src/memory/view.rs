@@ -47,7 +47,9 @@ impl SheprdWindow {
                 .child(fl!("memory-reading"))
                 .into_any_element();
         };
-        let body_width = f32::from(window.viewport_size().width) - crate::sidebar::BAR_WIDTH;
+        let viewport = window.viewport_size();
+        let body_width = f32::from(viewport.width) - crate::sidebar::BAR_WIDTH;
+        let compact_nav_max_h = px((f32::from(viewport.height) * 0.30).clamp(56., 128.));
         let layout = if body_width >= WIDE_BODY {
             Layout::Wide
         } else if body_width >= MEDIUM_BODY {
@@ -81,7 +83,7 @@ impl SheprdWindow {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(self.render_memory_compact_nav(page, &hidden, cx))
+                    .child(self.render_memory_compact_nav(page, &hidden, compact_nav_max_h, cx))
                     .child(
                         div()
                             .flex_1()
@@ -101,8 +103,13 @@ impl SheprdWindow {
                         .flex()
                         .flex_col()
                         .when(!show_editor, |col| {
-                            col.child(self.render_memory_compact_nav(page, &hidden, cx))
-                                .child(self.render_memory_list(page, &hidden, layout, cx))
+                            col.child(self.render_memory_compact_nav(
+                                page,
+                                &hidden,
+                                compact_nav_max_h,
+                                cx,
+                            ))
+                            .child(self.render_memory_list(page, &hidden, layout, cx))
                         })
                         .when(show_editor, |col| {
                             col.child(self.render_memory_editor(page, layout, cx))
