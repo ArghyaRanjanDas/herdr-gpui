@@ -1,6 +1,6 @@
 /// The user's choice for new terminals. With no explicit
 /// choice the older herdr_2_terminals setting still selects Herdr 1 or 2.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TerminalBackend {
     #[serde(rename = "herdr")]
     Herdr,
@@ -31,6 +31,40 @@ impl TerminalBackend {
             Self::Herdr => "herdr",
             Self::Core => "herdr-core",
             Self::Tmux => "tmux",
+        }
+    }
+}
+
+/// The provider for the first pane of a new checkout. T3 starts a thread
+/// served by sheprd-acp on the host's terminal transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WorktreeBackend {
+    #[serde(rename = "t3code")]
+    T3,
+    #[serde(untagged)]
+    Terminal(TerminalBackend),
+}
+
+impl WorktreeBackend {
+    pub const HERDR: Self = Self::Terminal(TerminalBackend::Herdr);
+    pub const CORE: Self = Self::Terminal(TerminalBackend::Core);
+    pub const TMUX: Self = Self::Terminal(TerminalBackend::Tmux);
+
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::HERDR, Self::CORE, Self::TMUX, Self::T3]
+            .into_iter()
+            .find(|choice| match choice {
+                Self::Terminal(terminal) => terminal.name() == name,
+                Self::T3 => name == "t3code",
+            })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::HERDR => "Herdr 1",
+            Self::CORE => "Herdr 2",
+            Self::TMUX => "tmux",
+            Self::T3 => "T3 Code",
         }
     }
 }

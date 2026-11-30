@@ -171,7 +171,7 @@ impl SheprdWindow {
             }
     }
 
-    fn kept_pr_workspace(&self) -> Option<sheprd_session::Workspace> {
+    pub(super) fn kept_pr_workspace(&self) -> Option<sheprd_session::Workspace> {
         let target = self.menu.target.as_ref()?;
         let core = self.sessions(self.selected_endpoint).core?;
         let workspace = core.workspace(&target.id)?;
