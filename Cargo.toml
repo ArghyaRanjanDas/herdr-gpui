@@ -154,7 +154,7 @@ moonframe-diagram    = { default-features = false, features = ["view"], git = "h
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
 # thread and needs no async runtime.
-mdns-sd              = { default-features = false, version = "0.21.5" }
+mdns-sd              = { default-features = false, version = "0.22.0" }
 nix                  = { default-features = false, features = ["fs", "socket", "term", "user"], version = "=0.32.0" }
 notify               = "8.2"
 objc                 = "0.2"
