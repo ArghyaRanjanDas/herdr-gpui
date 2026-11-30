@@ -159,6 +159,8 @@ pub(crate) struct ChatPane {
     pub(crate) uploads: Vec<crate::upload_chips::Upload>,
     /// The picture shown large over the chat, while one is.
     pub(crate) viewer: Option<super::view::viewer::Viewer>,
+    /// Voice mode over the chat, while it is open (`super::talk`).
+    pub(crate) voice: Option<Box<super::talk::Talk>>,
     /// Interactive message state, scoped to this pane and transcript revision.
     pub(crate) widgets: super::widgets::State,
 }
@@ -190,9 +192,12 @@ impl ChatPane {
             && self.session.since().map(|cursor| cursor.epoch) == cursor.map(|cursor| cursor.epoch)
     }
 
-    /// The handle that takes the chat's typing; its original terminal takes
-    /// it instead for an observed agent.
+    /// The handle that takes the chat's typing, voice mode's while it is
+    /// open; its original terminal takes it instead for an observed agent.
     pub(crate) fn input_focus(&self, cx: &App) -> Option<FocusHandle> {
+        if let Some(focus) = self.voice.as_ref().and_then(|talk| talk.open_focus()) {
+            return Some(focus.clone());
+        }
         match self.input() {
             ChatInput::Composer => self
                 .composer
@@ -215,6 +220,7 @@ impl ChatPane {
             .chain(self.read_only_focus.iter().cloned())
             .chain(self.text_focus.iter().cloned())
             .chain(self.viewer.iter().map(|viewer| viewer.focus().clone()))
+            .chain(self.voice.iter().map(|talk| talk.focus().clone()))
     }
 
     /// The reader or a keyboard control in one of its rows.
@@ -296,6 +302,7 @@ impl ChatPane {
             uploading: 0,
             uploads: Vec::new(),
             viewer: None,
+            voice: None,
             widgets: Default::default(),
         }
     }

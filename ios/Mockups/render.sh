@@ -61,6 +61,8 @@ case "$round" in
      ipad="" ;;
   csettings) phone="csettings-A-0 csettings-B-0 csettings-B-1 csettings-C-0 csettings-D-0"
      ipad="" ;;
+  talk) phone="talk-A-0 talk-A-1 talk-A-2 talk-A-3 talk-B-0 talk-B-1 talk-B-2 talk-B-3 talk-C-0 talk-C-1 talk-C-2 talk-C-3 talk-D-0 talk-D-1 talk-D-2 talk-D-3"
+     ipad="" ;;
   *) echo "unknown round $round" >&2; exit 2 ;;
 esac
 

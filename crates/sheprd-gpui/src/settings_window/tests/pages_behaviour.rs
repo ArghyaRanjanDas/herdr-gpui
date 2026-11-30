@@ -26,6 +26,43 @@ fn show(view: &Entity<SettingsWindow>, section: Section, cx: &mut VisualTestCont
 }
 
 #[gpui::test]
+fn transcription_providers_ask_for_an_address_only_when_compatible(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(1000.)));
+    show(&view, Section::Voice, cx);
+    assert!(cx.debug_bounds("voice-transcription-key").is_none());
+    // OpenAI, then OpenAI-compatible.
+    for (selector, address) in [
+        ("voice-transcriber-0", false),
+        ("voice-transcriber-6", true),
+    ] {
+        let point = cx
+            .debug_bounds("voice-transcription-change")
+            .unwrap()
+            .center();
+        cx.simulate_click(point, Default::default());
+        cx.run_until_parked();
+        draw(cx);
+        let point = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(point, Default::default());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("voice-transcription-key").is_some());
+        assert!(cx.debug_bounds("voice-transcription-model").is_some());
+        assert_eq!(
+            cx.debug_bounds("voice-transcription-address").is_some(),
+            address
+        );
+        assert!(cx.debug_bounds("voice-transcription-save").is_some());
+        let point = cx.debug_bounds("voice-sheet-close").unwrap().center();
+        cx.simulate_click(point, Default::default());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("voice-transcription-key").is_none());
+    }
+}
+
+#[gpui::test]
 fn voice_providers_show_their_account_controls(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
     cx.simulate_resize(size(px(960.), px(1000.)));

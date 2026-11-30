@@ -54,7 +54,7 @@ pub(super) fn launch(harness: &mut Harness) -> Receiver<Vec<u8>> {
     let (sender, agent) = bounded(64);
     harness
         .session
-        .launched(Outbox(sender), SECOND_PID, crate::thread_mcp::Given::Not);
+        .launched(Outbox(sender), SECOND_PID, crate::mcp::Given::Not);
     agent
 }
 

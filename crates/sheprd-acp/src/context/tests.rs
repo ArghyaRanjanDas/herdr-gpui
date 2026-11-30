@@ -7,6 +7,7 @@ mod guest;
 mod launch;
 mod memory;
 mod phone_app;
+mod spoken;
 
 /// The built-in text for a person at `origin`.
 fn describe(origin: Origin) -> String {
@@ -237,7 +238,7 @@ fn instructions_cannot_end_the_note_early() {
 
 #[test]
 fn only_a_note_sheprd_wrote_is_split_off() {
-    let real = note::wrap(Some(LOCAL_DESKTOP), None, "x\n");
+    let real = note::wrap(Some(LOCAL_DESKTOP), None, false, "x\n");
     assert_eq!(
         split(&format!("\n{real}\nhello")),
         Some((real.as_str(), "hello"))
@@ -265,8 +266,8 @@ fn hiding_notes_keeps_them_apart_from_the_persons_words_and_drops_empty_messages
         },
     };
     let desktop = note_with("Be brief.", DESKTOP);
-    let phone = note::wrap(Some(PHONE.into()), None, "y\n");
-    let bare = note::wrap(None, None, "z\n");
+    let phone = note::wrap(Some(PHONE.into()), None, false, "y\n");
+    let bare = note::wrap(None, None, false, "z\n");
     let typed = "<sheprd>example</sheprd> what is this?";
     let mut transcript = Transcript::new("Claude".to_owned());
     transcript.entries = vec![
@@ -307,8 +308,8 @@ fn a_note_kept_as_its_own_message_goes_to_the_words_right_after_it() {
             note: note.map(str::to_owned),
         },
     };
-    let first = note::wrap(None, None, "x\n");
-    let second = note::wrap(None, None, "y\n");
+    let first = note::wrap(None, None, false, "x\n");
+    let second = note::wrap(None, None, false, "y\n");
     let mut transcript = Transcript::new("Claude".to_owned());
     transcript.entries = vec![
         user(1, &first, None),

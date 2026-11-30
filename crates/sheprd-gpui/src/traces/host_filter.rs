@@ -52,7 +52,7 @@ impl SheprdWindow {
         page.activity_dirty = false;
         let read = cx.background_executor().spawn(async move {
             let path = path.ok_or(sheprd_traces::Error::NoStateDirectory)?;
-            let store = sheprd_traces::Store::open(&path)?;
+            let store = sheprd_traces::Store::open_for_read(&path)?;
             let until = chrono::Utc::now().timestamp_millis();
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             store.activity_for(

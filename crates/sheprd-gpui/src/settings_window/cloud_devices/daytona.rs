@@ -74,6 +74,16 @@ pub(in crate::settings_window) struct DaytonaCard {
 }
 
 impl DaytonaCard {
+    pub(super) fn sync_appearance(
+        &self,
+        config: &Config,
+        theme: &crate::config::Theme,
+        cx: &mut App,
+    ) {
+        super::sync_inputs(&self.fields, config, theme, cx);
+        super::sync_inputs(std::slice::from_ref(&self.key), config, theme, cx);
+    }
+
     fn new(
         config: &Config,
         theme: &crate::config::Theme,

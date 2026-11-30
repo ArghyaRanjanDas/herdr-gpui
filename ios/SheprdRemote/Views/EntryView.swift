@@ -85,15 +85,34 @@ struct ToolRow: View {
 /// its removed and added lines, scrolling sideways.
 struct DiffBlock: View {
     let path: String
-    let old: String?
-    let new: String
+    /// Every edit to `path`, oldest first, shown one after another.
+    let edits: [ChangedText]
+    let counts: LineCounts
+
+    init(path: String, old: String?, new: String) {
+        let edit = ChangedText(path: path, old: old, new: new)
+        self.init(path: path, edits: [edit], counts: edit.lineCounts)
+    }
+
+    init(file: FileEdits) {
+        self.init(path: file.path, edits: file.edits, counts: file.counts)
+    }
+
+    private init(path: String, edits: [ChangedText], counts: LineCounts) {
+        self.path = path
+        self.edits = edits
+        self.counts = counts
+    }
+
+    /// Lines shown per edit; each edit has its own allowance so a long
+    /// first edit never hides the later ones.
+    private static let linesPerEdit = 60
 
     /// Folded to one line at first: on a phone, what the agent said matters
     /// more than the code, which is a tap away.
     @State private var expanded = false
 
     var body: some View {
-        let counts = counts
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.snappy) { expanded.toggle() }
@@ -114,30 +133,29 @@ struct DiffBlock: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(path), \(expanded ? "hide" : "show") changes")
-            if expanded { changes(lines) }
+            if expanded { changes }
         }
         .background(.fill.quinary, in: .rect(cornerRadius: 12))
     }
 
-    /// Added and removed line counts without allocating line tuples while folded.
-    private var counts: (added: Int, removed: Int) {
-        let before = (old ?? "").split(separator: "\n", omittingEmptySubsequences: false)
-        let after = new.split(separator: "\n", omittingEmptySubsequences: false)
-        let common = Set(before).intersection(after)
-        return (
-            added: after.count { !common.contains($0) },
-            removed: before.count { !common.contains($0) }
-        )
+    private var changes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(path).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                .padding(.horizontal, 12)
+            ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in
+                editLines(edit.changedLines)
+            }
+        }
+        .padding(.bottom, 8)
+        .transition(.opacity)
     }
 
     @ViewBuilder
-    private func changes(_ lines: [(mark: String, text: String)]) -> some View {
+    private func editLines(_ lines: [(mark: String, text: String)]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(path).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                .padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.prefix(60).enumerated()), id: \.offset) { _, line in
+                    ForEach(Array(lines.prefix(Self.linesPerEdit).enumerated()), id: \.offset) { _, line in
                         Text("\(line.mark) \(line.text)")
                             .font(.system(.caption, design: .monospaced))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -146,19 +164,10 @@ struct DiffBlock: View {
                     }
                 }
             }
-            if lines.count > 60 {
-                Text("\(lines.count - 60) more lines").font(.caption).foregroundStyle(.secondary).padding(12)
+            if lines.count > Self.linesPerEdit {
+                Text("\(lines.count - Self.linesPerEdit) more lines").font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 12).padding(.top, 6)
             }
         }
-        .padding(.bottom, 8)
-        .transition(.opacity)
-    }
-
-    /// Removed lines then added ones: the change, not a minimal diff.
-    private var lines: [(mark: String, text: String)] {
-        let before = (old ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let after = new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let common = Set(before).intersection(after)
-        return before.filter { !common.contains($0) }.map { ("-", $0) } + after.filter { !common.contains($0) }.map { ("+", $0) }
     }
 }

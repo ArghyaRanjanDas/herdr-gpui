@@ -1,4 +1,5 @@
 use super::*;
+use crate::voice::transcribe::TranscriptionProvider;
 
 impl SettingsWindow {
     fn show_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -32,13 +33,20 @@ impl SettingsWindow {
                 self.dismiss_voice_sheet(cx);
                 window.focus(&self.focus, cx);
             }
-        } else if let Sheet::List(index) = sheet {
-            let count = Provider::ALL.len();
+        } else if let Some((index, count, list)) = match sheet {
+            Sheet::List(index) => Some((index, Provider::ALL.len(), Sheet::List as fn(_) -> _)),
+            Sheet::Transcribers(index) => Some((
+                index,
+                TranscriptionProvider::ALL.len(),
+                Sheet::Transcribers as fn(_) -> _,
+            )),
+            Sheet::Account | Sheet::Transcriber => None,
+        } {
             match key {
-                "up" => self.voice.sheet = Sheet::List((index + count - 1) % count),
-                "down" => self.voice.sheet = Sheet::List((index + 1) % count),
+                "up" => self.voice.sheet = list((index + count - 1) % count),
+                "down" => self.voice.sheet = list((index + 1) % count),
                 "tab" => {
-                    self.voice.sheet = Sheet::List(
+                    self.voice.sheet = list(
                         (index
                             + if event.keystroke.modifiers.shift {
                                 count - 1
@@ -48,7 +56,12 @@ impl SettingsWindow {
                             % count,
                     )
                 }
-                "enter" | "space" => self.select_provider(Provider::ALL[index], cx),
+                "enter" | "space" => match sheet {
+                    Sheet::Transcribers(_) => {
+                        self.select_transcriber(TranscriptionProvider::ALL[index], cx)
+                    }
+                    _ => self.select_provider(Provider::ALL[index], cx),
+                },
                 _ => return false,
             }
         } else {
@@ -95,6 +108,7 @@ impl SettingsWindow {
                 !self.voice.visibility.is_open() && !self.voice.notice.is_empty(),
                 |p| p.child(self.control_note(self.voice.notice.clone())),
             )
+            .child(self.render_transcription(cx))
             .child(self.control_note(fl!("settings-voice-wispr")))
     }
 
@@ -119,6 +133,8 @@ impl SettingsWindow {
         let title = match sheet {
             Sheet::List(_) => fl!("settings-voice-providers"),
             Sheet::Account => self.voice.provider.name().to_owned(),
+            Sheet::Transcribers(_) => fl!("settings-voice-transcription-providers"),
+            Sheet::Transcriber => self.voice.transcription.provider.name().to_owned(),
         };
         let idle = !self.voice.busy;
         let panel = div()
@@ -167,6 +183,8 @@ impl SettingsWindow {
             );
         let panel = match sheet {
             Sheet::Account => panel.child(self.voice_editor(cx)),
+            Sheet::Transcriber => panel.child(self.transcription_editor(cx)),
+            Sheet::Transcribers(highlight) => panel.child(self.transcription_list(highlight, cx)),
             Sheet::List(highlight) => {
                 panel.children(Provider::ALL.into_iter().enumerate().map(|(i, provider)| {
                     let icon = match provider {

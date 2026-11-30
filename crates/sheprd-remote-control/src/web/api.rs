@@ -374,14 +374,17 @@ pub(super) async fn command(
     Json(command): Json<Command>,
 ) -> Result<Json<Value>, ApiError> {
     // A phone names only pictures it uploaded, never a path here, and the
-    // connection says where it typed, whatever the phone claims.
+    // connection says where it typed, whatever the phone claims. Only
+    // whether the person spoke comes from the phone.
     let command = match command {
         Command::Prompt {
-            text, attachments, ..
+            text,
+            attachments,
+            origin: claimed,
         } => Command::Prompt {
             text,
             attachments: state.uploads.resolve(&attachments, now_ms())?,
-            origin: Some(TypedFrom::authenticated(origin, &device.0)),
+            origin: Some(TypedFrom::prompt(origin, claimed.as_ref(), &device.0)),
         },
         command => command,
     };

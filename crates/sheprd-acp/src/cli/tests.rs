@@ -160,3 +160,45 @@ fn resume_loads_a_session_and_requires_it() {
         Err(Error::MissingValue("--resume"))
     );
 }
+
+#[test]
+fn mcp_servers_given_to_the_agent() {
+    let diagrams =
+        r#"{"name": "diagrams", "command": "/bin/moonframe", "args": ["mcp"], "env": []}"#;
+    let notes = r#"{"name": "notes", "command": "/bin/notes", "args": [], "env": []}"#;
+    let options = run(&[
+        "--headless",
+        "--mcp-server",
+        diagrams,
+        "--mcp-server",
+        notes,
+        "--choose",
+        "claude",
+    ]);
+    let names: Vec<&str> = options
+        .mcp_servers
+        .iter()
+        .map(|server| server.name.as_str())
+        .collect();
+    assert_eq!(names, ["diagrams", "notes"]);
+    assert_eq!(options.mcp_servers[0].args, ["mcp"]);
+    assert_eq!(
+        parse(args(&[
+            "--mcp-server",
+            diagrams,
+            "--mcp-server",
+            diagrams,
+            "claude"
+        ])),
+        Err(Error::DuplicateMcpServer("diagrams".to_owned()))
+    );
+    assert_eq!(
+        parse(args(&["claude", "--mcp-server"])),
+        Err(Error::MissingValue("--mcp-server"))
+    );
+    assert!(matches!(
+        parse(args(&["--mcp-server", "{}", "claude"])),
+        Err(Error::InvalidMcpServer(_))
+    ));
+    assert!(HELP.contains("--mcp-server JSON"));
+}

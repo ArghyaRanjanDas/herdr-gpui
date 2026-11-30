@@ -370,7 +370,6 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
             .child(self.render_code_mode(mode, cx))
             .map(|page| match mode {
                 Some(CodeMode::Start) => page.child(self.render_code_start(cx)),
@@ -397,22 +396,19 @@ impl SettingsWindow {
         let invalid = self.code.field.as_ref().is_some_and(|field| field.invalid);
         let testing = self.code.test == Test::Testing;
         let can_test = !testing && self.code_test_url(cx).is_some();
-        let button = self
-            .control_choice(
-                "settings-code-test",
-                if testing {
-                    fl!("settings-code-testing")
-                } else {
-                    fl!("settings-code-test")
-                },
-                false,
-                can_test,
-            )
-            .debug_selector(|| "settings-code-test".into())
-            .flex_none()
-            .when(can_test, |button| {
-                button.on_click(cx.listener(|this, _, _, cx| this.test_code_connection(cx)))
-            });
+        let button = crate::settings_window::ui::button(
+            &self.theme,
+            "settings-code-test",
+            if testing {
+                fl!("settings-code-testing")
+            } else {
+                fl!("settings-code-test")
+            },
+            can_test,
+        )
+        .when(can_test, |button| {
+            button.on_click(cx.listener(|this, _, _, cx| this.test_code_connection(cx)))
+        });
         self.control_card(&fl!("settings-code-server"))
             .child(self.control_note(fl!("settings-code-address-note")))
             .child(field)
@@ -430,6 +426,7 @@ impl SettingsWindow {
                     .child(button)
                     .children(self.render_code_test_result()),
             )
+            .into_element()
     }
 
     /// What the last test found: an icon, what it means, and what the

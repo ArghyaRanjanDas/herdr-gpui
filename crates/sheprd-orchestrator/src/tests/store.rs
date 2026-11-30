@@ -318,3 +318,104 @@ fn a_version_two_database_gains_the_task_columns_and_keeps_its_items() {
     assert_eq!(read.assignee.as_deref(), Some("ada"));
     assert_eq!(read.acceptance.as_deref(), Some("Tests pass"));
 }
+
+#[test]
+fn open_for_read_migrates_legacy_database_before_listing_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = database(&dir);
+    private_file::prepare(&path).unwrap();
+    let legacy = Connection::open(&path).unwrap();
+    legacy.execute_batch(SCHEMA_V0).unwrap();
+    legacy
+        .execute(
+            "INSERT INTO issues (canonical_key, source, provider, host, repository, native_id, \
+             identifier, title, state, labels_json, blocked_by_json) \
+             VALUES ('github:github.com:org/repo#1', 'github:github.com:org/repo', 'github', \
+             'github.com', 'org/repo', '1', '#1', 'Legacy item', 'open', '[]', '[]')",
+            [],
+        )
+        .unwrap();
+    drop(legacy);
+
+    // Pre-migration databases are skipped by open_read_only so callers don't hit missing columns.
+    assert!(Store::open_read_only(&path).unwrap().is_none());
+
+    // open_for_read migrates the legacy database and lists its items cleanly.
+    let store = Store::open_for_read(&path).unwrap();
+    let items = store.items().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "Legacy item");
+    assert_eq!(items[0].assignee, None);
+    assert_eq!(items[0].acceptance, None);
+    drop(store);
+
+    // Once migrated, open_read_only succeeds without taking a write lock.
+    let ro = Store::open_read_only(&path).unwrap().unwrap();
+    assert_eq!(ro.items().unwrap().len(), 1);
+}
+
+#[test]
+fn concurrent_writer_and_read_only_readers_succeed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct SetOnDrop<'a>(&'a AtomicBool);
+    impl Drop for SetOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = database(&dir);
+    let mut store = Store::open(&path).unwrap();
+    let source = github();
+    store
+        .replace_items(
+            &source,
+            &[item(&source, "1", "Initial")],
+            &Checkpoint::default(),
+        )
+        .unwrap();
+    drop(store);
+
+    let done = AtomicBool::new(false);
+    let start = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        let writer_path = path.clone();
+        let done_ref = &done;
+        scope.spawn(move || {
+            let _finish = SetOnDrop(done_ref);
+            let mut writer = Store::open(&writer_path).unwrap();
+            let source = github();
+            for i in 0..30 {
+                let saved = run(&format!("run-{i}"), Owner::Sheprd);
+                writer.save_run(&saved, Some(&session(&saved.id))).unwrap();
+                let items: Vec<Item> = (0..10)
+                    .map(|n| item(&source, &format!("{n}"), &format!("Issue {i}-{n}")))
+                    .collect();
+                writer
+                    .replace_items(&source, &items, &Checkpoint::default())
+                    .unwrap();
+            }
+        });
+        for _ in 0..4 {
+            let reader_path = path.clone();
+            let done_ref = &done;
+            scope.spawn(move || {
+                let mut reads = 0usize;
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while !done_ref.load(Ordering::Acquire) || reads < 15 {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "concurrent reader timed out after {reads} reads"
+                    );
+                    let ro = Store::open_read_only(&reader_path).unwrap().unwrap();
+                    assert!(!ro.items().unwrap().is_empty());
+                    let _ = ro.runs().unwrap();
+                    let _ = ro.sessions().unwrap();
+                    reads += 1;
+                }
+            });
+        }
+    });
+    assert!(start.elapsed() < std::time::Duration::from_secs(30));
+}

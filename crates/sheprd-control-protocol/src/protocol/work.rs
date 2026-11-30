@@ -83,6 +83,8 @@ pub struct NoteInfo {
 /// The caller's workspace's mute.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuteInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     pub host: String,
     pub workspace: String,
     /// The workspace itself is muted.

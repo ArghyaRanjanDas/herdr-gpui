@@ -74,6 +74,7 @@ fn kept_mute_uses_the_callers_scope_and_preserves_the_host_mute(cx: &mut gpui::T
             };
             assert_eq!(mute.muted, muted);
             assert_eq!(mute.workspace, "tools");
+            assert_eq!(mute.backend.as_deref(), Some("herdr-core"));
             assert_eq!(Mutes::of(cx).unwrap().kept(scope.as_str(), Scope::Workspace, &id), muted);
             assert!(!Mutes::of(cx).unwrap().kept("ssh:elsewhere", Scope::Workspace, &id));
         }

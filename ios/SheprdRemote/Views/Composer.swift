@@ -34,6 +34,8 @@ struct Composer: View {
     @State private var takingPhoto = false
     @State private var clipboardHasImage = UIPasteboard.general.hasImages
     @State private var dictation = Dictation()
+    /// Voice mode: talking with the agent, who answers aloud.
+    @State private var talking = false
     /// The draft before dictation began, which dictated words follow.
     @State private var beforeDictation = ""
     @State private var focused = false
@@ -71,6 +73,11 @@ struct Composer: View {
         .photosPicker(isPresented: $choosingPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in if let image { add(image) } }.ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $talking) {
+            TalkScreen(key: key, store: store,
+                       title: model.fleet.chatItems.first { $0.key == key }?.chat.title ?? transcript.agent)
+                .environment(model)
         }
         .onChange(of: picks) { _, chosen in
             picks = []
@@ -184,6 +191,16 @@ struct Composer: View {
             .buttonStyle(.glass).buttonBorderShape(.circle)
             .disabled(readOnly)
             .accessibilityLabel("Dictate")
+            if destination == .chat {
+                Button {
+                    talking = true
+                } label: {
+                    Image(systemName: "waveform").font(.body.bold()).frame(width: 36, height: 36)
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .disabled(readOnly)
+                .accessibilityLabel("Talk with \(transcript.agent)")
+            }
         } else {
             Button {
                 if !stopping {

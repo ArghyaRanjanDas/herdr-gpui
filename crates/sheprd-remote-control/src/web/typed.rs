@@ -89,4 +89,17 @@ impl TypedFrom {
         origin.phone = (origin.device == Device::PhoneApp).then(|| device.0.clone());
         origin
     }
+
+    /// A phone's prompt typed at `origin`: [`Self::authenticated`], and
+    /// spoken when the phone says so, the one part of its `claimed` origin
+    /// only it can know.
+    pub(crate) fn prompt(
+        origin: Origin,
+        claimed: Option<&Origin>,
+        device: &crate::control::DeviceId,
+    ) -> Origin {
+        let mut origin = Self::authenticated(origin, device);
+        origin.spoken = claimed.is_some_and(|claimed| claimed.spoken);
+        origin
+    }
 }

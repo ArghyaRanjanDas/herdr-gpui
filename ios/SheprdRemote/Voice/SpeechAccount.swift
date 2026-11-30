@@ -1,4 +1,5 @@
 import Foundation
+import SheprdVoice
 
 enum SpeechProvider: String, CaseIterable, Codable {
     case elevenlabs, openai, deepgram, openrouter
@@ -47,14 +48,16 @@ struct SpeechAccount: Codable, Equatable {
         try Keychain.write(JSONEncoder().encode(account), account: "speaking-voice", group: nil)
     }
 
-    func speechRequest(_ words: String) throws -> URLRequest {
+    /// `fast` picks the provider's quickest model where it has one, for a
+    /// conversation, where the wait before speech matters most.
+    func speechRequest(_ words: String, fast: Bool = false) throws -> URLRequest {
         guard valid, words.utf8.count <= 8000 else { throw SpeechFailure.invalid }
         let endpoint: String
         let body: [String: String]
         switch provider {
         case .elevenlabs:
             endpoint = "https://api.elevenlabs.io/v1/text-to-speech/\(voice)/stream"
-            body = ["text": words, "model_id": "eleven_multilingual_v2"]
+            body = ["text": words, "model_id": fast ? "eleven_flash_v2_5" : "eleven_multilingual_v2"]
         case .openai, .openrouter:
             endpoint = provider == .openai ? "https://api.openai.com/v1/audio/speech" : "https://openrouter.ai/api/v1/audio/speech"
             body = ["input": words, "model": provider == .openai ? "gpt-4o-mini-tts" : "mistralai/voxtral-mini-tts-2603", "voice": voice, "response_format": "mp3"]
@@ -67,6 +70,19 @@ struct SpeechAccount: Codable, Equatable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         return request
+    }
+
+    /// The name of a built-in voice, for a voice ID that would mean
+    /// nothing to the person. Others are named once their list loads.
+    static func voiceName(_ id: String) -> String? {
+        switch id {
+        case "JBFqnCBsd6RMkjVDRZzb": "George"
+        case "marin", "cedar", "coral", "alloy", "nova", "sage": id.capitalized
+        case "aura-2-thalia-en": "Thalia"
+        case "aura-2-apollo-en": "Apollo"
+        case "en_paul_neutral": "Paul"
+        default: nil
+        }
     }
 
     struct Choice: Decodable, Identifiable {
@@ -92,12 +108,14 @@ struct SpeechAccount: Codable, Equatable {
 }
 
 enum SpeechFailure: LocalizedError {
-    case invalid, playback, response(Int)
+    /// The provider refused, saying why when it did.
+    case invalid, playback, response(Int, String?)
     var errorDescription: String? {
         switch self {
         case .invalid: "Check the voice ID, API key, and text length."
         case .playback: "Speech playback was interrupted."
-        case let .response(status): "The voice provider returned HTTP \(status). Check the account’s key and available credits."
+        case let .response(status, said):
+            "The voice provider returned HTTP \(status)" + (said.map { ": \($0)" } ?? ". Check the account’s key and available credits.")
         }
     }
 }
@@ -115,7 +133,7 @@ final class SpeechHTTP: NSObject, URLSessionTaskDelegate {
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw SpeechFailure.response(status) }
+        guard (200..<300).contains(status) else { throw SpeechFailure.response(status, await ProviderMessage.read(bytes)) }
         guard response.expectedContentLength <= limit else { throw SpeechFailure.invalid }
         var data = Data()
         for try await byte in bytes {

@@ -62,6 +62,7 @@ kinds! {
     Phone => "phone.md",
     PhoneApp => "phone-app.md",
     Remote => "remote.md",
+    Spoken => "spoken.md",
     Terminal => "terminal.md",
     // keep-sorted end
 }

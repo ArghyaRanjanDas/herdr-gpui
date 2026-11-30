@@ -78,7 +78,7 @@ fn the_handle_fixture_is_what_the_relay_opens() {
     assert_eq!(handle.kind, Kind::Activity);
     assert_eq!(
         handle.token,
-        DeviceToken::parse(expected["token"].as_str().unwrap()).unwrap()
+        crate::PushToken::Apns(DeviceToken::parse(expected["token"].as_str().unwrap()).unwrap())
     );
     let credential = issuer().check(handle.credential.expose_secret()).unwrap();
     assert_eq!(credential.environment, Host::Sandbox);

@@ -315,7 +315,7 @@ impl SheprdWindow {
         };
         let work = cx
             .background_executor()
-            .spawn(async move { saved::restore(&open_cache(&path)?, &key) });
+            .spawn(async move { saved::restore(&open_cache_read_only(&path)?, &key) });
         self.security.restoring = Some(cx.spawn(async move |this, cx| {
             let restored = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -370,6 +370,13 @@ impl SheprdWindow {
         }
         cx.notify();
     }
+}
+
+fn open_cache_read_only(path: &std::path::Path) -> Option<crate::cache::Cache> {
+    crate::cache::Cache::open_read_only(path)
+        .inspect_err(|error| tracing::debug!(%error, "Cannot read the cache"))
+        .ok()
+        .flatten()
 }
 
 fn open_cache(path: &std::path::Path) -> Option<crate::cache::Cache> {

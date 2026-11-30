@@ -321,11 +321,7 @@ impl SettingsWindow {
             )
         };
         // Each machine's controls share their names, so each has its own scope.
-        div()
-            .id(id("page"))
-            .flex()
-            .flex_col()
-            .child(ui::section(&self.theme, name.as_str(), None))
+        let card = ui::card(&self.theme)
             .child(
                 ui::row(&self.theme, id("state"), state)
                     .description(fl!("settings-machines-disk", size = size.clone()))
@@ -353,13 +349,26 @@ impl SettingsWindow {
                     fl!("settings-machines-display"),
                 )
                 .description(fl!("settings-machines-display-description"))
+                .stacked()
                 .control(display)
                 .into_div(),
             )
-            .when(later, |page| {
-                page.child(self.control_note(fl!("settings-machines-applies-later")))
+            .when(later, |card| {
+                card.child(
+                    div()
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(rgb(self.theme.active))
+                        .child(self.control_note(fl!("settings-machines-applies-later"))),
+                )
             })
-            .child(self.machine_delete(listing, &status, cx))
+            .child(self.machine_delete(listing, &status, cx));
+        div()
+            .id(id("page"))
+            .flex()
+            .flex_col()
+            .child(ui::section(&self.theme, name.as_str(), None))
+            .child(card)
     }
 
     fn machine_actions(&self, listing: &Listing, status: &Status, cx: &Context<Self>) -> Div {
@@ -451,6 +460,7 @@ impl SettingsWindow {
                 fl!("settings-machines-delete"),
             )
             .description(question)
+            .last()
             .control(
                 div()
                     .flex()
@@ -490,6 +500,7 @@ impl SettingsWindow {
             fl!("settings-machines-delete"),
         )
         .description(fl!("settings-machines-delete-description", size = size))
+        .last()
         .control(
             ui::button(
                 &self.theme,

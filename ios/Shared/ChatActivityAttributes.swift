@@ -53,6 +53,14 @@ struct ChatActivityAttributes: ActivityAttributes {
     /// computer's key opens may be the test this phone started on itself
     /// (`SelfTestActivity`), which only its own key opens.
     func opened(_ state: ContentState) -> SealedChatActivity.Opened? {
+        guard let opened = unanswered(state) else { return nil }
+        guard opened.state.phase == .question, let store = LiveActivityStyleSetting.store else { return opened }
+        return opened.applying(AnsweredQuestions.load(from: store, now: .now))
+    }
+
+    /// What the computer last sent, before the answers this phone sent
+    /// from the lock screen (`AnsweredQuestions`).
+    private func unanswered(_ state: ContentState) -> SealedChatActivity.Opened? {
         if case let .sharedCard(card) = content {
             guard PushRelaySetting.isOn, let group = Self.sharedGroup, card.belongs(to: group),
                   case let .sharedState(snapshot) = state else { return nil }

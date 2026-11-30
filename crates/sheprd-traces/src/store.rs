@@ -8,7 +8,9 @@ use crate::{
     model::{Activity, Event, EventKind, Session, Visibility},
     parse::{Meta, Parser},
 };
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
+};
 use sheprd_client::herdr::AgentKind;
 use std::{path::Path, time::Duration};
 
@@ -84,6 +86,12 @@ CREATE TABLE IF NOT EXISTS file_cursors (
 );
 ";
 
+/// Covering indexes for daily activity, overlap peaks, and per-session recounts.
+const PERF_INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS events_at_kind_session ON events(at, kind, session_id);
+CREATE INDEX IF NOT EXISTS events_session_kind ON events(session_id, kind);
+";
+
 const COLUMNS: &str = "s.session_id, s.host_id, h.label, s.agent, s.native_id, s.user, s.title, \
      s.model, s.cwd, s.branch, s.agent_version, s.started_at, s.updated_at, s.messages, \
      s.user_messages, s.tool_calls, s.errors, s.tokens_in, s.tokens_out, s.visibility";
@@ -105,6 +113,30 @@ pub struct Store {
     pub(crate) connection: Connection,
 }
 
+fn configure_connection(connection: &Connection, read_only: bool) -> Result<()> {
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.pragma_update(None, "temp_store", "MEMORY")?;
+    if read_only {
+        connection.pragma_update(None, "query_only", true)?;
+        connection.pragma_update(None, "cache_size", -4000)?;
+    } else {
+        connection.pragma_update(None, "foreign_keys", true)?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "cache_size", -8000)?;
+    }
+    Ok(())
+}
+
+fn has_perf_indexes(connection: &Connection) -> Result<bool> {
+    let count: i64 = connection.query_row(
+        "SELECT count(*) FROM sqlite_master
+         WHERE type = 'index' AND name IN ('events_at_kind_session', 'events_session_kind')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(count == 2)
+}
+
 impl Store {
     /// Opens `path`, creating the private directory and file when missing,
     /// and migrates it to [`SCHEMA_VERSION`].
@@ -113,14 +145,63 @@ impl Store {
         Self::with(Connection::open(path)?)
     }
 
+    /// Opens an existing, migrated index for reads without taking a write lock
+    /// or creating the file. Returns `Ok(None)` when the index does not yet
+    /// exist or has not yet been migrated to [`SCHEMA_VERSION`].
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::CannotOpen =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        configure_connection(&connection, true)?;
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found > SCHEMA_VERSION {
+            return Err(Error::NewerSchema {
+                found,
+                known: SCHEMA_VERSION,
+            });
+        }
+        if found < SCHEMA_VERSION {
+            return Ok(None);
+        }
+        Ok(Some(Self { connection }))
+    }
+
+    /// Opens `path` read-only when already initialized at [`SCHEMA_VERSION`],
+    /// falling back to [`Self::open`] to create or migrate it on first run.
+    pub fn open_for_read(path: &Path) -> Result<Self> {
+        if let Some(store) = Self::open_read_only(path)? {
+            return Ok(store);
+        }
+        Self::open(path)
+    }
+
     #[cfg(test)]
     pub(crate) fn in_memory() -> Result<Self> {
         Self::with(Connection::open_in_memory()?)
     }
 
     fn with(mut connection: Connection) -> Result<Self> {
-        connection.busy_timeout(BUSY_TIMEOUT)?;
-        connection.pragma_update(None, "foreign_keys", true)?;
+        configure_connection(&connection, false)?;
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found > SCHEMA_VERSION {
+            return Err(Error::NewerSchema {
+                found,
+                known: SCHEMA_VERSION,
+            });
+        }
+        if found == SCHEMA_VERSION && has_perf_indexes(&connection)? {
+            return Ok(Self { connection });
+        }
         connection.pragma_update(None, "journal_mode", "wal")?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -139,37 +220,51 @@ impl Store {
         if found < 3 {
             crate::sync::tags::migrate(&transaction)?;
         }
-        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.execute_batch(PERF_INDEXES)?;
+        if found < SCHEMA_VERSION {
+            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         transaction.commit()?;
         Ok(Self { connection })
     }
 
     /// Records `host` as seen at `now` (Unix milliseconds).
     pub(crate) fn host(&self, host: &Host, kind: &str, now: i64) -> Result<()> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT INTO hosts (host_id, label, os, kind, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(host_id) DO UPDATE SET label = ?2, os = ?3, kind = ?4, last_seen_at = ?5",
-            params![host.id, host.label, host.os, kind, now],
         )?;
+        statement.execute(params![host.id, host.label, host.os, kind, now])?;
         Ok(())
     }
 
+    /// Lightweight check of `(ident, offset)` without decoding the parser state.
+    pub(crate) fn cursor_head(&self, host_id: &str, path: &str) -> Result<Option<(String, u64)>> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT ident, offset FROM file_cursors WHERE host_id = ?1 AND path = ?2",
+        )?;
+        let row = statement
+            .query_row(params![host_id, path], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .optional()?;
+        Ok(row.map(|(ident, offset)| (ident, u64::try_from(offset).unwrap_or_default())))
+    }
+
     pub(crate) fn cursor(&self, host_id: &str, path: &str) -> Result<Option<Cursor>> {
-        let row = self
-            .connection
-            .query_row(
-                "SELECT session_id, ident, offset, parser FROM file_cursors
-                 WHERE host_id = ?1 AND path = ?2",
-                params![host_id, path],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
-                },
-            )
+        let mut statement = self.connection.prepare_cached(
+            "SELECT session_id, ident, offset, parser FROM file_cursors
+             WHERE host_id = ?1 AND path = ?2",
+        )?;
+        let row = statement
+            .query_row(params![host_id, path], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
             .optional()?;
         row.map(|(session_id, ident, offset, parser)| {
             Ok(Cursor {
@@ -412,17 +507,29 @@ fn upsert_session(transaction: &Transaction<'_>, update: &Update<'_>) -> Result<
 }
 
 pub(crate) fn recount(transaction: &Transaction<'_>, session_id: &str) -> Result<()> {
-    transaction.execute(
-        "UPDATE sessions SET
-            messages = (SELECT count(*) FROM events
-                WHERE session_id = ?1 AND kind IN ('user', 'agent')),
-            user_messages = (SELECT count(*) FROM events WHERE session_id = ?1 AND kind = 'user'),
-            tool_calls = (SELECT count(*) FROM events
-                WHERE session_id = ?1 AND kind = 'tool_call'),
-            errors = (SELECT count(*) FROM events WHERE session_id = ?1 AND kind = 'error')
-         WHERE session_id = ?1",
-        [session_id],
+    let mut statement = transaction.prepare_cached(
+        "SELECT
+            coalesce(sum(CASE WHEN kind IN ('user', 'agent') THEN 1 ELSE 0 END), 0),
+            coalesce(sum(CASE WHEN kind = 'user' THEN 1 ELSE 0 END), 0),
+            coalesce(sum(CASE WHEN kind = 'tool_call' THEN 1 ELSE 0 END), 0),
+            coalesce(sum(CASE WHEN kind = 'error' THEN 1 ELSE 0 END), 0)
+         FROM events WHERE session_id = ?1",
     )?;
+    let (messages, user_messages, tool_calls, errors): (i64, i64, i64, i64) = statement
+        .query_row([session_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+    let mut update = transaction.prepare_cached(
+        "UPDATE sessions SET messages = ?2, user_messages = ?3, tool_calls = ?4, errors = ?5
+         WHERE session_id = ?1",
+    )?;
+    update.execute(params![
+        session_id,
+        messages,
+        user_messages,
+        tool_calls,
+        errors
+    ])?;
     Ok(())
 }
 

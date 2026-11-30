@@ -546,50 +546,106 @@ impl SheprdWindow {
         let Some(starting) = self.chats.starting.take() else {
             return;
         };
-        let typed = result
+        let created = result
             .map_err(|error| super::Error::from(Error::Request(error)).into())
             .and_then(|response| {
-                crate::worktree_scripts::created_tab(&response).map_err(|error| match error {
-                    crate::Error::WorktreeScripts(crate::worktree_scripts::Error::Response) => {
-                        super::Error::from(Error::Response).into()
-                    }
-                    error => error,
-                })
-            })
-            .and_then(|(tab, pane)| {
-                let line = if starting.remote {
-                    remote_command_line(starting.agent)
-                } else {
-                    command_line(
-                        starting.agent,
-                        self.chats.program_choice,
-                        starting.brief.as_ref(),
-                    )
-                };
-                self.type_script_line(&starting.boot, &pane, &line)?;
-                tracing::info!(
-                    agent = %starting.agent,
-                    %pane,
-                    remote = starting.remote,
-                    "Typed a new chat's line into its tab"
-                );
-                Ok(tab)
+                let terminal = crate::worktree_scripts::created_tab_terminal(&response);
+                crate::worktree_scripts::created_tab(&response)
+                    .map(|(tab, pane)| (tab, pane, terminal))
+                    .map_err(|error| match error {
+                        crate::Error::WorktreeScripts(crate::worktree_scripts::Error::Response) => {
+                            super::Error::from(Error::Response).into()
+                        }
+                        error => error,
+                    })
             });
-        match typed {
-            Ok(tab) => {
-                if starting.focus {
-                    self.navigate_endpoint(&starting.endpoint_id, NavigationTarget::Tab(&tab), cx);
-                }
-                cx.notify();
-            }
+        let (tab, pane, terminal_id) = match created {
+            Ok(created) => created,
             Err(error) => {
                 discard_brief(Some(starting), cx);
                 self.show_flash(
                     Flash::warning(fl!("chat-start-failed", error = error.localize())),
                     cx,
                 );
+                return;
             }
+        };
+        let line = if starting.remote {
+            remote_command_line(starting.agent)
+        } else {
+            command_line(
+                starting.agent,
+                self.chats.program_choice,
+                starting.brief.as_ref(),
+            )
+        };
+        if starting.focus {
+            match self.type_script_line(&starting.boot, &pane, &line) {
+                Ok(()) => {
+                    tracing::info!(
+                        agent = %starting.agent,
+                        %pane,
+                        remote = starting.remote,
+                        "Typed a new chat's line into its tab"
+                    );
+                    self.navigate_endpoint(&starting.endpoint_id, NavigationTarget::Tab(&tab), cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    discard_brief(Some(starting), cx);
+                    self.show_flash(
+                        Flash::warning(fl!("chat-start-failed", error = error.localize())),
+                        cx,
+                    );
+                }
+            }
+            return;
         }
+        // Background tabs (`focus: false`, e.g. `sheprd chat new`) are not
+        // viewed by this client, so Herdr drops `ClientShellPaneInput` for
+        // them. Deliver the launch line through Herdr's public API instead
+        // without stealing focus.
+        let send = self.send_background_script_line(
+            &starting.boot,
+            &pane,
+            terminal_id.as_deref(),
+            &line,
+            cx,
+        );
+        let agent = starting.agent;
+        let remote = starting.remote;
+        cx.spawn(async move |this, cx| match send.await {
+            Ok(()) => {
+                tracing::info!(
+                    %agent,
+                    %pane,
+                    remote,
+                    "Typed a new chat's line into its background tab"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %agent,
+                    %pane,
+                    remote,
+                    %error,
+                    "Failed to type a new chat's line into its background tab"
+                );
+                let _ = this.update(cx, |this, cx| {
+                    this.show_flash(
+                        Flash::warning(fl!("chat-start-failed", error = error.localize())),
+                        cx,
+                    );
+                });
+                if let Some(brief) = starting.brief {
+                    cx.background_executor()
+                        .spawn(async move { brief.discard() })
+                        .detach();
+                }
+            }
+        })
+        .detach();
+        cx.notify();
     }
 }
 

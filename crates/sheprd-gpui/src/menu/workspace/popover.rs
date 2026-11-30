@@ -233,6 +233,7 @@ impl SheprdWindow {
     pub(in crate::menu) fn render_workspace_popover(
         &self,
         pr_width: Pixels,
+        compact_details: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -240,34 +241,48 @@ impl SheprdWindow {
         let items = self.workspace_items();
         let mut panel = div().flex().flex_col();
         if let Some(target) = &self.menu.target {
-            let names = div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .debug_selector(|| "workspace-menu-name".into())
-                        // Long names wrap: the header is the one place the
-                        // full name shows when the sidebar row cuts it off.
-                        .whitespace_normal()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(crate::sidebar::label_text(&target.label)),
-                )
+            let names = div().flex_1().min_w_0().child(
+                div()
+                    .debug_selector(|| "workspace-menu-name".into())
+                    // Long names wrap: the header is the one place the
+                    // full name shows when the sidebar row cuts it off.
+                    .whitespace_normal()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::sidebar::label_text(&target.label)),
+            );
+            // In a short window keep the PR card visible below the action tiles.
+            let details = div()
+                .flex()
+                .when(compact_details, |row| {
+                    row.flex_row().items_center().gap(px(8.))
+                })
+                .when(!compact_details, |column| column.flex_col())
+                .text_color(rgb(theme.muted))
+                .text_size(px(font.size * 0.9))
                 .when_some(
-                    target
-                        .branch
-                        .as_deref()
-                        .filter(|branch| !branch.trim().is_empty()),
-                    |names, branch| {
-                        names.child(
+                    target.branch.as_deref().filter(|b| !b.trim().is_empty()),
+                    |row, branch| {
+                        row.child(
                             div()
                                 .debug_selector(|| "workspace-menu-branch".into())
+                                .min_w_0()
                                 .truncate()
-                                .text_color(rgb(theme.muted))
-                                .text_size(px(font.size * 0.9))
                                 .child(crate::sidebar::label_text(branch)),
                         )
                     },
+                )
+                .when_some(
+                    self.workspace_backend(self.selected_endpoint, target.keeper, &target.id, cx),
+                    |row, backend| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "workspace-menu-backend".into())
+                                .flex_none()
+                                .child(fl!("worktree-popover-backend", backend = backend.label())),
+                        )
+                    },
                 );
+            let names = names.child(details);
             panel = panel.child(
                 div()
                     .debug_selector(|| "workspace-menu-header".into())

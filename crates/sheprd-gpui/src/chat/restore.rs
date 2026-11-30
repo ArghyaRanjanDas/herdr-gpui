@@ -90,6 +90,9 @@ impl Outcome {
 pub(crate) struct Restore {
     /// Where the next pass reads on from.
     cursor: Option<EndpointId>,
+    #[cfg(test)]
+    pub(in crate::chat) job: Option<mpsc::Receiver<Outcome>>,
+    #[cfg(not(test))]
     job: Option<mpsc::Receiver<Outcome>>,
     next_check: Option<Instant>,
     /// When the restore pass may run again for [`Self::passes`]' scope.
@@ -100,6 +103,9 @@ pub(crate) struct Restore {
     stamped: HashSet<EndpointId>,
     stamped_scope: Option<Scope>,
     /// Lines typed whose chat has not shown yet; their records stay claimed.
+    #[cfg(test)]
+    pub(in crate::chat) typed: Vec<Typed>,
+    #[cfg(not(test))]
     typed: Vec<Typed>,
     watched: Watched,
 }
@@ -206,7 +212,12 @@ impl SheprdWindow {
     /// continues the chats it claimed, settles the lines it typed, and in
     /// between stamps and watches live chats. With chats off it only gives
     /// back what it holds.
-    pub(super) fn poll_chat_restore(&mut self, enabled: bool, route: Option<&Route>) {
+    pub(super) fn poll_chat_restore(
+        &mut self,
+        enabled: bool,
+        route: Option<&Route>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let restore = &self.chats.restore;
         if !enabled && restore.job.is_none() && restore.typed.is_empty() {
             return;
@@ -215,7 +226,7 @@ impl SheprdWindow {
             return;
         };
         let now = Instant::now();
-        self.finish_chat_restore(&dir, enabled, now);
+        self.finish_chat_restore(&dir, enabled, now, cx);
         let target = enabled.then(|| self.chat_restore_target(route)).flatten();
         self.settle_typed_chats(&dir, target.as_ref().map(|target| &target.scope), now);
         let restore = &mut self.chats.restore;
@@ -301,7 +312,12 @@ impl SheprdWindow {
     /// Settles the typed lines against `current`, the scope the window
     /// shows (none while it cannot continue chats): removes the records of
     /// chats that showed, and gives back the rest that cannot.
-    fn settle_typed_chats(&mut self, dir: &Path, current: Option<&Scope>, now: Instant) {
+    pub(in crate::chat) fn settle_typed_chats(
+        &mut self,
+        dir: &Path,
+        current: Option<&Scope>,
+        now: Instant,
+    ) {
         if self.chats.restore.typed.is_empty() {
             return;
         }
@@ -389,7 +405,13 @@ impl SheprdWindow {
     /// into each claimed pane that is still as the pass found it, while
     /// chats are on and the claim is fresh, holding its record claimed until
     /// the chat shows; any other claim is given back.
-    fn finish_chat_restore(&mut self, dir: &Path, enabled: bool, now: Instant) {
+    pub(in crate::chat) fn finish_chat_restore(
+        &mut self,
+        dir: &Path,
+        enabled: bool,
+        now: Instant,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(job) = &self.chats.restore.job else {
             return;
         };
@@ -418,7 +440,7 @@ impl SheprdWindow {
                 let fresh = enabled && now.saturating_duration_since(at) <= plan::CLAIM_FRESH;
                 let mut returned = Vec::new();
                 for (record, line) in claimed {
-                    if fresh && self.continue_restored_chat(&scope, &record, &line) {
+                    if fresh && self.continue_restored_chat(&scope, &record, &line, dir, now, cx) {
                         tracing::info!(
                             pane = %record.pane,
                             agent = %record.agent,
@@ -452,7 +474,17 @@ impl SheprdWindow {
 
     /// Types `line` into the record's pane when the window still shows the
     /// boot and connection the pass ran for and the pane is still free.
-    fn continue_restored_chat(&self, scope: &Scope, record: &restore::Record, line: &str) -> bool {
+    /// Background panes are sent through Herdr's public API so Herdr's
+    /// view-gated `ClientShellPaneInput` does not drop them.
+    fn continue_restored_chat(
+        &self,
+        scope: &Scope,
+        record: &restore::Record,
+        line: &str,
+        dir: &Path,
+        since: Instant,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         let Some(snapshot) = self
             .live
             .snapshot
@@ -467,10 +499,51 @@ impl SheprdWindow {
             .is_some_and(|endpoint| endpoint.generation == scope.connection)
             && self.selection_epoch == scope.selection
             && snapshot.boot_id == scope.boot;
-        current
-            && free(&panes(snapshot), &record.pane)
-            && self
+        if !(current && free(&panes(snapshot), &record.pane)) {
+            return false;
+        }
+        if self.pane_viewed(&record.pane) {
+            return self
                 .type_script_line(&scope.boot, &record.pane, line)
-                .is_ok()
+                .is_ok();
+        }
+        let send = self.send_background_script_line(&scope.boot, &record.pane, None, line, cx);
+        let dir = dir.to_owned();
+        let endpoint = record.endpoint.clone();
+        let pane = record.pane.clone();
+        let attempt_scope = scope.clone();
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = send.await {
+                tracing::debug!(
+                    %pane,
+                    %error,
+                    "Failed to continue a restored chat in its background pane"
+                );
+                // Only remove and release this exact attempt if it is still
+                // owned here; `settle_typed_chats` or `Drop` may already have
+                // returned the claim, after which another window may hold it.
+                let owned = this
+                    .update(cx, |this, _| {
+                        let before = this.chats.restore.typed.len();
+                        this.chats.restore.typed.retain(|typed| {
+                            !(typed.endpoint == endpoint
+                                && typed.pane == pane
+                                && typed.scope == attempt_scope
+                                && typed.since == since)
+                        });
+                        this.chats.restore.typed.len() != before
+                    })
+                    .unwrap_or(false);
+                if owned {
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = restore::unclaim(&dir, &endpoint);
+                        })
+                        .detach();
+                }
+            }
+        })
+        .detach();
+        true
     }
 }
