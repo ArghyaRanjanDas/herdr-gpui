@@ -9,7 +9,15 @@ use sheprd_vcs::git::Identity;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+/// Maximum age of persisted checkout metadata loaded at startup or retained on write.
+const CHECKOUT_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Entries older than this still seed frame 1, but refresh their `saved_at` on the next probe.
+const CHECKOUT_REFRESH_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Hard cap on persisted checkout entries so startup work stays bounded.
+const MAX_CACHED_CHECKOUTS: usize = 1_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct CachedIdentity {
@@ -66,16 +74,23 @@ impl CachedCheckout {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PersistedCheckout {
+    pub(super) checkout: CachedCheckout,
+    pub(super) fresh: bool,
+}
+
 pub(super) struct SeededCheckouts {
     pub(super) known: HashMap<String, Option<Identity>>,
     pub(super) upstream: HashMap<String, (usize, usize)>,
+    pub(super) persisted: HashMap<String, PersistedCheckout>,
 }
 
 /// Kept-workspace checkout metadata loaded from `cache.sqlite3` before GPUI starts.
 #[derive(Clone, Default)]
 pub(crate) struct CachedCheckouts {
     path: Option<PathBuf>,
-    entries: HashMap<String, CachedCheckout>,
+    entries: HashMap<String, PersistedCheckout>,
 }
 
 impl gpui::Global for CachedCheckouts {}
@@ -89,19 +104,34 @@ impl CachedCheckouts {
     }
 
     pub(crate) fn load_from(path: PathBuf) -> Self {
+        let refresh_cutoff = chrono::Utc::now()
+            - chrono::Duration::from_std(CHECKOUT_REFRESH_AGE).unwrap_or(chrono::Duration::MAX);
         let entries = Cache::open_read_only(&path)
             .inspect_err(|error| tracing::debug!(%error, "Cannot read checkout cache"))
             .ok()
             .flatten()
             .and_then(|cache| {
                 cache
-                    .get_all::<CachedCheckout>(Kind::Checkout)
+                    .get_recent::<CachedCheckout>(
+                        Kind::Checkout,
+                        CHECKOUT_TTL,
+                        MAX_CACHED_CHECKOUTS,
+                    )
                     .inspect_err(|error| tracing::debug!(%error, "Cannot load cached checkouts"))
                     .ok()
             })
             .map(|rows| {
                 rows.into_iter()
-                    .map(|(key, entry)| (key, entry.value))
+                    .map(|(key, entry)| {
+                        let fresh = entry.saved_at >= refresh_cutoff;
+                        (
+                            key,
+                            PersistedCheckout {
+                                checkout: entry.value,
+                                fresh,
+                            },
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -123,16 +153,22 @@ impl CachedCheckouts {
         let prefix = format!("{target:?}\n");
         let mut known = HashMap::new();
         let mut upstream = HashMap::new();
-        for (key, value) in &self.entries {
+        let mut persisted = HashMap::new();
+        for (key, entry) in &self.entries {
             if let Some(cwd) = key.strip_prefix(&prefix) {
-                let (identity, counts) = value.clone().into_parts();
+                let (identity, counts) = entry.checkout.clone().into_parts();
                 known.insert(cwd.to_owned(), identity);
                 if let Some(counts) = counts {
                     upstream.insert(cwd.to_owned(), counts);
                 }
+                persisted.insert(cwd.to_owned(), entry.clone());
             }
         }
-        SeededCheckouts { known, upstream }
+        SeededCheckouts {
+            known,
+            upstream,
+            persisted,
+        }
     }
 }
 
@@ -140,29 +176,42 @@ pub(super) fn key(target: &ConnectTarget, cwd: &str) -> String {
     format!("{target:?}\n{cwd}")
 }
 
-/// Writes updated checkout entries to `cache.sqlite3` in one transaction.
-pub(super) fn save_batch(
+/// Persists updated checkout entries, prunes closed checkouts, and enforces
+/// retention bounds in `cache.sqlite3` in one transaction. Returns whether
+/// the write succeeded so callers can retry failed saves.
+pub(super) fn sync_batch(
     path: &Path,
     target: &ConnectTarget,
     updates: &[(String, CachedCheckout)],
-) {
-    if updates.is_empty() {
-        return;
+    remove: &[String],
+) -> bool {
+    if updates.is_empty() && remove.is_empty() {
+        return true;
     }
     let Ok(mut cache) = Cache::open_at(path)
         .inspect_err(|error| tracing::debug!(%error, "Cannot open checkout cache for writing"))
     else {
-        return;
+        return false;
     };
-    let keyed: Vec<(String, &CachedCheckout)> = updates
+    let keyed_updates: Vec<(String, &CachedCheckout)> = updates
         .iter()
         .map(|(cwd, value)| (key(target, cwd), value))
         .collect();
-    let refs: Vec<(&str, &CachedCheckout)> = keyed
+    let update_refs: Vec<(&str, &CachedCheckout)> = keyed_updates
         .iter()
         .map(|(key, value)| (key.as_str(), *value))
         .collect();
-    if let Err(error) = cache.put_many(Kind::Checkout, &refs) {
+    let keyed_remove: Vec<String> = remove.iter().map(|cwd| key(target, cwd)).collect();
+    let remove_refs: Vec<&str> = keyed_remove.iter().map(String::as_str).collect();
+    if let Err(error) = cache.sync_kind(
+        Kind::Checkout,
+        &update_refs,
+        &remove_refs,
+        CHECKOUT_TTL,
+        MAX_CACHED_CHECKOUTS,
+    ) {
         tracing::debug!(%error, "Cannot persist cached checkouts");
+        return false;
     }
+    true
 }

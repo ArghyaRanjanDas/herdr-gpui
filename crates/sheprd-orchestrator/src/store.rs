@@ -168,16 +168,43 @@ impl Store {
     }
 
     /// Opens an existing database for reads without taking a write lock or
-    /// running migrations.
-    pub fn open_read_only(path: &Path) -> Result<Self> {
+    /// running migrations. Returns `Ok(None)` when the database does not exist
+    /// or has an older schema that still needs migration.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = Connection::open_with_flags(path, flags)?;
+        let connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::CannotOpen =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
         configure_connection(&connection, true)?;
         let found = user_version(&connection)?;
-        Ok(Self {
+        let current = found > SCHEMA_VERSION
+            || (found == SCHEMA_VERSION && has_column(&connection, "herdr_sessions", "terminal")?);
+        if !current {
+            return Ok(None);
+        }
+        Ok(Some(Self {
             connection,
             access: Access::ReadOnly { found },
-        })
+        }))
+    }
+
+    /// Opens an existing database for reads without taking a write lock when
+    /// its schema is already current, falling back to [`Self::open`] so older
+    /// databases are migrated before reading.
+    pub fn open_for_read(path: &Path) -> Result<Self> {
+        if let Some(store) = Self::open_read_only(path)? {
+            return Ok(store);
+        }
+        Self::open(path)
     }
 
     /// Copies agent-launcher's database at `legacy` to `path`, where none is

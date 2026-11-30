@@ -1,8 +1,13 @@
 use super::*;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct SetOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 #[test]
 fn writer_thread_and_multiple_read_only_readers_run_concurrently() {
@@ -21,14 +26,15 @@ fn writer_thread_and_multiple_read_only_readers_run_concurrently() {
     assert_eq!(ro.sessions(None, 10).unwrap().len(), 1);
     drop(ro);
 
-    let done = Arc::new(AtomicBool::new(false));
+    let done = AtomicBool::new(false);
     let start = std::time::Instant::now();
     std::thread::scope(|scope| {
         let writer_db = db_path.clone();
         let writer_home = home.path().to_path_buf();
         let writer_file = file.clone();
-        let writer_done = done.clone();
+        let done_ref = &done;
         scope.spawn(move || {
+            let _finish = SetOnDrop(done_ref);
             let mut store = Store::open(&writer_db).unwrap();
             let h = host();
             let r = roots(&writer_home);
@@ -42,16 +48,20 @@ fn writer_thread_and_multiple_read_only_readers_run_concurrently() {
                 append(&writer_file, &line);
                 index(&mut store, &h, &r, &red, NOW + i as i64 * 1000).unwrap();
             }
-            writer_done.store(true, Ordering::Release);
         });
 
         for _ in 0..6 {
             let reader_db = db_path.clone();
-            let reader_done = done.clone();
+            let done_ref = &done;
             scope.spawn(move || {
                 let mut cache = crate::OverlapCache::default();
                 let mut reads = 0usize;
-                while !reader_done.load(Ordering::Acquire) || reads < 15 {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while !done_ref.load(Ordering::Acquire) || reads < 15 {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "concurrent trace reader timed out after {reads} reads"
+                    );
                     let store = Store::open_for_read(&reader_db).unwrap();
                     let sessions = store.sessions(None, 50).unwrap();
                     assert!(!sessions.is_empty());

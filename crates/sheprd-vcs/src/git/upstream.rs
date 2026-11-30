@@ -34,10 +34,10 @@ pub fn read(
     Ok(parsed.filter(|_| counts.next().is_none()))
 }
 
-/// Resolves the common fast cases without spawning `git`: detached HEAD,
-/// branch with no upstream in `.git/config`, or HEAD matching its upstream OID.
-/// Returns `None` when `git rev-list` is needed (e.g. diverged commits or
-/// complex config includes).
+/// Resolves the common fast cases without spawning `git`: non-Git folders,
+/// detached HEAD, or a branch whose local `.git/config` upstream resolves to
+/// the same OID as HEAD. Returns `None` when `git rev-list` is needed (e.g.
+/// diverged commits, missing/global upstream config, or complex config syntax).
 fn fast_read(dir: &str) -> Option<Option<(usize, usize)>> {
     if std::env::var_os("GIT_CONFIG_GLOBAL").is_some()
         || std::env::var_os("GIT_CONFIG_PARAMETERS").is_some()
@@ -57,9 +57,7 @@ fn fast_read(dir: &str) -> Option<Option<(usize, usize)>> {
     if lower.contains("[include") || lower.contains("worktreeconfig") {
         return None;
     }
-    let Some((remote, merge)) = branch_upstream(&config, branch) else {
-        return Some(None);
-    };
+    let (remote, merge) = branch_upstream(&config, branch)?;
     let upstream_ref = if remote == "." {
         merge
     } else {
@@ -71,8 +69,98 @@ fn fast_read(dir: &str) -> Option<Option<(usize, usize)>> {
     (head_oid == upstream_oid).then_some(Some((0, 0)))
 }
 
+enum Section<'a> {
+    Branch(&'a str),
+    Other,
+    Unsupported,
+}
+
+fn parse_section_header(line: &str) -> Section<'_> {
+    let Some(rest) = line.strip_prefix('[') else {
+        return Section::Unsupported;
+    };
+    let name_len = rest
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        .count();
+    if name_len == 0 {
+        return Section::Unsupported;
+    }
+    let (name, rest) = rest.split_at(name_len);
+    if name.eq_ignore_ascii_case("include") || name.eq_ignore_ascii_case("includeif") {
+        return Section::Unsupported;
+    }
+    if let Some(after) = rest.strip_prefix(']') {
+        return if is_empty_or_comment(after) {
+            Section::Other
+        } else {
+            Section::Unsupported
+        };
+    }
+    if rest.starts_with('.') {
+        return if name.eq_ignore_ascii_case("branch") {
+            Section::Unsupported
+        } else {
+            Section::Other
+        };
+    }
+    let trimmed = rest.trim_start_matches([' ', '\t']);
+    if trimmed.len() == rest.len() {
+        return Section::Unsupported;
+    }
+    let Some(after_open) = trimmed.strip_prefix('"') else {
+        return Section::Unsupported;
+    };
+    let Some(close) = after_open.find('"') else {
+        return Section::Unsupported;
+    };
+    let subsection = &after_open[..close];
+    if subsection.contains('\\') {
+        return Section::Unsupported;
+    }
+    let Some(after_bracket) = after_open[close + 1..].strip_prefix(']') else {
+        return Section::Unsupported;
+    };
+    if !is_empty_or_comment(after_bracket) {
+        return Section::Unsupported;
+    }
+    if name.eq_ignore_ascii_case("branch") {
+        Section::Branch(subsection)
+    } else {
+        Section::Other
+    }
+}
+
+fn is_empty_or_comment(tail: &str) -> bool {
+    let tail = tail.trim_start();
+    tail.is_empty() || tail.starts_with('#') || tail.starts_with(';')
+}
+
+fn parse_config_value(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.contains('\\') {
+        return None;
+    }
+    if let Some(after_open) = trimmed.strip_prefix('"') {
+        let close = after_open.find('"')?;
+        let value = &after_open[..close];
+        if !is_empty_or_comment(&after_open[close + 1..]) {
+            return None;
+        }
+        return Some(value);
+    }
+    let without_comment = trimmed
+        .split(['#', ';'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim_end();
+    if without_comment.contains('"') {
+        return None;
+    }
+    Some(without_comment)
+}
+
 fn branch_upstream(config: &str, branch: &str) -> Option<(String, String)> {
-    let target_header = format!("[branch \"{branch}\"]");
     let mut in_section = false;
     let mut remote = None;
     let mut merge = None;
@@ -82,17 +170,22 @@ fn branch_upstream(config: &str, branch: &str) -> Option<(String, String)> {
             continue;
         }
         if line.starts_with('[') {
-            in_section = line == target_header;
+            match parse_section_header(line) {
+                Section::Branch(name) => in_section = name == branch,
+                Section::Other => in_section = false,
+                Section::Unsupported => return None,
+            }
             continue;
         }
         if !in_section {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        if line.ends_with('\\') {
+            return None;
+        }
+        let (key, raw_value) = line.split_once('=')?;
         let key = key.trim();
-        let value = value.trim().trim_matches('"');
+        let value = parse_config_value(raw_value)?;
         if key.eq_ignore_ascii_case("remote") {
             remote = Some(value.to_owned());
         } else if key.eq_ignore_ascii_case("merge") {

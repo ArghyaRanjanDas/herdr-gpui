@@ -169,6 +169,37 @@ impl Cache {
         Ok(entries)
     }
 
+    /// Up to `limit` most recent decodable entries of `kind` no older than `max_age`.
+    pub fn get_recent<T: DeserializeOwned>(
+        &self,
+        kind: Kind,
+        max_age: Duration,
+        limit: usize,
+    ) -> Result<Vec<(String, Entry<T>)>> {
+        let cutoff = cutoff_rfc3339(chrono::Utc::now(), max_age);
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = self.connection.prepare_cached(
+            "SELECT key, value_json, saved_at FROM entries \
+             WHERE kind = ?1 AND saved_at >= ?2 \
+             ORDER BY saved_at DESC, key ASC LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![kind.name(), cutoff, limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut entries = Vec::new();
+        for row in rows {
+            let (key, json, saved_at) = row?;
+            if let Some(entry) = decode_entry((json, saved_at)) {
+                entries.push((key, entry));
+            }
+        }
+        Ok(entries)
+    }
+
     pub fn put(&self, kind: Kind, key: &str, value: &impl Serialize) -> Result<()> {
         let json = serde_json::to_string(value)?;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -203,6 +234,58 @@ impl Cache {
         Ok(())
     }
 
+    /// Applies `updates` and `remove` for `kind` and enforces `max_age` and
+    /// `max_entries` retention bounds in a single transaction.
+    pub fn sync_kind<T: Serialize>(
+        &mut self,
+        kind: Kind,
+        updates: &[(&str, &T)],
+        remove: &[&str],
+        max_age: Duration,
+        max_entries: usize,
+    ) -> Result<()> {
+        if updates.is_empty() && remove.is_empty() {
+            return Ok(());
+        }
+        let now_dt = chrono::Utc::now();
+        let now = now_dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let cutoff = cutoff_rfc3339(now_dt, max_age);
+        let limit = i64::try_from(max_entries).unwrap_or(i64::MAX);
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            if !updates.is_empty() {
+                let mut upsert = tx.prepare_cached(
+                    "INSERT INTO entries (kind, key, value_json, saved_at) VALUES (?1, ?2, ?3, ?4) \
+                     ON CONFLICT (kind, key) DO UPDATE SET value_json = ?3, saved_at = ?4",
+                )?;
+                for (key, value) in updates {
+                    let json = serde_json::to_string(value)?;
+                    upsert.execute(params![kind.name(), *key, json, now])?;
+                }
+            }
+            if !remove.is_empty() {
+                let mut delete =
+                    tx.prepare_cached("DELETE FROM entries WHERE kind = ?1 AND key = ?2")?;
+                for key in remove {
+                    delete.execute(params![kind.name(), *key])?;
+                }
+            }
+            let mut prune = tx.prepare_cached(
+                "DELETE FROM entries WHERE kind = ?1 AND (\
+                    saved_at < ?2 OR key NOT IN (\
+                        SELECT key FROM entries WHERE kind = ?1 \
+                        ORDER BY saved_at DESC, key ASC LIMIT ?3\
+                    )\
+                )",
+            )?;
+            prune.execute(params![kind.name(), cutoff, limit])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn remove(&self, kind: Kind, key: &str) -> Result<()> {
         let mut statement = self
             .connection
@@ -210,6 +293,26 @@ impl Cache {
         statement.execute(params![kind.name(), key])?;
         Ok(())
     }
+
+    /// Begins an exclusive write transaction so tests can verify callers do
+    /// not block UI updates on cache lock contention.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn lock_exclusive_for_test(&self) -> Result<()> {
+        self.connection.execute_batch("BEGIN EXCLUSIVE")?;
+        Ok(())
+    }
+
+    /// Commits a transaction started by [`Self::lock_exclusive_for_test`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unlock_for_test(&self) -> Result<()> {
+        self.connection.execute_batch("COMMIT")?;
+        Ok(())
+    }
+}
+
+fn cutoff_rfc3339(now: chrono::DateTime<chrono::Utc>, max_age: Duration) -> String {
+    let delta = chrono::Duration::from_std(max_age).unwrap_or(chrono::Duration::MAX);
+    (now - delta).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 fn decode_entry<T: DeserializeOwned>((json, saved_at): (String, String)) -> Option<Entry<T>> {

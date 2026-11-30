@@ -9,7 +9,7 @@ mod lookup;
 
 pub(crate) use cache::CachedCheckouts;
 
-use cache::CachedCheckout;
+use cache::{CachedCheckout, PersistedCheckout};
 use lookup::Lookup;
 use sheprd_vcs::git::Identity;
 use std::{
@@ -40,13 +40,23 @@ struct Answers {
     home: Option<String>,
 }
 
+struct SaveOutcome {
+    updates: Vec<(String, CachedCheckout)>,
+    removed: Vec<String>,
+    succeeded: bool,
+}
+
 /// What the folders last answered, and the batch being asked.
 #[derive(Default)]
 pub(super) struct Checkouts {
     known: HashMap<String, Option<Identity>>,
     home: Option<String>,
     upstream: HashMap<String, (usize, usize)>,
+    /// Entries confirmed on disk in `cache.sqlite3`, tracked independently from
+    /// `known` so failed writes are retried and closed worktrees are pruned.
+    persisted: HashMap<String, PersistedCheckout>,
     asking: Option<mpsc::Receiver<Answers>>,
+    saving: Option<mpsc::Receiver<SaveOutcome>>,
     asked: Option<Instant>,
     cache: Option<PathBuf>,
 }
@@ -63,8 +73,36 @@ impl Checkouts {
         Self {
             known: seeded.known,
             upstream: seeded.upstream,
+            persisted: seeded.persisted,
             cache: cached.path(),
             ..Self::default()
+        }
+    }
+
+    fn drain_saving(&mut self) {
+        let Some(saving) = &self.saving else {
+            return;
+        };
+        match saving.try_recv() {
+            Ok(outcome) => {
+                if outcome.succeeded {
+                    for (cwd, checkout) in outcome.updates {
+                        self.persisted.insert(
+                            cwd,
+                            PersistedCheckout {
+                                checkout,
+                                fresh: true,
+                            },
+                        );
+                    }
+                    for cwd in outcome.removed {
+                        self.persisted.remove(&cwd);
+                    }
+                }
+                self.saving = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.saving = None,
         }
     }
 
@@ -100,6 +138,7 @@ impl Checkouts {
         now: Instant,
         target: sheprd_client::ConnectTarget,
     ) -> bool {
+        self.drain_saving();
         let mut changed = false;
         if let Some(asking) = &self.asking {
             match asking.try_recv() {
@@ -148,18 +187,25 @@ impl Checkouts {
             return changed;
         }
         let home = self.home.clone();
-        let cache_path = self.cache.clone();
-        let previous: HashMap<String, CachedCheckout> = if cache_path.is_some() {
-            folders
-                .iter()
-                .filter_map(|cwd| {
-                    let identity = self.known.get(cwd)?.as_ref();
-                    let upstream = self.upstream.get(cwd).copied();
-                    Some((cwd.clone(), CachedCheckout::from_parts(identity, upstream)))
-                })
-                .collect()
+        // Avoid piling up concurrent SQLite writers if an earlier save is still running;
+        // `self.persisted` only advances on confirmed saves, so the next refresh retries.
+        let save_plan = if let Some(path) = self.cache.clone().filter(|_| self.saving.is_none()) {
+            let removed: Vec<String> = self
+                .persisted
+                .keys()
+                .filter(|cwd| !folders.contains(*cwd))
+                .cloned()
+                .collect();
+            let (save_send, save_recv) = mpsc::sync_channel(1);
+            Some((path, self.persisted.clone(), removed, save_send, save_recv))
         } else {
-            HashMap::new()
+            None
+        };
+        let (save_job, save_recv) = match save_plan {
+            Some((path, persisted, removed, save_send, save_recv)) => {
+                (Some((path, persisted, removed, save_send)), Some(save_recv))
+            }
+            None => (None, None),
         };
         let (send, receive) = mpsc::sync_channel(1);
         let started = std::thread::Builder::new()
@@ -167,25 +213,46 @@ impl Checkouts {
             .spawn(move || {
                 let home = home.or_else(|| home_on(&target));
                 let folders = probe_folders(&target, folders);
-                if let Some(path) = cache_path.as_deref() {
-                    let updates: Vec<(String, CachedCheckout)> = folders
-                        .iter()
-                        .filter_map(|answer| {
-                            let Lookup::Ready(identity) = &answer.identity else {
-                                return None;
-                            };
-                            let current =
-                                CachedCheckout::from_parts(identity.as_ref(), answer.upstream);
-                            (previous.get(&answer.cwd) != Some(&current))
-                                .then(|| (answer.cwd.clone(), current))
-                        })
-                        .collect();
-                    cache::save_batch(path, &target, &updates);
-                }
+                let updates: Vec<(String, CachedCheckout)> =
+                    if let Some((_, persisted, _, _)) = &save_job {
+                        folders
+                            .iter()
+                            .filter_map(|answer| {
+                                let Lookup::Ready(identity) = &answer.identity else {
+                                    return None;
+                                };
+                                let current =
+                                    CachedCheckout::from_parts(identity.as_ref(), answer.upstream);
+                                let unchanged = persisted
+                                    .get(&answer.cwd)
+                                    .is_some_and(|saved| saved.fresh && saved.checkout == current);
+                                (!unchanged).then(|| (answer.cwd.clone(), current))
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                // Deliver live branch and upstream updates to the UI before touching SQLite
+                // so cache lock contention never delays branch updates.
                 let _ = send.send(Answers { folders, home });
+                if let Some((path, _, removed, save_send)) = save_job
+                    && (!updates.is_empty() || !removed.is_empty())
+                {
+                    let succeeded = cache::sync_batch(&path, &target, &updates, &removed);
+                    let _ = save_send.send(SaveOutcome {
+                        updates,
+                        removed,
+                        succeeded,
+                    });
+                }
             });
         match started {
-            Ok(_) => self.asking = Some(receive),
+            Ok(_) => {
+                self.asking = Some(receive);
+                if let Some(save_recv) = save_recv {
+                    self.saving = Some(save_recv);
+                }
+            }
             Err(error) => tracing::warn!(%error, "Could not start a checkout worker"),
         }
         self.asked = Some(now);

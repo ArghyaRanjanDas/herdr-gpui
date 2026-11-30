@@ -149,10 +149,8 @@ fn failures_keep_checkout_names_but_confirmed_plain_folders_clear_them() {
     }
 }
 
-#[test]
-fn cached_checkouts_seed_identities_before_first_poll_and_persist_updates() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("repo");
+fn create_git_worktree_fixture(dir: &std::path::Path) -> Vec<String> {
+    let repo = dir.join("repo");
     std::fs::create_dir(&repo).unwrap();
     let run_git = |cwd: &std::path::Path, args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -175,8 +173,8 @@ fn cached_checkouts_seed_identities_before_first_poll_and_persist_updates() {
     };
     run_git(&repo, &["init", "-q"]);
     run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
-    let wt1 = dir.path().join("wt-1");
-    let wt2 = dir.path().join("wt-2");
+    let wt1 = dir.join("wt-1");
+    let wt2 = dir.join("wt-2");
     run_git(
         &repo,
         &[
@@ -199,12 +197,34 @@ fn cached_checkouts_seed_identities_before_first_poll_and_persist_updates() {
             wt2.to_str().unwrap(),
         ],
     );
-
-    let cache_path = crate::cache::path_in(dir.path());
-    let folders: Vec<String> = [&repo, &wt1, &wt2]
-        .iter()
+    [repo, wt1, wt2]
+        .into_iter()
         .map(|p| p.to_str().unwrap().to_owned())
-        .collect();
+        .collect()
+}
+
+fn finish_poll(checkouts: &mut Checkouts, folders: &[String], now: Instant) {
+    let asking = checkouts.asking.take().unwrap();
+    let answers = asking.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (send, recv) = mpsc::sync_channel(1);
+    send.send(answers).unwrap();
+    checkouts.asking = Some(recv);
+    if let Some(saving) = checkouts.saving.take() {
+        let outcome = saving.recv_timeout(Duration::from_secs(10)).ok();
+        if let Some(outcome) = outcome {
+            let (save_send, save_recv) = mpsc::sync_channel(1);
+            save_send.send(outcome).unwrap();
+            checkouts.saving = Some(save_recv);
+        }
+    }
+    checkouts.poll(folders.to_vec(), now);
+}
+
+#[test]
+fn cached_checkouts_seed_identities_before_first_poll_and_persist_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders = create_git_worktree_fixture(dir.path());
+    let cache_path = crate::cache::path_in(dir.path());
 
     let mut cold = Checkouts::from_cached(
         &CachedCheckouts::load_from(cache_path.clone()),
@@ -213,9 +233,7 @@ fn cached_checkouts_seed_identities_before_first_poll_and_persist_updates() {
     assert!(cold.get(&folders[1]).is_none(), "cold cache starts empty");
     let now = Instant::now();
     cold.poll(folders.clone(), now);
-    let asking = cold.asking.take().unwrap();
-    let answers = asking.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(answers.folders.len(), 3);
+    finish_poll(&mut cold, &folders, now);
 
     // Next start loads every worktree's identity immediately from SQLite before polling.
     let warm = Checkouts::from_cached(
@@ -240,5 +258,114 @@ fn cached_checkouts_seed_identities_before_first_poll_and_persist_updates() {
     assert!(
         warm.asked.is_none(),
         "warm cache still refreshes in background"
+    );
+}
+
+#[test]
+fn failed_cache_save_is_retried_on_next_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders = create_git_worktree_fixture(dir.path());
+    let cache_path = crate::cache::path_in(dir.path());
+    // Create the private cache directory, then block the database file with a directory so
+    // SQLite open_at fails on the first refresh across all platforms.
+    drop(crate::cache::Cache::open_at(&cache_path).unwrap());
+    let _ = std::fs::remove_file(&cache_path);
+    std::fs::create_dir(&cache_path).unwrap();
+
+    let mut checkouts = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path.clone()),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    let now = Instant::now();
+    checkouts.poll(folders.clone(), now);
+    finish_poll(&mut checkouts, &folders, now);
+    assert_eq!(
+        checkouts.get(&folders[1]).unwrap().branch.as_deref(),
+        Some("feat/one"),
+        "live answers still reach the UI when cache write fails"
+    );
+    assert!(
+        checkouts.persisted.is_empty(),
+        "failed writes must not be marked persisted"
+    );
+
+    // Clear the blocker and trigger the next refresh; unchanged live answers are retried and saved.
+    std::fs::remove_dir(&cache_path).unwrap();
+    let later = now + REFRESH;
+    checkouts.poll(folders.clone(), later);
+    finish_poll(&mut checkouts, &folders, later);
+    assert_eq!(checkouts.persisted.len(), 3);
+
+    let reloaded = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    assert_eq!(
+        reloaded.get(&folders[1]).unwrap().branch.as_deref(),
+        Some("feat/one")
+    );
+}
+
+#[test]
+fn live_answers_arrive_before_blocked_cache_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders = create_git_worktree_fixture(dir.path());
+    let cache_path = crate::cache::path_in(dir.path());
+    // Initialize the cache database and hold an exclusive write transaction on it.
+    let blocker = crate::cache::Cache::open_at(&cache_path).unwrap();
+    blocker.lock_exclusive_for_test().unwrap();
+
+    let mut checkouts = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path.clone()),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    let now = Instant::now();
+    checkouts.poll(folders.clone(), now);
+    let asking = checkouts.asking.take().unwrap();
+    // Answers must arrive without waiting on SQLite's 5-second busy timeout.
+    let answers = asking.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(answers.folders.len(), 3);
+
+    // Release the lock so the background save finishes cleanly.
+    blocker.unlock_for_test().unwrap();
+    drop(blocker);
+    if let Some(saving) = checkouts.saving.take() {
+        let outcome = saving.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(outcome.succeeded);
+    }
+}
+
+#[test]
+fn closed_worktrees_are_pruned_from_checkout_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders = create_git_worktree_fixture(dir.path());
+    let cache_path = crate::cache::path_in(dir.path());
+
+    let mut checkouts = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path.clone()),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    let now = Instant::now();
+    checkouts.poll(folders.clone(), now);
+    finish_poll(&mut checkouts, &folders, now);
+
+    // Close the two linked worktrees and keep only the main checkout.
+    let kept = vec![folders[0].clone()];
+    let later = now + REFRESH;
+    checkouts.poll(kept.clone(), later);
+    finish_poll(&mut checkouts, &kept, later);
+
+    let reloaded = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    assert!(reloaded.get(&folders[0]).is_some());
+    assert!(
+        reloaded.get(&folders[1]).is_none(),
+        "closed worktree should be pruned from cache.sqlite3"
+    );
+    assert!(
+        reloaded.get(&folders[2]).is_none(),
+        "closed worktree should be pruned from cache.sqlite3"
     );
 }
