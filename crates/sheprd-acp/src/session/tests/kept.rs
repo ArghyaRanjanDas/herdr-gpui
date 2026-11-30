@@ -564,11 +564,11 @@ fn the_kept_thread_holds_output_the_window_clipped_whole() {
             "content": [{"type": "content", "content": {"type": "text", "text": output(at)}}]}),
         );
     }
-    let text = |entries: &[sheprd_chat_protocol::Entry]| {
+    let text = |entries: &[sheprd_chat_protocol::Entry], call: &str| {
         entries
             .iter()
             .find_map(|entry| match &entry.kind {
-                EntryKind::Tool(tool) if tool.call_id == "b0" => match &tool.content[..] {
+                EntryKind::Tool(tool) if tool.call_id == call => match &tool.content[..] {
                     [sheprd_chat_protocol::ToolContent::Text { text }] => Some(text.clone()),
                     _ => None,
                 },
@@ -576,10 +576,28 @@ fn the_kept_thread_holds_output_the_window_clipped_whole() {
             })
             .unwrap()
     };
-    assert!(
-        text(&harness.transcript().entries).len() < 8 * 1024,
-        "the window clipped it"
+    for call in ["b0", "b1"] {
+        assert!(
+            text(&harness.transcript().entries, call).len() < 8 * 1024,
+            "the window clipped {call}"
+        );
+    }
+    // A later update without output keeps the clipped copy in the window,
+    // and must not write it over the whole one; new output is kept whole.
+    harness.update(
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "b0",
+        "status": "completed", "title": "cargo build --release"}),
     );
+    harness.update(
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "b1",
+        "content": [{"type": "content", "content": {"type": "text", "text": "rebuilt"}}]}),
+    );
+    // Enough further changes that what waits is written.
+    for at in 0..64 {
+        harness.agent_says(&format!("{at} "));
+    }
     assert_eq!(harness.input(Input::Shutdown), Flow::Exit);
-    assert_eq!(text(&contents(dir.path(), &id).entries), output(0));
+    let written = contents(dir.path(), &id).entries;
+    assert_eq!(text(&written, "b0"), output(0));
+    assert_eq!(text(&written, "b1"), "rebuilt");
 }
