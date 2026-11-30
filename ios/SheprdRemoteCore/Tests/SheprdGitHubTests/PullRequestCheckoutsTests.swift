@@ -64,17 +64,31 @@ struct PullRequestCheckoutsTests {
         #expect(checkouts.source == .pull(number: 1783, head: "ci/runners", headOwner: "octocat"))
     }
 
-    @Test func withoutGitHubTheHeadComesFromABadgedWorkspace() {
+    @Test func withoutGitHubABadgedWorkspacesBranchFindsTheOthersButIsNotTheHead() {
         let checkouts = PullRequestCheckouts(target: target, detail: nil, computers: [
             computer("mbp", workspace("other", branch: "feat/x")),
             computer("studio", workspace("b", badge: 1783)),
         ])
-        #expect(checkouts.head == head)
-        #expect(checkouts.source == .pull(number: 1783, head: "ci/runners", headOwner: "sheprd-labs"))
+        #expect(checkouts.head == nil)
+        #expect(checkouts.branch == "ci/runners")
+        #expect(checkouts.carries(workspace("unbadged")))
+        // No owner: the computer fetches the pull ref, not a branch.
+        #expect(checkouts.source == .pull(number: 1783, head: "pr/1783", headOwner: nil))
     }
 
-    @Test func noHeadMeansNothingToFetch() {
-        #expect(PullRequestCheckouts(target: target, detail: nil, computers: []).source == nil)
+    @Test func aForkCheckedOutOnItsPullRefIsNotTakenForTheHead() {
+        // A computer that fetched a fork's pull request is on `pr/1783`,
+        // and reports the repository's owner as its owner.
+        let checkouts = PullRequestCheckouts(target: target, detail: nil, computers: [
+            computer("studio", workspace("fork", branch: "pr/1783", badge: 1783)),
+        ])
+        #expect(checkouts.source == .pull(number: 1783, head: "pr/1783", headOwner: nil))
+    }
+
+    @Test func withNoHeadAtAllItStillFetchesThePullRef() {
+        let checkouts = PullRequestCheckouts(target: target, detail: nil, computers: [])
+        #expect(checkouts.branch == nil)
+        #expect(checkouts.source == .pull(number: 1783, head: "pr/1783", headOwner: nil))
     }
 
     @Test func aNewWorktreeComesFromTheRepositorysOwnCheckout() {

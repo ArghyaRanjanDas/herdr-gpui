@@ -93,7 +93,7 @@ struct PullRequestCheckoutsSheet: View {
 
     private func summary(_ places: [ComputerCheckouts]) -> String {
         let count = places.reduce(0) { $0 + $1.workspaces.count }
-        let branch = checkouts.head?.branch
+        let branch = checkouts.branch
         switch (count, branch) {
         case (0, let branch?): return String(localized: "No workspace is on \(branch) yet.")
         case (0, nil): return String(localized: "No workspace is on this pull request yet.")
@@ -166,14 +166,14 @@ struct PullRequestCheckOutForm: View {
             Section {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "#\(checkouts.target.number) \(title ?? "")").font(.subheadline.weight(.semibold)).lineLimit(2)
-                    if let branch = checkouts.head?.branch {
+                    if let branch = checkouts.branch {
                         Text(branch).font(.caption.monospaced()).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }
             } footer: {
-                if checkouts.source == nil {
-                    Text("Its branch is not known yet: sign in to GitHub on this phone, or share a computer's GitHub sign-in with it.")
+                if checkouts.head == nil {
+                    Text("The computer fetches the pull request from GitHub into a new worktree on pr/\(checkouts.target.number).")
                 } else {
                     Text("The computer fetches the pull request's branch into a new worktree.")
                 }
@@ -266,6 +266,9 @@ struct PullRequestCheckOutForm: View {
     private func load() async {
         guard let chosen, let checkout = chosen.checkout, chosen.id != loadedFrom else { return }
         let device = chosen.id
+        // What was read belongs to the computer read: forgotten with it, so
+        // returning to that computer before this read ends reads it again.
+        loadedFrom = nil
         options = nil
         fetches = nil
         problem = nil

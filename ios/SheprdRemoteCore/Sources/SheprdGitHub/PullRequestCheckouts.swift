@@ -5,17 +5,22 @@ import SheprdRemoteCore
 /// where it could be: the pull request screen's "Checked out on" sheet.
 public struct PullRequestCheckouts: Hashable, Sendable {
     public var target: PullRequestTarget
-    /// Its head branch, when GitHub or a computer named it.
+    /// Its head branch as GitHub named it: the branch and who owns it.
     public var head: GitHubBranch?
+    /// The branch a workspace showing it on its badge is on, when GitHub
+    /// was not read. It finds the pull request's other workspaces, but is
+    /// not its head: a fork's pull request is checked out on a local
+    /// `pr/NUMBER`, owned by no one on GitHub.
+    public var seen: GitHubBranch?
 
-    public init(target: PullRequestTarget, head: GitHubBranch?) {
+    public init(target: PullRequestTarget, head: GitHubBranch?, seen: GitHubBranch? = nil) {
         self.target = target
         self.head = head
+        self.seen = seen
     }
 
     /// The pull request `target`, its head from `detail` when GitHub was
-    /// read and it is on `target`'s repository, else from a workspace whose
-    /// badge shows it.
+    /// read, else the branch a workspace whose badge shows it is on.
     public init(target: PullRequestTarget, detail: PullRequestDetail?, computers: [ComputerWorkspaces]) {
         self.target = target
         if let detail, detail.number == target.number,
@@ -24,10 +29,14 @@ public struct PullRequestCheckouts: Hashable, Sendable {
             return
         }
         let probe = PullRequestCheckouts(target: target, head: nil)
-        head = computers.lazy.flatMap(\.workspaces)
-            .first { probe.badged($0) && $0.github.flatMap(GitHubBranch.init) != nil }
-            .flatMap { $0.github.flatMap(GitHubBranch.init) }
+        seen = computers.lazy.flatMap(\.workspaces)
+            .filter(probe.badged)
+            .compactMap { $0.github.flatMap(GitHubBranch.init) }
+            .first
     }
+
+    /// The branch to name it by: its head, else the one a workspace is on.
+    public var branch: String? { (head ?? seen)?.branch }
 
     /// The workspaces on it, per computer in `computers`' order; computers
     /// holding none are left out.
@@ -38,10 +47,11 @@ public struct PullRequestCheckouts: Hashable, Sendable {
         }
     }
 
-    /// Whether `workspace` is on it: on its head branch, or showing its
-    /// number for its repository on the badge when the head is not known.
+    /// Whether `workspace` is on it: on its head branch (or, unread, the
+    /// branch another of its workspaces is on), or showing its number for
+    /// its repository on the badge.
     public func carries(_ workspace: Home.Workspace) -> Bool {
-        if let head, let github = workspace.github, GitHubBranch(github) == head { return true }
+        if let branch = head ?? seen, let github = workspace.github, GitHubBranch(github) == branch { return true }
         return badged(workspace)
     }
 
@@ -53,10 +63,13 @@ public struct PullRequestCheckouts: Hashable, Sendable {
         return same.first { $0.worktree?.linked == false } ?? same.first
     }
 
-    /// What creating a worktree of it on a computer sends; nil until its
-    /// head is known, which the computer needs to fetch it.
+    /// What creating a worktree of it on a computer sends. With its head
+    /// known, the computer fetches that branch from its owner; without, it
+    /// names no owner, and the computer fetches GitHub's pull ref into
+    /// `pr/NUMBER`, which works for any pull request.
     public var source: NewWorkspaceRequest.Source? {
-        guard let head, let number = Int(exactly: target.number) else { return nil }
+        guard let number = Int(exactly: target.number) else { return nil }
+        guard let head else { return .pull(number: number, head: "pr/\(number)", headOwner: nil) }
         return .pull(number: number, head: head.branch, headOwner: head.headOwner)
     }
 
