@@ -80,8 +80,9 @@ impl RowBadge {
         details && self.shared.is_some()
     }
 
-    /// The badge for a row with `available` room beside its name: a pill
-    /// on the name's line that would leave the name fewer than
+    /// The badge for a row with `available` room beside its name, after the
+    /// line's other columns: a pill on the name's line that, with the marks
+    /// and counts beside it, would leave the name fewer than
     /// [`NAME_ROOM`] glyphs is dropped, and with it a badge holding nothing
     /// else. The popover still says what the pill would have.
     pub(in crate::sidebar) fn fit_shared(
@@ -94,7 +95,8 @@ impl RowBadge {
         if self.shared.is_none() || self.pill_below(details) {
             return Some(self);
         }
-        let room = available - self.first_width(font, layout, details);
+        // The whole column: on a one-line row the counts sit beside the pill.
+        let room = available - self.width(font, layout, details) - glyph_width(font);
         if room >= NAME_ROOM * glyph_width(font) {
             return Some(self);
         }

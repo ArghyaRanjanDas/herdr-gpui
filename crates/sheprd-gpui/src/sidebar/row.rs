@@ -521,8 +521,21 @@ pub(super) fn row(
     };
     let status_gutter = if show_status { status_width + gap } else { 0. };
     let available = (look.content_width(width) - status_gutter - indent - arrow_reserve).max(0.);
-    // The shared checkout pill gives way before the name it marks does.
-    let badge = badge.and_then(|badge| badge.fit_shared(available, font, &layout, show_detail));
+    // The shared checkout pill gives way before the name it marks does,
+    // counting what else shares the name's line: the status word and the
+    // trailing upstream drift.
+    let line_reserve = status_text.map_or(0., |text| text.width() as f32 * glyph_width(font) + gap)
+        + upstream
+            .filter(|_| !configured && !(show_detail && kind == RowKind::Workspace))
+            .map_or(0., |upstream| upstream.width(glyph_width(font)) + gap);
+    let badge = badge.and_then(|badge| {
+        badge.fit_shared(
+            (available - line_reserve).max(0.),
+            font,
+            &layout,
+            show_detail,
+        )
+    });
     // Narrow sidebars and large fonts can leave less room than a badge needs.
     // Clip its column within the row rather than painting over the terminal.
     let badge_width = badge.as_ref().map_or(0., |badge| {
