@@ -75,6 +75,10 @@ impl SheprdWindow {
                 )
             }
         };
+        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+        crate::browser::Store::update(cx, |store| {
+            store.unmark_closing_herdr_workspace(&scope, &removal.workspace)
+        });
         if dialog_open {
             if let Some(deletion) = &mut self.menu.deletion {
                 deletion.force = force;
@@ -581,7 +585,7 @@ impl SheprdWindow {
                         focus_changed: true,
                     });
                 }
-                self.queue_worktree_removal(&boot, &workspace, force)?;
+                self.queue_worktree_removal(&boot, &workspace, force, cx)?;
                 self.menu.error = None;
                 return Ok(Submission::Awaiting {
                     focus_changed: true,
@@ -610,6 +614,8 @@ impl SheprdWindow {
                     focus_changed: true,
                 });
             }
+            let close_members =
+                (action == WorkspaceAction::Close).then(|| target.close_members.clone());
             let handle = self.endpoints[self.selected_endpoint]
                 .connection
                 .handle
@@ -617,8 +623,16 @@ impl SheprdWindow {
                 .ok_or(crate::Error::NotConnected)?;
             handle
                 .request(&target.boot_id, method, params)
-                .map(|_| Submission::Queued {
-                    focus_changed: action != WorkspaceAction::Rename,
+                .map(|_| {
+                    if let Some(members) = close_members {
+                        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                        crate::browser::Store::update(cx, |store| {
+                            store.mark_closing_herdr_workspaces(&scope, &members)
+                        });
+                    }
+                    Submission::Queued {
+                        focus_changed: action != WorkspaceAction::Rename,
+                    }
                 })
                 .map_err(|source| crate::Error::Request { method, source })
         })();

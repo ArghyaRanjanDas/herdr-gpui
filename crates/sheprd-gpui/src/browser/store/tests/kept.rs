@@ -188,3 +188,113 @@ fn an_automatic_name_follows_its_folder_and_a_user_name_stays() {
     assert!(!store.follow_kept_label(&scope, &named, "new"));
     assert_eq!(store.kept_workspace(&scope, &named).unwrap().label, "Mine");
 }
+
+#[test]
+fn promoting_a_herdr_workspace_moves_tabs_without_ending_terminals() {
+    use crate::core_terminals::panes::Panes;
+    use sheprd_backend::TerminalId;
+
+    let scope = Scope::endpoint("local");
+    let mut store = Store::default();
+
+    // A workspace with only a web tab or an observing mirror is not promoted.
+    let web_only = store
+        .open(scope.clone(), "w_web", url("https://example.com"), None)
+        .unwrap();
+    let mirror = store
+        .open(
+            scope.clone(),
+            "w_mirror",
+            Some(Location::core_terminal(
+                Panes::single(TerminalId::new("t_obs").unwrap()),
+                true,
+            )),
+            None,
+        )
+        .unwrap();
+    assert!(
+        store
+            .promote_workspace(&scope, "w_web", "web", "/work/web", false)
+            .is_none()
+    );
+    assert!(
+        store
+            .promote_workspace(&scope, "w_mirror", "mirror", "/work/mirror", false)
+            .is_none()
+    );
+    assert!(store.get(web_only).is_some() && store.get(mirror).is_some());
+
+    // A mixed workspace with a driving Herdr 2 terminal + web tab promotes cleanly.
+    let core_tab = store
+        .open(
+            scope.clone(),
+            "w1",
+            Some(Location::core_terminal(
+                Panes::single(TerminalId::new("t1").unwrap()),
+                false,
+            )),
+            None,
+        )
+        .unwrap();
+    let page_tab = store
+        .open(scope.clone(), "w1", url("https://docs.example.com"), None)
+        .unwrap();
+    let closed_page = store
+        .open(scope.clone(), "w1", url("https://closed.example.com"), None)
+        .unwrap();
+    store.close(closed_page).unwrap();
+    store.record_closed_herdr_tab(
+        scope.clone(),
+        crate::browser::ClosedHerdrTab {
+            workspace_id: "w1".into(),
+            tab_id: "w1:t1".into(),
+            label: Some("1".into()),
+            cwd: Some("/work/lucky-valley".into()),
+        },
+    );
+
+    let kept_id = store
+        .promote_workspace(&scope, "w1", "lucky-valley", "/work/lucky-valley", true)
+        .unwrap();
+    assert!(is_kept_id(&kept_id));
+    assert!(
+        !store.has_ending(),
+        "promoting must not kill driving Herdr 2 terminals"
+    );
+    let saved = store.kept_workspace(&scope, &kept_id).unwrap();
+    assert_eq!(saved.label, "lucky-valley");
+    assert_eq!(saved.cwd, "/work/lucky-valley");
+    assert!(saved.custom);
+    let moved: Vec<TabId> = store
+        .in_workspace(&scope, &kept_id)
+        .map(|tab| tab.id)
+        .collect();
+    assert_eq!(moved, [core_tab, page_tab]);
+    assert_eq!(store.in_workspace(&scope, "w1").count(), 0);
+    // Closed page history follows the promoted workspace; Herdr 1 closed tabs drop.
+    let reopened = store.pop_closed(&scope, &kept_id);
+    assert!(matches!(
+        reopened,
+        Some(crate::browser::closed::ClosedTab::Page(tab)) if tab.workspace_id == kept_id
+    ));
+    assert!(store.peek_closed(&scope, &kept_id).is_none());
+
+    // Idempotent across multiple windows processing the same snapshot.
+    assert_eq!(
+        store
+            .promote_workspace(&scope, "w1", "lucky-valley", "/work/lucky-valley", true)
+            .as_deref(),
+        Some(kept_id.as_str())
+    );
+    assert_eq!(ids(&store, &scope), [kept_id.as_str()]);
+
+    // Explicit close marks round-trip and clear on unmark or forget.
+    let now = std::time::Instant::now();
+    store.mark_closing_herdr_workspaces(&scope, &["w_close".into(), "w_keep".into()]);
+    assert!(store.is_closing_herdr_workspace(&scope, "w_close", now));
+    assert!(store.is_closing_herdr_workspace(&scope, "w_keep", now));
+    store.unmark_closing_herdr_workspace(&scope, "w_keep");
+    assert!(!store.is_closing_herdr_workspace(&scope, "w_keep", now));
+    store.forget_workspaces(&scope, &["w_close".into()]);
+    assert!(!store.is_closing_herdr_workspace(&scope, "w_close", now));
+}

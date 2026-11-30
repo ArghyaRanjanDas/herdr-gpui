@@ -10,7 +10,11 @@ use super::{
 use crate::i18n::fl;
 use crate::{NavigationTarget, SheprdWindow, search_input::SearchInput, window::Flash};
 use gpui::{prelude::*, *};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
 mod agent_tab;
 pub(in crate::browser) mod present;
@@ -38,7 +42,7 @@ pub(crate) struct Browser {
     pub(super) pages: super::Pages,
     /// Each page's icon, as this window's page last reported it.
     #[cfg(any(target_os = "macos", windows))]
-    pub(super) favicons: HashMap<TabId, std::sync::Arc<RenderImage>>,
+    pub(super) favicons: HashMap<TabId, Arc<RenderImage>>,
     /// Groups whose shown tab closed where their strips were not at hand:
     /// in another window, or in a workspace not on screen. Each is given
     /// another of its tabs, or closed, when its workspace next settles.
@@ -80,9 +84,14 @@ pub(crate) struct Browser {
     /// once its workspace is focused, which is when that folder is known.
     pub(super) code_folderless: HashSet<TabId>,
     pub(super) px0: super::px0::Pages,
-    /// The workspaces of the last snapshot and the boot they came from: one
-    /// missing from the next snapshot of the same boot was closed.
-    workspaces: Option<(Scope, String, HashSet<String>)>,
+    /// The last Herdr 1 snapshot observed on the selected host and whichever
+    /// of its workspaces was in front: one missing from the next snapshot of
+    /// the same boot was closed.
+    workspaces: Option<(
+        Scope,
+        Arc<sheprd_client::protocol::ClientShellSnapshot>,
+        Option<String>,
+    )>,
     /// The Herdr tabs of the last snapshot, with its boot and revision: one
     /// missing from the next snapshot of the same boot, in a workspace still
     /// open, was closed and can be reopened.
@@ -184,6 +193,19 @@ pub(super) fn tab_label(title: &str) -> SharedString {
 
 pub(super) fn store(cx: &App) -> Option<&Store> {
     cx.try_global::<Store>()
+}
+
+/// Name and custom-label flag for a kept workspace promoted from a closing
+/// Herdr 1 workspace.
+fn promoted_label(
+    workspace: &sheprd_client::protocol::ClientShellWorkspace,
+    cwd: &str,
+) -> (String, bool) {
+    if !workspace.label.trim().is_empty() {
+        return (workspace.label.clone(), workspace.custom_label);
+    }
+    let folder = (!cwd.is_empty()).then(|| Path::new(cwd));
+    crate::core_terminals::kept_label(None, folder)
 }
 
 /// What [`SheprdWindow::open_workspace_page`] did.
@@ -400,43 +422,115 @@ impl SheprdWindow {
     }
 
     fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.live.snapshot.as_ref() else {
+        let Some(snapshot) = self.live.snapshot.as_ref().cloned() else {
             return;
         };
         let scope = scope(&self.endpoints[self.selected_endpoint]);
-        let unchanged = self
-            .browser
-            .workspaces
-            .as_ref()
-            .is_some_and(|(seen_scope, boot, seen)| {
-                seen_scope == &scope
-                    && boot == &snapshot.boot_id
-                    && seen.len() == snapshot.workspaces.len()
-                    && snapshot
-                        .workspaces
-                        .iter()
-                        .all(|workspace| seen.contains(&workspace.workspace_id))
-            });
-        if unchanged {
+        let current_front = self.herdr_workspace_in_front().map(str::to_owned);
+        if let Some((seen_scope, seen_snapshot, seen_front)) = &mut self.browser.workspaces
+            && seen_scope == &scope
+            && Arc::ptr_eq(seen_snapshot, &snapshot)
+        {
+            if *seen_front != current_front {
+                *seen_front = current_front;
+            }
             return;
         }
-        let current: HashSet<String> = snapshot
-            .workspaces
-            .iter()
-            .map(|workspace| workspace.workspace_id.clone())
-            .collect();
-        let previous = self.browser.workspaces.replace((
-            scope.clone(),
-            snapshot.boot_id.clone(),
-            current.clone(),
-        ));
+        let previous =
+            self.browser
+                .workspaces
+                .replace((scope.clone(), snapshot.clone(), current_front));
         // A restarted daemon or another session proves nothing was closed.
-        let Some((_, _, seen)) = previous
-            .filter(|(seen_scope, boot, _)| seen_scope == &scope && boot == &snapshot.boot_id)
-        else {
+        let Some((_, seen_snapshot, seen_front)) = previous.filter(|(seen_scope, seen, _)| {
+            seen_scope == &scope && seen.boot_id == snapshot.boot_id
+        }) else {
             return;
         };
-        let closed: Vec<String> = seen.difference(&current).cloned().collect();
+        let current: HashSet<&str> = snapshot
+            .workspaces
+            .iter()
+            .map(|workspace| workspace.workspace_id.as_str())
+            .collect();
+        let disappeared: Vec<&sheprd_client::protocol::ClientShellWorkspace> = seen_snapshot
+            .workspaces
+            .iter()
+            .filter(|workspace| !current.contains(workspace.workspace_id.as_str()))
+            .collect();
+        if disappeared.is_empty() {
+            return;
+        }
+        // A Herdr 1 workspace that closed because its last Herdr 1 pane/tab
+        // ended while Herdr 2 terminal tabs remain is promoted to an app-kept
+        // workspace so the worktree stays open and its Herdr 2 terminals survive.
+        let mut promoted: Vec<(String, String)> = Vec::new();
+        let mut closed: Vec<String> = Vec::new();
+        let mut promotion_full = false;
+        let now = std::time::Instant::now();
+        for workspace in disappeared {
+            let id = &workspace.workspace_id;
+            let already_promoted = store(cx)
+                .and_then(|store| store.promoted_workspace(&scope, id, now))
+                .map(str::to_owned);
+            if let Some(kept_id) = already_promoted {
+                promoted.push((id.clone(), kept_id));
+                continue;
+            }
+            let should_promote = store(cx).is_some_and(|store| {
+                !store.is_closing_herdr_workspace(&scope, id, now)
+                    && store.has_driven_core_tabs(&scope, id)
+            });
+            if should_promote {
+                let cwd = self.seen_workspace_cwd(&seen_snapshot, &scope, workspace, cx);
+                let (label, custom) = promoted_label(workspace, &cwd);
+                let kept = Store::update(cx, |store| {
+                    store.promote_workspace(&scope, id, &label, &cwd, custom)
+                });
+                if let Some(kept_id) = kept {
+                    promoted.push((id.clone(), kept_id));
+                    continue;
+                }
+                promotion_full = true;
+            }
+            closed.push(id.clone());
+        }
+        if promotion_full {
+            self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
+        }
+        if !promoted.is_empty() {
+            for (old_id, kept_id) in &promoted {
+                let old_key = (scope.clone(), old_id.clone());
+                let new_key = (scope.clone(), kept_id.clone());
+                if let Some(layout) = self.browser.layouts.remove(&old_key) {
+                    self.browser.layouts.insert(new_key.clone(), layout);
+                }
+                if let Some(saved) = self.browser.saved.remove(&old_key) {
+                    self.browser.saved.insert(new_key.clone(), saved);
+                }
+                if self.browser.restored.as_ref() == Some(&old_key) {
+                    self.browser.restored = Some(new_key);
+                }
+                if let Some(run) = &mut self.browser.closing {
+                    run.retarget_workspace(&scope, old_id, kept_id);
+                }
+                self.browser
+                    .hidden
+                    .promote_workspace(&scope, old_id, kept_id);
+                super::Layouts::move_workspace(cx, &scope, old_id, kept_id);
+            }
+            self.refresh_core_session(cx);
+            if let Some(front) = seen_front.as_deref()
+                && let Some((_, kept_id)) = promoted.iter().find(|(old, _)| old == front)
+            {
+                self.front_watch
+                    .retarget_workspace(self.selected_endpoint, front, kept_id);
+                if self.focus_kept_workspace(kept_id, cx)
+                    && let Some((_, _, saved_front)) = &mut self.browser.workspaces
+                {
+                    *saved_front = None;
+                }
+            }
+            cx.notify();
+        }
         if closed.is_empty() {
             return;
         }
@@ -450,6 +544,31 @@ impl SheprdWindow {
         }
         Store::update(cx, |store| store.forget_workspaces(&scope, &closed));
         cx.notify();
+    }
+
+    fn seen_workspace_cwd(
+        &self,
+        snapshot: &sheprd_client::protocol::ClientShellSnapshot,
+        scope: &Scope,
+        workspace: &sheprd_client::protocol::ClientShellWorkspace,
+        cx: &App,
+    ) -> String {
+        if !workspace.new_workspace_cwd.is_empty() {
+            return workspace.new_workspace_cwd.clone();
+        }
+        if let Some(cwd) = snapshot
+            .panes
+            .iter()
+            .filter(|pane| pane.workspace_id == workspace.workspace_id)
+            .find_map(|pane| pane.cwd.as_deref().or(pane.foreground_cwd.as_deref()))
+            .filter(|cwd| !cwd.is_empty())
+        {
+            return cwd.to_owned();
+        }
+        store(cx)
+            .and_then(|store| self.core_workspace_cwd(store, scope, &workspace.workspace_id))
+            .map(str::to_owned)
+            .unwrap_or_default()
     }
 
     #[cfg(any(target_os = "macos", windows))]
@@ -519,9 +638,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let replaced = match favicon {
-            super::favicon::Favicon::Icon(icon) => {
-                self.browser.favicons.insert(id, std::sync::Arc::new(icon))
-            }
+            super::favicon::Favicon::Icon(icon) => self.browser.favicons.insert(id, Arc::new(icon)),
             super::favicon::Favicon::Missing => self.browser.favicons.remove(&id),
         };
         // The old icon's texture is freed rather than kept for the window's life.
@@ -548,7 +665,7 @@ impl SheprdWindow {
 
     /// The icon to show on tab `id` in place of the globe, if its page
     /// reported one.
-    pub(super) fn tab_favicon(&self, id: TabId) -> Option<std::sync::Arc<RenderImage>> {
+    pub(super) fn tab_favicon(&self, id: TabId) -> Option<Arc<RenderImage>> {
         #[cfg(any(target_os = "macos", windows))]
         return self.browser.favicons.get(&id).cloned();
         #[cfg(not(any(target_os = "macos", windows)))]

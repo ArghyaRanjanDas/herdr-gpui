@@ -27,6 +27,21 @@ pub(crate) struct FrontWatch {
     gone_at: Option<Instant>,
 }
 
+impl FrontWatch {
+    /// Follows a Herdr 1 workspace promoted into a kept workspace so
+    /// [`SheprdWindow::follow_removed_front`] does not jump to a neighbour.
+    pub(crate) fn retarget_workspace(&mut self, endpoint: usize, from: &str, to: &str) {
+        if let Some(front) = &mut self.front
+            && front.endpoint == endpoint
+            && front.workspace == from
+        {
+            front.workspace = to.to_owned();
+            self.key = None;
+            self.gone_at = None;
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Front {
     endpoint: usize,

@@ -577,7 +577,12 @@ impl SheprdWindow {
                 None => Err(Error::Checkout.into()),
             }
         } else if current {
-            self.queue_worktree_removal(&job.launch.boot, &job.launch.workspace, job.launch.force)
+            self.queue_worktree_removal(
+                &job.launch.boot,
+                &job.launch.workspace,
+                job.launch.force,
+                cx,
+            )
         } else {
             Err(crate::Error::StaleConnection)
         };

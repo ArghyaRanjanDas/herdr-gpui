@@ -120,7 +120,7 @@ impl SheprdWindow {
 
     /// A workspace follows its oldest driving tab's first pane, independent
     /// of focus and split groups. The saved folder covers tabs not yet read.
-    pub(super) fn core_workspace_cwd<'a>(
+    pub(crate) fn core_workspace_cwd<'a>(
         &'a self,
         store: &'a crate::browser::Store,
         scope: &Scope,

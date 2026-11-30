@@ -239,6 +239,12 @@ pub(crate) struct Store {
     /// herdr-core terminals of closed tabs and the core each runs in, for a
     /// window connected to that core to end.
     ending: Vec<Ending>,
+    /// Herdr 1 workspaces explicitly closed or removed by the app, so their
+    /// disappearance drops their tabs instead of promoting them to kept ones.
+    pub(super) closing_herdr: Vec<(Scope, String, std::time::Instant)>,
+    /// Recent Herdr 1 workspaces promoted to kept ones when their last Herdr 1
+    /// pane closed while Herdr 2 tabs remained, so other windows follow them.
+    pub(super) promoted_herdr: Vec<(Scope, String, String, std::time::Instant)>,
 }
 
 impl Global for Store {}
@@ -371,6 +377,8 @@ impl Store {
             writer,
             quitting: false,
             ending: Vec::new(),
+            closing_herdr: Vec::new(),
+            promoted_herdr: Vec::new(),
         }
     }
 
@@ -732,6 +740,8 @@ impl Store {
 
     /// Drops the tabs of workspaces the daemon closed.
     pub(crate) fn forget_workspaces(&mut self, scope: &Scope, closed: &[String]) -> bool {
+        self.closing_herdr
+            .retain(|(saved, workspace, _)| saved != scope || !closed.contains(workspace));
         self.closed.forget_workspaces(scope, closed);
         let before = self.tabs.len();
         let gone = |tab: &Tab| &tab.scope == scope && closed.contains(&tab.workspace_id);

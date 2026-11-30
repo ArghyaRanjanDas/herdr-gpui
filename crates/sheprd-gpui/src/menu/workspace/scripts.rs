@@ -83,6 +83,7 @@ impl SheprdWindow {
         boot_id: &str,
         workspace: &str,
         force: bool,
+        cx: &mut Context<Self>,
     ) -> crate::Result<()> {
         let pending = self.endpoints[self.selected_endpoint]
             .connection
@@ -91,6 +92,10 @@ impl SheprdWindow {
                 Method::WorktreeRemove,
                 serde_json::json!({"workspace_id": workspace, "force": force, "trust_repository": false}),
             )?;
+        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+        crate::browser::Store::update(cx, |store| {
+            store.mark_closing_herdr_workspaces(&scope, &[workspace.to_owned()])
+        });
         self.removal = Some(Removal {
             endpoint: (
                 self.selection_epoch,

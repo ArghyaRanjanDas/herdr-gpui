@@ -3,15 +3,21 @@
 //! user's order beside its tabs, in the same file the remote control daemon
 //! reads (`sheprd_session::SavedTabs`).
 
-use super::{Scope, Store, Tab};
+use super::{Location, Scope, Store, Tab};
 use crate::reorder::Beside;
 use sheprd_session::{
     SavedWorkspace,
     saved::{MAX_CWD_BYTES, MAX_LABEL_CHARS},
 };
+use std::time::{Duration, Instant};
 
 /// The most workspaces the app keeps, across every host.
 pub(crate) const MAX_WORKSPACES: usize = 64;
+/// How long an explicit Herdr 1 workspace close or a promotion stays remembered
+/// in memory so other windows reconcile the same snapshot consistently.
+const HERDR_TRANSITION_TTL: Duration = Duration::from_secs(60);
+/// Cap on in-memory Herdr 1 close/promotion markers.
+const MAX_TRANSITION_MARKS: usize = 256;
 /// How the app's workspace IDs start, apart from Herdr 1's and the one a
 /// window without Herdr 1 gathered its tabs in before the app kept any.
 const PREFIX: &str = "space-";
@@ -206,6 +212,134 @@ impl Store {
         }
         self.save();
         true
+    }
+
+    /// Whether `(scope, workspace)` holds any driving Herdr 2 terminal tab
+    /// (herdr-core or tmux) that would be killed if the workspace were dropped.
+    pub(crate) fn has_driven_core_tabs(&self, scope: &Scope, workspace: &str) -> bool {
+        self.in_workspace(scope, workspace).any(|tab| {
+            matches!(
+                &tab.location,
+                Some(Location::CoreTerminal { observe: false, .. })
+            )
+        })
+    }
+
+    /// Records that the user explicitly asked to close or remove Herdr 1
+    /// `workspaces` on `scope`, so their disappearance forgets their tabs
+    /// instead of promoting them into kept workspaces.
+    pub(crate) fn mark_closing_herdr_workspaces(&mut self, scope: &Scope, workspaces: &[String]) {
+        let now = Instant::now();
+        self.closing_herdr
+            .retain(|(_, _, at)| now.saturating_duration_since(*at) < HERDR_TRANSITION_TTL);
+        for workspace in workspaces {
+            if workspace.is_empty() {
+                continue;
+            }
+            self.closing_herdr
+                .retain(|(saved, id, _)| saved != scope || id != workspace);
+            self.closing_herdr
+                .push((scope.clone(), workspace.clone(), now));
+        }
+        if self.closing_herdr.len() > MAX_TRANSITION_MARKS {
+            let excess = self.closing_herdr.len() - MAX_TRANSITION_MARKS;
+            self.closing_herdr.drain(..excess);
+        }
+    }
+
+    /// Clears a pending explicit-close mark when a worktree removal is refused.
+    pub(crate) fn unmark_closing_herdr_workspace(&mut self, scope: &Scope, workspace: &str) {
+        self.closing_herdr
+            .retain(|(saved, id, _)| saved != scope || id != workspace);
+    }
+
+    /// Whether `workspace` on `scope` was explicitly closed or removed by the
+    /// app recently.
+    pub(crate) fn is_closing_herdr_workspace(
+        &self,
+        scope: &Scope,
+        workspace: &str,
+        now: Instant,
+    ) -> bool {
+        self.closing_herdr.iter().any(|(saved, id, at)| {
+            saved == scope
+                && id == workspace
+                && now.saturating_duration_since(*at) < HERDR_TRANSITION_TTL
+        })
+    }
+
+    /// The kept workspace ID that Herdr 1 `old_workspace` on `scope` was
+    /// recently promoted to, if it is still kept.
+    pub(crate) fn promoted_workspace(
+        &self,
+        scope: &Scope,
+        old_workspace: &str,
+        now: Instant,
+    ) -> Option<&str> {
+        self.promoted_herdr
+            .iter()
+            .rev()
+            .find_map(|(saved, from, to, at)| {
+                (saved == scope
+                    && from == old_workspace
+                    && now.saturating_duration_since(*at) < HERDR_TRANSITION_TTL
+                    && self.kept_workspace(scope, to).is_some())
+                .then_some(to.as_str())
+            })
+    }
+
+    /// Promotes a closing Herdr 1 workspace that still holds driving Herdr 2
+    /// terminal tabs into a kept workspace, moving all of its tabs across
+    /// without ending any terminal. Idempotent across windows.
+    pub(crate) fn promote_workspace(
+        &mut self,
+        scope: &Scope,
+        old_workspace: &str,
+        label: &str,
+        cwd: &str,
+        custom: bool,
+    ) -> Option<String> {
+        let now = Instant::now();
+        if let Some(existing) = self.promoted_workspace(scope, old_workspace, now) {
+            return Some(existing.to_owned());
+        }
+        if !self.has_driven_core_tabs(scope, old_workspace) {
+            return None;
+        }
+        let safe_cwd = if cwd.len() <= MAX_CWD_BYTES && !cwd.contains('\0') {
+            cwd
+        } else {
+            ""
+        };
+        let safe_label = if clean_label(label).is_empty() {
+            old_workspace
+        } else {
+            label
+        };
+        let kept_id = self.keep_workspace(scope, safe_label, safe_cwd, custom)?;
+        for tab in &mut self.tabs {
+            if &tab.scope == scope && tab.workspace_id == old_workspace {
+                tab.workspace_id = kept_id.clone();
+            }
+        }
+        self.closed
+            .promote_workspace(scope, old_workspace, &kept_id);
+        self.promoted_herdr
+            .retain(|(_, _, _, at)| now.saturating_duration_since(*at) < HERDR_TRANSITION_TTL);
+        self.promoted_herdr
+            .retain(|(saved, from, _, _)| saved != scope || from != old_workspace);
+        self.promoted_herdr.push((
+            scope.clone(),
+            old_workspace.to_owned(),
+            kept_id.clone(),
+            now,
+        ));
+        if self.promoted_herdr.len() > MAX_TRANSITION_MARKS {
+            let excess = self.promoted_herdr.len() - MAX_TRANSITION_MARKS;
+            self.promoted_herdr.drain(..excess);
+        }
+        self.save();
+        Some(kept_id)
     }
 }
 

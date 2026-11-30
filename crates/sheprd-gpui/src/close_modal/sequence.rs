@@ -29,6 +29,19 @@ pub(crate) struct CloseRun {
     sent: Option<Instant>,
 }
 
+impl CloseRun {
+    /// Follows a Herdr 1 workspace promoted into a kept workspace mid-run,
+    /// dropping any remaining Herdr 1 picks while still closing remaining pages.
+    pub(crate) fn retarget_workspace(&mut self, scope: &Scope, from: &str, to: &str) {
+        if self.workspace.0 == *scope && self.workspace.1 == from {
+            self.workspace.1 = to.to_owned();
+            self.current = None;
+            self.sent = None;
+            self.rest.retain(|pick| matches!(pick, Pick::Page(_)));
+        }
+    }
+}
+
 impl SheprdWindow {
     /// Closes `tabs` of the focused workspace in order.
     pub(crate) fn close_tabs(

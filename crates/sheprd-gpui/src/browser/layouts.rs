@@ -143,6 +143,25 @@ impl Layouts {
         layouts.save();
     }
 
+    /// Moves a saved layout from a closing Herdr 1 workspace to the kept
+    /// workspace that replaced it. No-op when `from` had no saved layout or
+    /// `to` already has one (such as from another window).
+    pub(crate) fn move_workspace(cx: &mut App, scope: &Scope, from: &str, to: &str) {
+        let old_key = (scope.clone(), from.to_owned());
+        let new_key = (scope.clone(), to.to_owned());
+        let present = cx
+            .try_global::<Self>()
+            .is_some_and(|layouts| layouts.layouts.contains_key(&old_key));
+        if !present {
+            return;
+        }
+        let layouts = cx.global_mut::<Self>();
+        if let Some(layout) = layouts.layouts.remove(&old_key) {
+            layouts.layouts.entry(new_key).or_insert(layout);
+            layouts.save();
+        }
+    }
+
     /// Forgets the layouts of workspaces the daemon closed.
     pub(crate) fn forget_workspaces(cx: &mut App, scope: &Scope, closed: &[String]) {
         let Some(layouts) = cx.try_global::<Self>() else {
