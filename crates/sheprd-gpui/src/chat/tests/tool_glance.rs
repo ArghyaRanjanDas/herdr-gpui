@@ -43,6 +43,7 @@ fn folded_tools_keep_diff_counts_and_an_output_preview(cx: &mut TestAppContext) 
         ),
         cx,
     );
+    overlay::show_tool_card(&view, &program, 1, cx);
     assert!(cx.debug_bounds("chat-tool-details-1").is_none());
     assert!(cx.debug_bounds("chat-tool-diff-1-0").is_some());
     assert!(cx.debug_bounds("chat-tool-preview-1").is_some());
@@ -77,6 +78,7 @@ fn an_edit_too_large_to_compare_stays_listed_without_a_count(cx: &mut TestAppCon
     };
     let entries = vec![edit(1, "old\n".into()), edit(2, "x".repeat(128 * 1024))];
     let _stream = attach_with(&view, &program, snapshot(cursor(1, 0), entries), cx);
+    overlay::show_tool_card(&view, &program, 2, cx);
     assert!(cx.debug_bounds("chat-tool-diff-2-0").is_some());
     view.read_with(cx, |view, _| {
         let changed = view.chats.pane("w1:p1").unwrap().prepared.changed();

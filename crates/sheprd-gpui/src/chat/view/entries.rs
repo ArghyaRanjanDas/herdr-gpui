@@ -34,7 +34,7 @@ use steps::steps_label;
 
 /// Locations listed under a folded tool call.
 const LOCATIONS: usize = 3;
-fn tool_kind(kind: ToolKind) -> String {
+pub(super) fn tool_kind(kind: ToolKind) -> String {
     match kind {
         ToolKind::Read => fl!("chat-tool-read"),
         ToolKind::Edit => fl!("chat-tool-edit"),
@@ -62,7 +62,7 @@ pub(super) enum ToolState {
 
 impl ToolState {
     /// The word the card shows.
-    fn label(self) -> String {
+    pub(super) fn label(self) -> String {
         match self {
             Self::Done => fl!("chat-tool-state-done"),
             Self::Failed => fl!("chat-tool-state-failed"),
@@ -75,7 +75,7 @@ impl ToolState {
 
 /// Where a tool call's card says it stands: what it started when it
 /// started something, which can outlive the call, else the call.
-fn tool_state(activity: Option<ActivityState>, status: ToolStatus) -> ToolState {
+pub(super) fn tool_state(activity: Option<ActivityState>, status: ToolStatus) -> ToolState {
     match (activity, status) {
         (Some(ActivityState::Running), _) | (None, ToolStatus::InProgress) => ToolState::Running,
         (Some(ActivityState::Finished), _) | (None, ToolStatus::Completed) => ToolState::Done,
@@ -128,11 +128,20 @@ impl SheprdWindow {
         let Some(entry) = entries.get(index) else {
             return div().into_any_element();
         };
-        // A sub-agent's own steps are listed in its call's card.
-        if let EntryKind::Tool(tool) = &entry.kind
-            && tool.parent.is_some()
-        {
-            return div().into_any_element();
+        if let EntryKind::Tool(tool) = &entry.kind {
+            // Child calls belong to their parent. Keep a delivered page
+            // available even when the tool that wrote it is folded away.
+            if tool.parent.is_some() {
+                return div().into_any_element();
+            }
+            if !chat.shows_tool(entry.id) {
+                return match page_written(tool) {
+                    Some(path) => self
+                        .chat_column(self.render_chat_file_page(pane_id, entry.id, path, cx))
+                        .into_any_element(),
+                    None => div().into_any_element(),
+                };
+            }
         }
         chat.prepared
             .request_visible(entry.id, chat.expanded.contains(&entry.id));
@@ -277,11 +286,11 @@ impl SheprdWindow {
         let Some(entry) = entries.get(index) else {
             return div().into_any_element();
         };
-        let near = |index: Option<usize>| {
-            index
-                .and_then(|index| entries.get(index))
-                .and_then(|entry| side(&entry.kind))
+        let visible = |candidate: &&Entry| {
+            !matches!(candidate.kind, EntryKind::Tool(_)) || chat.shows_tool(candidate.id)
         };
+        let previous = entries[..index].iter().rev().find(visible);
+        let next = entries[index + 1..].iter().find(visible);
         let transcript = chat.session.transcript();
         // The current turn starts at the user's latest prompt.
         let current = entries
@@ -290,12 +299,9 @@ impl SheprdWindow {
             .is_none_or(|start| index >= start);
         let row = Row {
             entry,
-            previous: near(index.checked_sub(1)),
-            previous_guest: index
-                .checked_sub(1)
-                .and_then(|index| entries.get(index))
-                .and_then(|entry| guest_of(&entry.kind)),
-            next: near(index.checked_add(1)),
+            previous: previous.and_then(|e| side(&e.kind)),
+            previous_guest: previous.and_then(|e| guest_of(&e.kind)),
+            next: next.and_then(|e| side(&e.kind)),
             agent: chat.session.agent(),
             live: index + 1 == entries.len()
                 && transcript.status == sheprd_chat_protocol::Status::Working,

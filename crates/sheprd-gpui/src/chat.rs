@@ -54,6 +54,7 @@ mod summary;
 mod talk;
 mod terminal;
 mod text;
+mod tool_pane;
 pub(crate) mod turns;
 mod upload;
 mod user_text_file;

@@ -42,6 +42,23 @@ pub(super) fn open(
     (view, peer, cx)
 }
 
+/// Inspect the original tool card in its folded state for layout and output tests.
+pub(super) fn show_tool_card(
+    view: &Entity<SheprdWindow>,
+    program: &Program,
+    id: u64,
+    cx: &mut VisualTestContext,
+) {
+    view.update(cx, |view, cx| {
+        let chat = view.chats.pane_mut("w1:p1").unwrap();
+        chat.tool_pane.inspected = Some(EntryId(id));
+        chat.refresh_text();
+        chat.remeasure(EntryId(id));
+        cx.notify();
+    });
+    poll(view, program, cx);
+}
+
 /// Polls the window's chats, connecting them to `program`.
 pub(super) fn poll(view: &Entity<SheprdWindow>, program: &Program, cx: &mut VisualTestContext) {
     let path = program.path.clone();
