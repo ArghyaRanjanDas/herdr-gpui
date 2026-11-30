@@ -9,6 +9,7 @@ mod briefs;
 mod carry;
 mod checkpoint;
 mod commands;
+mod compact;
 mod guests;
 mod harness;
 mod keep;
@@ -230,6 +231,9 @@ pub(crate) struct Session<R: FnMut(Update)> {
     can_steer: bool,
     /// The whole commands of shell calls, which their titles cut short.
     commands: pull_requests::Commands,
+    /// Whether old tool output is being clipped, so the replacements that
+    /// clip it do not start clipping again.
+    compacting: bool,
     checkpoint: Option<checkpoint::Checkpoint>,
     config: Config,
     /// What the agent has been told besides the person's words.
@@ -374,6 +378,7 @@ impl<R: FnMut(Update)> Session<R> {
             can_load_session: false,
             can_steer: false,
             commands: pull_requests::Commands::default(),
+            compacting: false,
             config,
             context,
             deferred: Vec::new(),
@@ -634,8 +639,20 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    /// Drops the oldest entries once the transcript holds too many or too much.
+    /// Keeps the transcript within its bounds: clips old tool output first,
+    /// then drops the oldest entries if it still holds too many or too much.
     fn bound(&mut self) {
+        if self.compacting {
+            return;
+        }
+        let clipped = compact::compacted(&self.transcript.entries);
+        if !clipped.is_empty() {
+            self.compacting = true;
+            for entry in clipped {
+                self.emit(Change::Replace { entry });
+            }
+            self.compacting = false;
+        }
         let drop = keep_from(&self.transcript.entries);
         if drop > 0 {
             let before = self.transcript.entries[drop].id;

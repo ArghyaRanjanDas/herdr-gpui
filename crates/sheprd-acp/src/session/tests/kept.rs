@@ -336,16 +336,21 @@ fn a_late_update_to_an_entry_the_window_then_drops_is_kept() {
                 EntryKind::Tool(tool) if tool.call_id == "first"
             ))
     );
+    // Edits, which the window drops whole rather than clipping as it does
+    // finished command output.
+    let edit = |text: String| json!([{"type": "diff", "path": "/work/a", "newText": text}]);
     let big = "x".repeat(200 * 1024);
     for at in 0..9 {
-        harness.update(call(&format!("big-{at}"), &big, "completed"));
+        harness.update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": format!("big-{at}"),
+            "title": "edit", "kind": "edit", "status": "completed", "content": edit(big.clone())}),
+        );
     }
-    // "first" ends with output that takes the window past its bound, so the
+    // "first" ends with an edit that takes the window past its bound, so the
     // window drops it as it changes.
     harness.update(
         json!({"sessionUpdate": "tool_call_update", "toolCallId": "first",
-        "status": "completed", "content": [{"type": "content",
-        "content": {"type": "text", "text": "y".repeat(250 * 1024)}}]}),
+        "status": "completed", "content": edit("y".repeat(250 * 1024))}),
     );
     assert!(
         !harness.transcript().entries.iter().any(|entry| matches!(
