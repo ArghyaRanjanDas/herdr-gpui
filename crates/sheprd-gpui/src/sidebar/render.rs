@@ -274,7 +274,8 @@ impl SheprdWindow {
                 &endpoint.collapsed_repos
             };
             let kept_front = self.kept_in_front();
-            for (keeper, session) in sessions.keyed() {
+            let sharing = crate::shared_checkout::HostSharing::of(&sessions);
+            for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
                 let front = selected
                     .then(|| crate::session_model::Sessions::front_of(keeper, session, kept_front))
                     .flatten();
@@ -333,7 +334,6 @@ impl SheprdWindow {
                     crate::reorder::preview(&heights, plan.dragged(), slot)
                 });
                 let places = nesting::places(&entries.iter().map(|e| e.1).collect::<Vec<_>>());
-                let shared = crate::shared_checkout::SharedCheckouts::of(workspaces);
                 // Gap separates one repository from the next, not a parent from
                 // the linked worktrees under it. Reset per host.
                 let mut previous_indented = None;
@@ -583,7 +583,7 @@ impl SheprdWindow {
                                     (note.as_deref(), muted),
                                     theme,
                                 ),
-                                SharedPill::of(&shared, workspaces, index),
+                                SharedPill::of(&sharing, session_no, index),
                             ),
                             removing: removing_row,
                             status: shown_status,
@@ -645,7 +645,7 @@ impl SheprdWindow {
                         let name = super::accessibility::workspace_name(
                             label,
                             linked,
-                            shared.sharing(index),
+                            sharing.mark(session_no, index).map(|mark| mark.sharing),
                             shown_status,
                             muted,
                             row_cx.host,

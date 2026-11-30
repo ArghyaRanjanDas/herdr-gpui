@@ -10,7 +10,7 @@ use crate::{
     config::status_bar::Detail,
     endpoint::Endpoint,
     session_model::Sessions,
-    shared_checkout::SharedCheckouts,
+    shared_checkout::HostSharing,
     sidebar::workspaces::{
         displayed_workspace_status, visible_workspace_entries, workspace_badge, workspace_entries,
         workspace_label, workspace_note,
@@ -169,9 +169,9 @@ impl SheprdWindow {
         let kept_front = self.kept_in_front();
         let mut number = 0;
         let mut rows = Vec::new();
-        for (keeper, session) in sessions.keyed() {
+        let sharing = HostSharing::of(&sessions);
+        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
             let front = Sessions::front_of(keeper, session, kept_front);
-            let shared = SharedCheckouts::of(&session.workspaces);
             for (row, child) in workspace_entries(&session.workspaces) {
                 let workspace = &session.workspaces[row];
                 number += 1;
@@ -184,7 +184,7 @@ impl SheprdWindow {
                     focused: front == Some(workspace.id.as_str()),
                     number,
                     status: workspace.status,
-                    shared: SharedPill::of(&shared, &session.workspaces, row),
+                    shared: SharedPill::of(&sharing, session_no, row),
                 };
                 rows.push(self.hosted_row(workspace, child, &place, cx));
             }
@@ -232,7 +232,8 @@ impl SheprdWindow {
         let kept_front = self.kept_in_front();
         let mut number = 0;
         let mut rows = Vec::new();
-        for (keeper, session) in sessions.keyed() {
+        let sharing = HostSharing::of(sessions);
+        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
             let front = selected
                 .then(|| Sessions::front_of(keeper, session, kept_front))
                 .flatten();
@@ -241,7 +242,6 @@ impl SheprdWindow {
                 collapsed,
                 &self.config.sidebar_style.workspace_groups,
             );
-            let shared = SharedCheckouts::of(&session.workspaces);
             for (row, child, group) in visible_workspace_entries(
                 &session.workspaces,
                 collapsed,
@@ -267,7 +267,7 @@ impl SheprdWindow {
                     } else {
                         workspace.status
                     },
-                    shared: SharedPill::of(&shared, &session.workspaces, row),
+                    shared: SharedPill::of(&sharing, session_no, row),
                 };
                 rows.push(self.hosted_row(workspace, child, &place, cx));
             }

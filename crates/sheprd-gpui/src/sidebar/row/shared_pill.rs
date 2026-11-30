@@ -15,23 +15,23 @@ use gpui::{prelude::*, *};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::sidebar) struct SharedPill {
     pub(in crate::sidebar) sharing: Sharing,
-    /// The other workspace's name: the first one on the checkout, or for
-    /// that one, the first later one.
+    /// The other workspace's name: one whose agent works there too for a
+    /// contended row, else the first one on the checkout.
     pub(in crate::sidebar) partner: String,
 }
 
 impl SharedPill {
-    /// The pill of the row at `index` among `workspaces`, if it wears one.
+    /// The pill of workspace `index` in session `number` of a host, if its
+    /// row wears one.
     pub(in crate::sidebar) fn of(
-        shared: &crate::shared_checkout::SharedCheckouts,
-        workspaces: &[sheprd_session::Workspace],
+        sharing: &crate::shared_checkout::HostSharing,
+        number: usize,
         index: usize,
     ) -> Option<Self> {
-        let sharing = shared.sharing(index)?;
-        let partner = &workspaces[shared.partner(index)?];
+        let mark = sharing.mark(number, index)?;
         Some(Self {
-            sharing,
-            partner: crate::sidebar::workspaces::workspace_label(partner, false).to_owned(),
+            sharing: mark.sharing,
+            partner: mark.partner.clone(),
         })
     }
 

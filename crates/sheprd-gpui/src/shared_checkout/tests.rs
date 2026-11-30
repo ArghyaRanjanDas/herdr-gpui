@@ -1,5 +1,5 @@
 use super::*;
-use sheprd_session::{Keeper, Worktree};
+use sheprd_session::{Agent, Keeper, Worktree};
 
 fn workspace(
     id: &str,
@@ -27,11 +27,40 @@ fn workspace(
     }
 }
 
+fn session(workspaces: Vec<Workspace>) -> Session {
+    Session {
+        workspaces,
+        ..Session::default()
+    }
+}
+
+fn agent(workspace: &str, status: AgentStatus) -> Agent {
+    Agent {
+        focused: false,
+        identity: None,
+        name: "pi".into(),
+        pane: format!("{workspace}:p1"),
+        status,
+        tab: format!("{workspace}:t1"),
+        workspace: workspace.into(),
+    }
+}
+
+fn marks(sharing: &HostSharing, number: usize, count: usize) -> Vec<Option<(Sharing, &str)>> {
+    (0..count)
+        .map(|index| {
+            sharing
+                .mark(number, index)
+                .map(|mark| (mark.sharing, mark.partner.as_str()))
+        })
+        .collect()
+}
+
 const KEY: &str = "/code/sheprd/.git";
 
 #[test]
 fn a_later_workspace_on_the_main_checkout_shares_it() {
-    let workspaces = [
+    let workspaces = vec![
         workspace("main", "/code/sheprd", Some(KEY), false, AgentStatus::Idle),
         workspace("tree", "/trees/a", Some(KEY), true, AgentStatus::Idle),
         workspace(
@@ -53,17 +82,19 @@ fn a_later_workspace_on_the_main_checkout_shares_it() {
     assert!(!shared.is_later(0), "the first one stands for the checkout");
     assert!(!shared.is_later(1), "a linked worktree has its own folder");
     assert!(shared.is_later(2));
-    assert_eq!(shared.partner(2), Some(0));
-    assert_eq!(shared.partner(0), Some(2), "the first names the later one");
-    assert_eq!(shared.partner(1), None);
     assert!(!shared.is_later(3), "another repository");
-    assert_eq!(shared.sharing(0), None, "nothing collides while one works");
-    assert_eq!(shared.sharing(2), Some(Sharing::Quiet));
+    let sharing = HostSharing::of_sessions([&session(workspaces)]);
+    assert_eq!(
+        marks(&sharing, 0, 4),
+        [None, None, Some((Sharing::Quiet, "main")), None],
+        "nothing collides while only one works"
+    );
 }
 
+/// The contended rows name another working workspace, never an idle one.
 #[test]
-fn agents_working_on_one_checkout_at_once_contend() {
-    let workspaces = [
+fn agents_working_on_one_checkout_at_once_contend_and_name_each_other() {
+    let workspaces = vec![
         workspace(
             "main",
             "/code/sheprd",
@@ -86,15 +117,80 @@ fn agents_working_on_one_checkout_at_once_contend() {
             AgentStatus::Working,
         ),
     ];
-    let shared = SharedCheckouts::of(&workspaces);
-    assert_eq!(shared.sharing(0), Some(Sharing::Contended));
-    assert_eq!(shared.sharing(1), Some(Sharing::Quiet), "its agent is idle");
-    assert_eq!(shared.sharing(2), Some(Sharing::Contended));
+    let sharing = HostSharing::of_sessions([&session(workspaces)]);
+    assert_eq!(
+        marks(&sharing, 0, 3),
+        [
+            Some((Sharing::Contended, "fix")),
+            Some((Sharing::Quiet, "main")),
+            Some((Sharing::Contended, "main")),
+        ]
+    );
+}
+
+/// A blocked agent takes the workspace's status, but a working agent beside
+/// it still changes the checkout's files.
+#[test]
+fn a_working_agent_behind_a_blocked_one_still_contends() {
+    let mut first = session(vec![
+        workspace(
+            "main",
+            "/code/sheprd",
+            Some(KEY),
+            false,
+            AgentStatus::Blocked,
+        ),
+        workspace(
+            "fix",
+            "/code/sheprd",
+            Some(KEY),
+            false,
+            AgentStatus::Working,
+        ),
+    ]);
+    first.agents = vec![
+        agent("main", AgentStatus::Blocked),
+        agent("main", AgentStatus::Working),
+        agent("fix", AgentStatus::Working),
+    ];
+    let sharing = HostSharing::of_sessions([&first]);
+    assert_eq!(
+        marks(&sharing, 0, 2),
+        [
+            Some((Sharing::Contended, "fix")),
+            Some((Sharing::Contended, "main")),
+        ]
+    );
+}
+
+/// Herdr 1 and the app's own herdr-core workspaces can open one folder: the
+/// rows do not nest across sessions, but both are marked.
+#[test]
+fn sharing_reaches_across_a_hosts_sessions() {
+    let herdr_1 = session(vec![workspace(
+        "main",
+        "/code/sheprd",
+        Some(KEY),
+        false,
+        AgentStatus::Working,
+    )]);
+    let mut kept = workspace("kept", "/code/sheprd", Some(KEY), false, AgentStatus::Idle);
+    kept.keeper = Keeper::App;
+    let core = session(vec![kept]);
+    assert!(!SharedCheckouts::of(&core.workspaces).is_later(0));
+    let sharing = HostSharing::of_sessions([&herdr_1, &core]);
+    assert_eq!(marks(&sharing, 0, 1), [None]);
+    assert_eq!(marks(&sharing, 1, 1), [Some((Sharing::Quiet, "main"))]);
+    let mut core = core;
+    core.agents = vec![agent("kept", AgentStatus::Working)];
+    let sharing = HostSharing::of_sessions([&herdr_1, &core]);
+    assert_eq!(marks(&sharing, 0, 1), [Some((Sharing::Contended, "kept"))]);
+    assert_eq!(marks(&sharing, 1, 1), [Some((Sharing::Contended, "main"))]);
 }
 
 #[test]
 fn a_shell_that_left_the_checkout_shares_nothing() {
-    let workspaces = [
+    let workspaces = vec![
         workspace(
             "main",
             "/code/sheprd",
@@ -110,8 +206,7 @@ fn a_shell_that_left_the_checkout_shares_nothing() {
             AgentStatus::Working,
         ),
     ];
-    let shared = SharedCheckouts::of(&workspaces);
-    assert!(!shared.is_later(1));
-    assert_eq!(shared.sharing(0), None);
-    assert_eq!(shared.sharing(1), None);
+    assert!(!SharedCheckouts::of(&workspaces).is_later(1));
+    let sharing = HostSharing::of_sessions([&session(workspaces)]);
+    assert_eq!(marks(&sharing, 0, 2), [None, None]);
 }

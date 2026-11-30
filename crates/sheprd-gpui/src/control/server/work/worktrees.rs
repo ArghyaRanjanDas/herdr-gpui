@@ -22,25 +22,24 @@ pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Re
         Err(error) => return error,
     };
     let endpoint = &view.endpoints[found.index];
-    let worktrees = view
-        .sessions(found.index)
+    let sessions = view.sessions(found.index);
+    let sharing = crate::shared_checkout::HostSharing::of(&sessions);
+    let worktrees = sessions
         .core
         .as_ref()
         .map(|core| {
-            let shared = crate::shared_checkout::SharedCheckouts::of(&core.workspaces);
             core.workspaces
                 .iter()
-                .enumerate()
-                .filter_map(|(index, workspace)| {
+                .filter_map(|workspace| {
                     Some(WorktreeInfo {
                         host: endpoint.id.clone(),
                         workspace: workspace.id.clone(),
                         path: workspace.cwd.clone(),
                         branch: workspace.branch.clone(),
                         linked: workspace.worktree.as_ref()?.linked,
-                        shared_checkout: shared
-                            .sharing(index)
-                            .map(|sharing| sharing.name().to_owned()),
+                        shared_checkout: sharing
+                            .mark_of(&sessions, sheprd_session::Keeper::App, &workspace.id)
+                            .map(|mark| mark.sharing.name().to_owned()),
                     })
                 })
                 .take(512)

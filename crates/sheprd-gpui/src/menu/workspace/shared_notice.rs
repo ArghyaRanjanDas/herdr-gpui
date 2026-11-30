@@ -7,7 +7,7 @@ use crate::i18n::fl;
 use crate::{
     SheprdWindow,
     menu::{WorkspaceAction, WorkspaceMenuAction, accent},
-    shared_checkout::{SharedCheckouts, Sharing},
+    shared_checkout::{HostSharing, Sharing},
 };
 use gpui::{prelude::*, *};
 
@@ -17,19 +17,9 @@ impl SheprdWindow {
     fn workspace_sharing(&self) -> Option<(Sharing, String)> {
         let target = self.menu.target.as_ref()?;
         let sessions = self.sessions(self.selected_endpoint);
-        sessions.each().find_map(|session| {
-            let workspaces = &session.workspaces;
-            let index = workspaces.iter().position(|workspace| {
-                workspace.id == target.id && workspace.keeper == target.keeper
-            })?;
-            let shared = SharedCheckouts::of(workspaces);
-            let sharing = shared.sharing(index)?;
-            let partner = &workspaces[shared.partner(index)?];
-            Some((
-                sharing,
-                crate::sidebar::workspace_label(partner, false).to_owned(),
-            ))
-        })
+        let sharing = HostSharing::of(&sessions);
+        let mark = sharing.mark_of(&sessions, target.keeper, &target.id)?;
+        Some((mark.sharing, mark.partner.clone()))
     }
 
     /// The notice under the popover's header, when its workspace shares its
