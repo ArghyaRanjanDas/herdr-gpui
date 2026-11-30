@@ -25,9 +25,9 @@ final class AnsweredQuestionsTests: XCTestCase {
         )
     }
 
-    private func record(_ outcome: AnsweredQuestion.Outcome, permission: PermissionId = 7, pane: String = "w1-p3", at: Date? = nil) {
+    private func record(_ outcome: AnsweredQuestion.Outcome, permission: PermissionId = 7, pane: String = "w1-p3", question: String = "gh api graphql", at: Date? = nil) {
         AnsweredQuestions.record(
-            AnsweredQuestion(computer: "AB", pane: pane, permission: permission, outcome: outcome, at: at ?? now),
+            AnsweredQuestion(computer: "AB", pane: pane, permission: permission, question: question, outcome: outcome, at: at ?? now),
             in: defaults
         )
     }
@@ -55,6 +55,13 @@ final class AnsweredQuestionsTests: XCTestCase {
 
     func testAnotherChatsQuestionStillAsks() {
         record(.answered, pane: "w1-p4")
+        XCTAssertEqual(drawn(asking(7)), asking(7))
+    }
+
+    /// Another computer's activity can name this chat and permission, but
+    /// not show its question; answering it hides nothing on the real one.
+    func testADifferentQuestionStillAsks() {
+        record(.answered, question: "rm -rf build")
         XCTAssertEqual(drawn(asking(7)), asking(7))
     }
 

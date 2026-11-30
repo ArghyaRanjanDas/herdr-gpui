@@ -37,7 +37,7 @@ struct AnswerIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
         let permission = PermissionId(UInt64(max(0, permission)))
-        let outcome: AnsweredQuestion.Outcome
+        let outcome: AnsweredQuestion.Outcome?
         var failure: Error?
         do {
             try await BackgroundCommands.answerFromActivity(
@@ -49,16 +49,19 @@ struct AnswerIntent: LiveActivityIntent {
             )
             outcome = .answered
         } catch BackgroundCommands.Failure.notWaiting {
-            // Its buttons have nothing left to do.
-            outcome = .answered
+            // Answered already, or an activity another computer started
+            // naming this chat: either way, leave the card to the
+            // computer's own pushes, so no card can hide a real question.
+            outcome = nil
+            failure = BackgroundCommands.Failure.notWaiting
         } catch {
             outcome = .failed(error.localizedDescription)
             failure = error
         }
         // The activity shows the outcome at once (`AnsweredQuestions`),
         // rather than when the computer's next push arrives.
-        if let store = LiveActivityStyleSetting.store {
-            let answer = AnsweredQuestion(computer: computer, pane: pane, permission: permission, outcome: outcome, at: .now)
+        if let outcome, let store = LiveActivityStyleSetting.store {
+            let answer = AnsweredQuestion(computer: computer, pane: pane, permission: permission, question: question, outcome: outcome, at: .now)
             AnsweredQuestions.record(answer, in: store)
             await ActivityTokens.redraw()
         }

@@ -8,7 +8,7 @@ import Foundation
 /// the app group, and the widget draws the activity through it.
 public struct AnsweredQuestion: Codable, Hashable, Sendable {
     public enum Outcome: Codable, Hashable, Sendable {
-        /// The chat took the answer, or no longer waits on the question.
+        /// The chat took the answer.
         case answered
         /// The answer did not go, for this reason.
         case failed(String)
@@ -18,19 +18,23 @@ public struct AnsweredQuestion: Codable, Hashable, Sendable {
     public var computer: String
     public var pane: String
     public var permission: PermissionId
+    /// The question as the activity showed it: another computer's activity
+    /// naming the same chat and permission shows a different one.
+    public var question: String
     public var outcome: Outcome
     public var at: Date
 
-    public init(computer: String, pane: String, permission: PermissionId, outcome: Outcome, at: Date) {
+    public init(computer: String, pane: String, permission: PermissionId, question: String, outcome: Outcome, at: Date) {
         self.computer = computer
         self.pane = pane
         self.permission = permission
+        self.question = question
         self.outcome = outcome
         self.at = at
     }
 
-    func names(_ facts: ChatActivityFacts, _ permission: PermissionId) -> Bool {
-        computer == facts.computerId && pane == facts.pane && self.permission == permission
+    func names(_ facts: ChatActivityFacts, _ permission: PermissionId, _ question: String) -> Bool {
+        computer == facts.computerId && pane == facts.pane && self.permission == permission && self.question == question
     }
 }
 
@@ -43,7 +47,7 @@ public enum AnsweredQuestions {
     /// Records `answer`, replacing any earlier outcome for its question.
     public static func record(_ answer: AnsweredQuestion, in defaults: UserDefaults) {
         var answers = load(from: defaults, now: answer.at).filter {
-            !($0.computer == answer.computer && $0.pane == answer.pane && $0.permission == answer.permission)
+            !($0.computer == answer.computer && $0.pane == answer.pane && $0.permission == answer.permission && $0.question == answer.question)
         }
         answers.append(answer)
         let kept = Array(answers.suffix(limit))
@@ -66,8 +70,8 @@ public enum AnsweredQuestions {
         _ state: ChatActivityState,
         in answers: [AnsweredQuestion]
     ) -> AnsweredQuestion.Outcome? {
-        guard state.phase == .question, let permission = state.permission else { return nil }
-        return answers.last { $0.names(facts, permission) }?.outcome
+        guard state.phase == .question, let permission = state.permission, let question = state.question else { return nil }
+        return answers.last { $0.names(facts, permission, question) }?.outcome
     }
 }
 
