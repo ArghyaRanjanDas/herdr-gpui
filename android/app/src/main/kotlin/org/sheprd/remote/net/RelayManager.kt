@@ -126,14 +126,16 @@ class RelayManager(private val context: Context) {
         proxyCache.closeAll()
     }
 
-    @Synchronized
     fun removeComputer(deviceId: String) {
-        closeProxies(deviceId)
-        if (!keyFile.exists()) return
-        val map = runCatching { loadExisting() }.getOrNull() ?: return
-        if (deviceId in map.devices) {
-            runCatching { persist(map.copy(devices = map.devices - deviceId)) }
+        synchronized(this) {
+            if (keyFile.exists()) {
+                val map = runCatching { loadExisting() }.getOrNull()
+                if (map != null && deviceId in map.devices) {
+                    runCatching { persist(map.copy(devices = map.devices - deviceId)) }
+                }
+            }
         }
+        closeProxies(deviceId)
     }
 
     private fun loadOrCreate(): StoredMap {

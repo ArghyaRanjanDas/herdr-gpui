@@ -12,6 +12,9 @@ import org.sheprd.model.Base64Url
 import org.sheprd.model.RelayRecord
 import org.sheprd.tunnel.Tunnel
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class RelayProxyCacheTest {
     private val rng = SecureRandom()
@@ -61,6 +64,52 @@ class RelayProxyCacheTest {
 
             val cleared = cache.originsFor("dev-1", null) { keys }
             assertTrue(cleared.isEmpty())
+        } finally {
+            cache.closeAll()
+        }
+    }
+
+    @Test
+    fun concurrentCloseWhileLoadingKeysDoesNotDeadlockOrResurrectProxies() {
+        val managerLock = Any()
+        var proxyCreates = 0
+        val cache = RelayProxyCache { endpoint, routeBytes, identity, dialKey, tunnelKey ->
+            proxyCreates += 1
+            RelayProxy(endpoint, routeBytes, identity, dialKey, tunnelKey)
+        }
+        val keys = testKeys()
+        val rec = RelayRecord(
+            route = Base64Url.encode(ByteArray(32) { 2 }),
+            identity = randomIdentityB64(),
+            relays = listOf("https://r1.example"),
+        )
+        val enteredKeysProvider = CountDownLatch(1)
+        val closeCompleted = CountDownLatch(1)
+        val reconnectDone = CountDownLatch(1)
+        var originsResult: List<String>? = null
+
+        try {
+            // Thread 1 simulates background reconnect calling originsFor -> keysProvider (takes managerLock).
+            val t1 = thread {
+                originsResult = cache.originsFor("dev-race", rec) {
+                    enteredKeysProvider.countDown()
+                    assertTrue(closeCompleted.await(5, TimeUnit.SECONDS))
+                    synchronized(managerLock) { keys }
+                }
+                reconnectDone.countDown()
+            }
+
+            // Thread 2 simulates Forget button: takes managerLock, then closes proxies.
+            assertTrue(enteredKeysProvider.await(5, TimeUnit.SECONDS))
+            synchronized(managerLock) {
+                cache.close("dev-race")
+            }
+            closeCompleted.countDown()
+
+            assertTrue("Reconnect thread must finish without deadlock", reconnectDone.await(5, TimeUnit.SECONDS))
+            t1.join(5_000)
+            assertEquals(emptyList<String>(), originsResult)
+            assertEquals(0, proxyCreates)
         } finally {
             cache.closeAll()
         }
