@@ -69,7 +69,7 @@ while IFS= read -r -d '' stamp; do
   unit_dir=$(dirname "$stamp")
   profile_dir=$(dirname "$(dirname "$unit_dir")")
   rm -rf "$unit_dir" "$profile_dir/.fingerprint/$(basename "$unit_dir")"
-done < <(find target \( -path '*/build/*/invoked.timestamp' -o -path '*/build/*/build-script-*' \) -type f -atime "+$stale_days" -print0)
+done < <(find target \( -path '*/build/*/invoked.timestamp' -o -path '*/build/*/build-script-*' \) -not -path '*/build/*/out/*' -type f -atime "+$stale_days" -print0)
 find target \( -path '*/build' -o -path '*/.fingerprint' -o -name '.ci-clean-v2' \) -prune -o -type f -atime "+$stale_days" -exec rm -f {} +
 find target -mindepth 1 -not -path '*/build/*' -not -path '*/.fingerprint/*' -type d -empty -delete
 over "$limit_gb" || { report "dropped what no build read in $stale_days days"; exit 0; }
