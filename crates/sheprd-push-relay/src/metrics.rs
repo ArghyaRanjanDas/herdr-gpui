@@ -7,6 +7,7 @@
 use crate::{
     credential::DeviceId,
     devices::{Counts, Devices},
+    handle::Platform,
     relay::Reply,
 };
 use serde::Serialize;
@@ -68,14 +69,32 @@ impl From<Reply> for Challenge {
 }
 
 labels! {
-    /// Which rate limit refused a request; `apns` is Apple's own 429.
+    /// Which rate limit refused a request; `apns` and `fcm` are upstream 429s.
     Limit {
         Apns => "apns",
         Attest => "attest",
         Device => "device",
+        Fcm => "fcm",
         Handle => "handle",
         Revoke => "revoke",
         Source => "source",
+    }
+}
+
+labels! {
+    /// Which push platform a push targeted.
+    PushPlatform {
+        Apns => "apns",
+        Fcm => "fcm",
+    }
+}
+
+impl From<Platform> for PushPlatform {
+    fn from(platform: Platform) -> Self {
+        match platform {
+            Platform::Apns => Self::Apns,
+            Platform::Fcm => Self::Fcm,
+        }
     }
 }
 
@@ -107,6 +126,7 @@ pub struct Metrics {
     kinds: [AtomicU64; Kind::ALL.len()],
     limited: [AtomicU64; Limit::ALL.len()],
     logins: [AtomicU64; Login::ALL.len()],
+    platforms: [AtomicU64; PushPlatform::ALL.len()],
     pushes: [AtomicU64; Reply::ALL.len()],
     revocations: [AtomicU64; Reply::ALL.len()],
     started: Instant,
@@ -122,6 +142,7 @@ impl Default for Metrics {
             kinds: Default::default(),
             limited: Default::default(),
             logins: Default::default(),
+            platforms: Default::default(),
             pushes: Default::default(),
             revocations: Default::default(),
             started: Instant::now(),
@@ -160,6 +181,11 @@ impl Metrics {
     /// A push asked for, before any check.
     pub fn kind(&self, push_type: PushType) {
         add(&self.kinds[Kind::from(push_type).index()]);
+    }
+
+    /// Which upstream push platform (APNs or FCM) an opened handle targeted.
+    pub fn platform(&self, platform: Platform) {
+        add(&self.platforms[PushPlatform::from(platform).index()]);
     }
 
     /// What a push was answered.
@@ -209,6 +235,11 @@ impl Metrics {
                 Limit::label,
             ),
             logins_failed: load(&self.logins, Login::Failed.index()),
+            platforms: labelled(
+                PushPlatform::ALL,
+                |platform| load(&self.platforms, platform.index()),
+                PushPlatform::label,
+            ),
             pushes: labelled(
                 Reply::ALL,
                 |reply| load(&self.pushes, reply.index()),
@@ -260,11 +291,21 @@ impl Metrics {
             &mut out,
             "sheprd_push_relay_push_types_total",
             "counter",
-            "Pushes asked for, by APNs push type.",
+            "Pushes asked for, by push type.",
             "type",
             Kind::ALL,
             Kind::label,
             |kind| load(&self.kinds, kind.index()),
+        );
+        series(
+            &mut out,
+            "sheprd_push_relay_push_platforms_total",
+            "counter",
+            "Pushes routed upstream, by push platform.",
+            "platform",
+            PushPlatform::ALL,
+            PushPlatform::label,
+            |platform| load(&self.platforms, platform.index()),
         );
         series(
             &mut out,
@@ -365,6 +406,7 @@ pub struct Totals {
     pub kinds: Vec<(&'static str, u64)>,
     pub limited: Vec<(&'static str, u64)>,
     pub logins_failed: u64,
+    pub platforms: Vec<(&'static str, u64)>,
     pub pushes: Vec<(&'static str, u64)>,
     pub revocations: Vec<(&'static str, u64)>,
     pub uptime_secs: u64,

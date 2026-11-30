@@ -14,7 +14,9 @@ use hkdf::Hkdf;
 use p256::{PublicKey, SecretKey};
 use serde_json::{Value, json};
 use sha2::Sha256;
-use sheprd_chat_protocol::{Permission, PermissionId, PermissionKind, PermissionOption};
+use sheprd_chat_protocol::{
+    Permission, PermissionId, PermissionKind, PermissionOption, Question, QuestionOption,
+};
 use std::path::PathBuf;
 
 pub(super) const COMPUTER: &str =
@@ -116,10 +118,10 @@ pub(super) fn json(bytes: &[u8]) -> Value {
 #[test]
 fn a_question_shows_only_a_cover_to_apns() {
     let sealed = Sealed::new(&question(), COMPUTER.to_owned(), 2);
-    assert_eq!(
-        sealed.permission.as_ref().unwrap().options.len(),
-        MAX_OPTIONS
-    );
+    let sealed_permission = sealed.permission.as_ref().unwrap();
+    // All options and the full title travel sealed for instant display on tap.
+    assert_eq!(sealed_permission.options.len(), 5);
+    assert_eq!(sealed_permission.title, "Run `git push origin fix/mise`?");
     let push = push(sealed.clone(), "chat-w1:p2", fixed_seal).unwrap();
     assert_eq!(push.push_type, PushType::Alert);
     assert_eq!(push.priority, Priority::High);
@@ -328,4 +330,116 @@ fn a_wizz_interrupts_and_tells_the_phone_to_buzz() {
     // Any other push leaves the key out, as phones before it expect.
     let plain = Sealed::new(&question(), COMPUTER.to_owned(), 0);
     assert!(serde_json::to_value(&plain).unwrap().get("wizz").is_none());
+}
+
+#[test]
+fn a_generic_question_omits_preview_and_caps_action_options() {
+    let mut asked = question();
+    asked.body.clear();
+    let perm = asked.permission.as_mut().unwrap();
+    perm.title.clear();
+    perm.question = None;
+    let sealed = Sealed::new(&asked, COMPUTER.to_owned(), 1);
+    let perm_json = serde_json::to_value(sealed.permission.as_ref().unwrap()).unwrap();
+    assert!(perm_json.get("title").is_none());
+    assert!(perm_json.get("question").is_none());
+    assert_eq!(
+        sealed.permission.as_ref().unwrap().options.len(),
+        MAX_OPTIONS
+    );
+}
+
+#[test]
+fn a_huge_question_preview_drops_before_erasing_the_body() {
+    let mut asked = question();
+    let perm = asked.permission.as_mut().unwrap();
+    perm.title = "x".repeat(4_000);
+    perm.question = Some(Question {
+        header: Some("Huge".to_owned()),
+        multiple: true,
+        options: (0..20)
+            .map(|i| QuestionOption {
+                description: Some(format!("Long description {i} {}", "y".repeat(120))),
+                label: format!("Choice {i}"),
+            })
+            .collect(),
+        text: "z".repeat(4_000),
+    });
+    let sent = push(
+        Sealed::new(&asked, COMPUTER.to_owned(), 1),
+        &asked.tag,
+        fixed_seal,
+    )
+    .unwrap();
+    assert!(sent.body.len() <= MAX_PAYLOAD, "{}", sent.body.len());
+    let opened: Sealed =
+        serde_json::from_slice(&open(json(&sent.body)["sealed"].as_str().unwrap())).unwrap();
+    // Notification body and first four action buttons survive intact.
+    assert_eq!(opened.body, asked.body);
+    let opened_perm = opened.permission.as_ref().unwrap();
+    assert_eq!(opened_perm.title, "");
+    assert_eq!(opened_perm.question, None);
+    assert_eq!(opened_perm.options.len(), MAX_OPTIONS);
+}
+
+/// `Fixtures/notify/question.json`: a structured question with choices,
+/// sealed as the phone opens it. `HERDR_UPDATE_FIXTURES=1` rewrites it.
+#[test]
+fn the_structured_question_fixture_opens_to_its_plaintext() {
+    let asked = Notification {
+        body: "Which storage backend should we use?".to_owned(),
+        permission: Some(Permission {
+            guest: None,
+            call_id: None,
+            id: PermissionId(12),
+            options: vec![
+                option("answer-0", PermissionKind::AllowOnce, "SQLite"),
+                option("answer-1", PermissionKind::AllowOnce, "Postgres"),
+                option("reject", PermissionKind::RejectOnce, "Answer in the chat"),
+            ],
+            question: Some(Question {
+                header: Some("Storage".to_owned()),
+                multiple: true,
+                options: vec![
+                    QuestionOption {
+                        description: Some("Single local file, zero setup.".to_owned()),
+                        label: "SQLite".to_owned(),
+                    },
+                    QuestionOption {
+                        description: Some("Shared across machines.".to_owned()),
+                        label: "Postgres".to_owned(),
+                    },
+                ],
+                text: "Which storage backend should we use?".to_owned(),
+            }),
+            title: "Which storage backend should we use?".to_owned(),
+        }),
+        ..question()
+    };
+    let sealed = Sealed::new(&asked, COMPUTER.to_owned(), 1);
+    let sent = push(sealed.clone(), "chat-w1:p2", fixed_seal).unwrap();
+    let text = String::from_utf8(sent.body.clone()).unwrap();
+    assert!(!text.contains("SQLite"));
+    let fixture = json!({
+        "device_private_key": URL_SAFE_NO_PAD.encode(device().to_bytes()),
+        "plaintext": sealed,
+        "apns": json(&sent.body),
+    });
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+        "../../ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/notify/question.json",
+    );
+    if std::env::var_os("HERDR_UPDATE_FIXTURES").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap());
+        std::fs::write(&path, text).unwrap();
+    }
+    let expected: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        fixture,
+        expected,
+        "{} is out of date; run with HERDR_UPDATE_FIXTURES=1",
+        path.display()
+    );
+    let opened = open(expected["apns"]["sealed"].as_str().unwrap());
+    assert_eq!(opened, serde_json::to_vec(&sealed).unwrap());
 }

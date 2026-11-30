@@ -9,6 +9,7 @@ pub(crate) struct Stores {
     agent_skill: crate::agent_skill::AgentSkill,
     app_rename: crate::app_rename::AppRename,
     browser_tabs: crate::browser::Store,
+    cached_checkouts: crate::core_terminals::CachedCheckouts,
     chat_drafts: crate::chat::drafts::Drafts,
     chat_modes: crate::chat::modes::Remembered,
     dispatch_history: crate::dispatch::History,
@@ -52,6 +53,7 @@ impl Stores {
             agent_skill: read(personal, crate::agent_skill::AgentSkill::load),
             app_rename: read(personal, crate::app_rename::AppRename::load),
             browser_tabs,
+            cached_checkouts: read(personal, crate::core_terminals::CachedCheckouts::load),
             chat_drafts: read(personal, crate::chat::drafts::Drafts::load),
             chat_modes: read(personal, crate::chat::modes::Remembered::load),
             dispatch_history: read(personal, crate::dispatch::History::load),
@@ -83,6 +85,7 @@ impl Stores {
             state.install(cx);
         }
         self.browser_tabs.install(cx);
+        self.cached_checkouts.install(cx);
         self.group_layouts.install(cx);
         self.worktree_notes.install(cx);
         self.review_viewed.install(cx);

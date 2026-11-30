@@ -19,6 +19,7 @@ fn session(agent: &str, kind: SessionKind, value: &str) -> AgentSession {
 fn pane(agent: Option<&str>, session: Option<AgentSession>) -> Pane {
     Pane {
         pane_id: "p".into(),
+        terminal_id: None,
         tab_id: "t".into(),
         cwd: Some("/w".into()),
         foreground_cwd: None,

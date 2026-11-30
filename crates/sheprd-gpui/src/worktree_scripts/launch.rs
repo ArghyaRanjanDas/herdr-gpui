@@ -152,6 +152,21 @@ pub(crate) fn created_tab(response: &Value) -> crate::Result<(String, String)> {
         .ok_or(Error::Response.into())
 }
 
+/// The `terminal_id` of the root pane a `tab.create` response made, when the
+/// daemon included it. Herdr allocates a fresh `terminal_id` after every
+/// restart, so verifying it prevents delivering a line to a replacement daemon.
+pub(crate) fn created_tab_terminal(response: &Value) -> Option<String> {
+    let result = response_result(response).ok()?;
+    (result["type"] == "tab_created")
+        .then(|| {
+            result["root_pane"]["terminal_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten()
+}
+
 fn response_result(response: &Value) -> crate::Result<&Value> {
     match response.get("error").filter(|error| !error.is_null()) {
         Some(error) => Err(crate::daemon::Error::Response(error.clone()).into()),

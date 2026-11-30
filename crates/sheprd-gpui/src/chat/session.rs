@@ -123,6 +123,12 @@ impl Session {
         self.snapshots
     }
 
+    /// Differs whenever the transcript may have changed: snapshots and
+    /// changes applied.
+    pub(crate) fn changes(&self) -> (u64, u64) {
+        (self.snapshots, self.revision)
+    }
+
     /// Whether a snapshot changed the last entry since this was last asked.
     /// A snapshot drops the revisions, so only it can tell a reply that grew
     /// while the connection was down from the same reply sent again.

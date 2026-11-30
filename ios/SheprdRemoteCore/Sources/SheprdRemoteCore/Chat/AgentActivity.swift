@@ -192,4 +192,41 @@ public struct ChangedText: Hashable, Sendable, Identifiable {
     public var old: String?
     public var new: String
     public var id: String { path }
+
+    public init(path: String, old: String?, new: String) {
+        self.path = path
+        self.old = old
+        self.new = new
+    }
+
+    /// Lines only in `new` (added) and only in `old` (removed).
+    public var lineCounts: LineCounts {
+        let before = (old ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+        let after = new.split(separator: "\n", omittingEmptySubsequences: false)
+        let common = Set(before).intersection(after)
+        return LineCounts(
+            added: after.count { !common.contains($0) },
+            removed: before.count { !common.contains($0) }
+        )
+    }
+
+    /// Removed lines then added ones: the change, not a minimal diff.
+    public var changedLines: [(mark: String, text: String)] {
+        let before = (old ?? "").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let after = new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let common = Set(before).intersection(after)
+        return before.filter { !common.contains($0) }.map { ("-", $0) }
+            + after.filter { !common.contains($0) }.map { ("+", $0) }
+    }
+}
+
+/// Added and removed line counts of one or more edits.
+public struct LineCounts: Hashable, Sendable {
+    public var added: Int
+    public var removed: Int
+
+    public init(added: Int, removed: Int) {
+        self.added = added
+        self.removed = removed
+    }
 }

@@ -779,6 +779,37 @@ host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
 
+## Voice mode
+
+The waveform button beside the composer's send button opens voice mode over
+that chat pane, or `sheprd chat voice [on|off|toggle] [--pane ID]`
+([CLI](cli.md)). It covers the pane, not the window: the agent's name, how
+long voice mode has been open, big layered waves coloured for the moment
+(blue listening, orange working, terracotta speaking, grey muted, red after a
+failure), what is going on, and round controls for the microphone,
+the step at hand (send now, interrupt, stop the agent, try again), and a red
+button that ends it. Escape ends it too, and so does the pane leaving the
+screen or turning back to its terminal.
+
+The microphone listens until you pause for about 1.3 seconds
+(`voice/listen.rs`). The recording goes to the transcription provider chosen in
+Settings > Voice (`voice/transcribe.rs`), off the UI thread, and the words go to
+the chat as a normal prompt whose origin says `spoken`. The answer is followed
+in the transcript after that prompt (`chat/talk/turn.rs`, the phone's
+`SpokenTurn`), even once a long turn trims the prompt from the kept entries, and
+it ends at the turn's summary, at an idle chat after it worked, or when the
+chat fails or exits. The speaking voice reads each sentence as it arrives
+(`voice/reply.rs`), the system voice when none is connected or it fails, and
+then the microphone opens again. The microphone is closed while the agent
+works and speaks, so it never hears the answer. A transcription that fails
+shows a notice and listens again: the desktop has no speech recognition of its
+own to fall back on. Without a transcription provider, voice mode asks for one
+and offers **Open Voice settings**, and starts once one is chosen.
+
+The conversation's steps are pure state (`chat/talk/conversation.rs`) that the
+window carries out, tested without a microphone or provider. The waves ask for
+frames only while they show, and hold still when the system reduces motion.
+
 ## What the agent is told
 
 `Command::Prompt` carries an optional `Origin`: the device (`desktop`,
@@ -814,6 +845,15 @@ iPhone and iPad app's `phone-app.md` follows `phone.md`, so says it once
 through it). An older program ignores the origin field, and an older client sends none.
 Antigravity receives direct prompts without these annotations or Sheprd's
 prompt templates and memory notes.
+A message the person said aloud carries `spoken` in its origin, which the
+remote control daemon keeps from the phone's claimed origin (the one part
+only the phone knows). Its note ends with `spoken.md`, which asks for an
+answer written for the ear, the way Moltis's voice reply mode does, and its
+tag says `spoken="yes"`, so a client reading the conversation back, restored
+logs included, marks the message as spoken and its answer as read aloud. The
+iPhone and iPad app's voice mode and the desktop's ([Voice mode](#voice-mode))
+set it and read the answer aloud as it streams in; both mark such a prompt
+**Spoken** in the conversation.
 The transcript shows only the person's words, and keeps what went ahead of
 them in the user entry's optional `note`: the note and, on a live prompt, a
 handed-over conversation; on a replay or a restored log, the note alone. The

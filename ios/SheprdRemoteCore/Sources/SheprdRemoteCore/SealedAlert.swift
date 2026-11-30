@@ -30,6 +30,24 @@ public struct SealedAlert: Codable, Hashable, Sendable {
     public struct Permission: Codable, Hashable, Sendable {
         public var id: PermissionId
         public var options: [ChatActivityState.Option]
+        /// Full permission title for showing the question sheet at once on
+        /// tap; absent from older computers, generic privacy, or payloads
+        /// where it did not fit APNs's 4 KB limit.
+        public var title: String?
+        /// Structured question with choices, when the agent asked one.
+        public var question: AskedQuestion?
+
+        public init(
+            id: PermissionId,
+            options: [ChatActivityState.Option],
+            title: String? = nil,
+            question: AskedQuestion? = nil
+        ) {
+            self.id = id
+            self.options = options
+            self.title = title
+            self.question = question
+        }
     }
 
     public var kind: Kind
@@ -80,6 +98,32 @@ public struct SealedAlert: Codable, Hashable, Sendable {
     public var pullRequest: AlertPullRequest? {
         guard kind == .turnEnded else { return nil }
         return pr.flatMap(AlertPullRequest.init)
+    }
+
+    /// The full permission request to show at once when the person taps a
+    /// question notification, before the chat finishes loading. `nil` when
+    /// the push did not carry enough to show it faithfully (older computers,
+    /// generic privacy, or a question too large for APNs's 4 KB limit).
+    public var askedPermission: SheprdRemoteCore.Permission? {
+        guard kind == .question, !clear, let permission else { return nil }
+        let options = permission.options.map {
+            PermissionOption(id: $0.id, kind: $0.kind, name: $0.name)
+        }
+        if let question = permission.question {
+            let title = permission.title.flatMap { $0.isEmpty ? nil : $0 } ?? question.text
+            return SheprdRemoteCore.Permission(
+                id: permission.id,
+                title: title,
+                options: options,
+                question: question
+            )
+        }
+        guard let title = permission.title, !title.isEmpty, !options.isEmpty else { return nil }
+        return SheprdRemoteCore.Permission(
+            id: permission.id,
+            title: title,
+            options: options
+        )
     }
 
     /// Opens an APNs payload's `sealed` field with the device's key.

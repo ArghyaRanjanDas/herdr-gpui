@@ -196,7 +196,8 @@ impl SettingsWindow {
             "remote-push-delivery",
             fl!("settings-push-relay-delivery"),
         )
-        .description(delivery_line(status));
+        .description(delivery_line(status))
+        .last();
         // The dot says what the lines below say in words.
         if let Some(worked) = status.and_then(last_worked) {
             let color = if worked {

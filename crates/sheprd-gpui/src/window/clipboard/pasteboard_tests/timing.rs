@@ -35,7 +35,6 @@ fn restoration_before_acquisition_is_not_a_mid_read_revision_change() {
                 restored
             );
             assert_eq!(captured.text().as_deref(), Some(transcript));
-            board.clearContents();
         }
     });
 }

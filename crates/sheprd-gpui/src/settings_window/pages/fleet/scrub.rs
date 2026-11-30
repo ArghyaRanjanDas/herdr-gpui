@@ -15,8 +15,7 @@ impl SettingsWindow {
             return Vec::new();
         }
         let theme = &self.theme;
-        let mut rows =
-            vec![ui::section(theme, &fl!("settings-fleet-machines"), None).into_any_element()];
+        let mut rows = Vec::with_capacity(machines.len());
         for (index, (id, machine)) in machines.into_iter().enumerate() {
             let acting = Fleet::acting(cx, &id);
             let row = ui::row(
@@ -34,9 +33,12 @@ impl SettingsWindow {
                 };
                 row.control(self.fleet_scrub_button(index, &id, acting, cx))
             };
-            rows.push(row.into_any_element());
+            rows.push(row);
         }
-        rows
+        vec![
+            ui::section(theme, &fl!("settings-fleet-machines"), None).into_any_element(),
+            ui::rows_card(theme, rows).into_any_element(),
+        ]
     }
 
     /// Remove fleet access on machine `id`, the `index`th: asks first.

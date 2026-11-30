@@ -20,6 +20,7 @@
 //! herdr-core terminals; see [`kept`].
 // i18n: migrated
 
+mod background_line;
 mod config;
 mod error;
 mod include;
@@ -32,7 +33,7 @@ pub(crate) use error::Error;
 pub(crate) use kept::Kept;
 #[cfg(feature = "cloud")]
 pub(crate) use launch::SCRIPT_ENV;
-pub(crate) use launch::{Checkout, command_line, created_tab, main_checkout};
+pub(crate) use launch::{Checkout, command_line, created_tab, created_tab_terminal, main_checkout};
 pub(crate) use trust::{Grant, Trust};
 
 use crate::{
@@ -458,6 +459,10 @@ impl SheprdWindow {
     }
 
     /// Type the fixed line that runs a script into the pane its tab made.
+    ///
+    /// Uses `ClientShellPaneInput`, which Herdr only accepts while this client
+    /// is viewing `pane` with no popup open; for background panes, use
+    /// [`Self::send_background_script_line`].
     pub(crate) fn type_script_line(&self, boot: &str, pane: &str, line: &str) -> crate::Result<()> {
         let handle = self.endpoints[self.selected_endpoint]
             .connection

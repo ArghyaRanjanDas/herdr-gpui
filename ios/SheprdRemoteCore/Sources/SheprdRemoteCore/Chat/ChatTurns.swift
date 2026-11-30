@@ -149,18 +149,21 @@ public struct ChatTurnRow: Identifiable, Sendable {
         case steps(EntryId)
         case entry(EntryId)
         case markdownBlock(EntryId, Int)
-        case diff(EntryId, String, Int)
+        case changes(EntryId)
         case showFullHere(EntryId)
     }
 
     public enum Kind: Sendable {
         case divider
-        case prompt(turnId: EntryId, text: String, isLatest: Bool, collapsedMeta: String?)
+        /// `spoken`: the person said it aloud, and heard the answer.
+        case prompt(turnId: EntryId, text: String, isLatest: Bool, collapsedMeta: String?, spoken: Bool = false)
         case steps(tools: [Tool])
         case entry(Entry)
         case agentMessage(id: EntryId, text: String, message: AgentMessage)
         case markdownBlock(MarkdownBlock)
-        case diff(path: String, old: String?, new: String)
+        /// A turn's file edits folded into one row, one file per path in
+        /// first-edit order.
+        case changes(files: [FileEdits])
         case showFullHere(turnId: EntryId)
     }
 
@@ -183,7 +186,8 @@ extension ChatTurns {
         from turns: [ArraySlice<Entry>],
         latestTurnId: EntryId?,
         filter: TurnFilterState,
-        parse: (EntryId, String) -> AgentMessage = { _, text in AgentMessage.parse(text) }
+        parse: (EntryId, String) -> AgentMessage = { _, text in AgentMessage.parse(text) },
+        count: (EditKey, ChangedText) -> LineCounts = { $1.lineCounts }
     ) -> [ChatTurnRow] {
         var rows: [ChatTurnRow] = []
         for (offset, turn) in turns.enumerated() {
@@ -205,7 +209,8 @@ extension ChatTurns {
                         turnId: turnId,
                         text: prompt.text,
                         isLatest: turnId == latestTurnId,
-                        collapsedMeta: collapsedMeta
+                        collapsedMeta: collapsedMeta,
+                        spoken: turn.first?.spoken ?? false
                     )
                 ))
             }
@@ -246,17 +251,9 @@ extension ChatTurns {
                     rows.append(ChatTurnRow(id: .entry(entry.id), kind: .entry(entry)))
                 }
             }
-            for tool in tools {
-                var diffIndex = 0
-                for item in tool.content {
-                    if case let .diff(path, old, new) = item {
-                        rows.append(ChatTurnRow(
-                            id: .diff(turnId, tool.callId, diffIndex),
-                            kind: .diff(path: path, old: old, new: new)
-                        ))
-                        diffIndex += 1
-                    }
-                }
+            let files = fileEdits(tools, count: count)
+            if !files.isEmpty {
+                rows.append(ChatTurnRow(id: .changes(turnId), kind: .changes(files: files)))
             }
             if filter.promptsOnly, filter.isPeeked(turnId) {
                 rows.append(ChatTurnRow(id: .showFullHere(turnId), kind: .showFullHere(turnId: turnId)))
@@ -264,6 +261,50 @@ extension ChatTurns {
         }
         return rows
     }
+}
+
+extension ChatTurns {
+    /// The diffs `tools` made, grouped by path in first-edit order, each
+    /// edit's line counts taken from `count` so callers can cache them.
+    public static func fileEdits(
+        _ tools: [Tool],
+        count: (EditKey, ChangedText) -> LineCounts = { $1.lineCounts }
+    ) -> [FileEdits] {
+        var files: [FileEdits] = []
+        var index: [String: Int] = [:]
+        for tool in tools {
+            var diffIndex = 0
+            for case let .diff(path, old, new) in tool.content {
+                let edit = ChangedText(path: path, old: old, new: new)
+                let counts = count(EditKey(callId: tool.callId, index: diffIndex), edit)
+                diffIndex += 1
+                if let at = index[path] {
+                    files[at].edits.append(edit)
+                    files[at].counts.added += counts.added
+                    files[at].counts.removed += counts.removed
+                } else {
+                    index[path] = files.count
+                    files.append(FileEdits(path: path, edits: [edit], counts: counts))
+                }
+            }
+        }
+        return files
+    }
+}
+
+/// One diff's place in a transcript: its tool call and position there.
+public struct EditKey: Hashable, Sendable {
+    public var callId: String
+    public var index: Int
+}
+
+/// Every edit a turn made to one file, oldest first, with their summed
+/// line counts.
+public struct FileEdits: Hashable, Sendable, Identifiable {
+    public var path: String
+    public var edits: [ChangedText]
+    public var counts: LineCounts
+    public var id: String { path }
 }
 
 /// Caches split turns, flattened `LazyVStack` rows, and parsed `AgentMessage`s
@@ -285,6 +326,14 @@ public final class ChatRowCache {
 
     private let parseMessage: (String) -> AgentMessage
     private var parsed: [EntryId: CachedMessage] = [:]
+    private struct CachedCounts {
+        let edit: ChangedText
+        let counts: LineCounts
+    }
+
+    /// Line counts per diff so streaming updates never rescan unchanged
+    /// edits; the stored edit is compared to catch a diff that changed.
+    private var counted: [EditKey: CachedCounts] = [:]
     private var lastEntries: [Entry]?
     private var lastShownTurns = -1
     private var lastFilter = TurnFilterState()
@@ -313,15 +362,29 @@ public final class ChatRowCache {
         let visible = filter.visibleTurns(from: turns, shownTurns: shownTurns)
         let latestTurnId = turns.last?.first?.id
         var seen: Set<EntryId> = []
-        let rows = ChatTurns.rows(from: visible.turns, latestTurnId: latestTurnId, filter: filter) { id, text in
-            seen.insert(id)
-            if let cached = parsed[id], cached.text == text {
-                return cached.message
+        var liveEdits: [EditKey: CachedCounts] = [:]
+        let rows = ChatTurns.rows(
+            from: visible.turns,
+            latestTurnId: latestTurnId,
+            filter: filter,
+            parse: { id, text in
+                seen.insert(id)
+                if let cached = parsed[id], cached.text == text {
+                    return cached.message
+                }
+                let message = parseMessage(text)
+                parsed[id] = CachedMessage(text: text, message: message)
+                return message
+            },
+            count: { key, edit in
+                let cached = counted[key].flatMap { $0.edit == edit ? $0 : nil }
+                    ?? CachedCounts(edit: edit, counts: edit.lineCounts)
+                liveEdits[key] = cached
+                return cached.counts
             }
-            let message = parseMessage(text)
-            parsed[id] = CachedMessage(text: text, message: message)
-            return message
-        }
+        )
+        // Only edits in the visible rows stay cached.
+        counted = liveEdits
         // Keep the parsed cache bounded to entries still present in the transcript.
         if lastEntries != entries {
             let liveIds = Set(entries.compactMap { entry -> EntryId? in

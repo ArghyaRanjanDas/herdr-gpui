@@ -1,0 +1,3 @@
+-keep class org.sheprd.fleetlog.FleetLogNative { *; }
+-keepclassmembers class * implements kotlinx.serialization.KSerializer { *; }
+-dontwarn org.bouncycastle.**

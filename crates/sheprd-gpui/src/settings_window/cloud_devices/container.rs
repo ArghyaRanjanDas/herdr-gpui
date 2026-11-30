@@ -73,6 +73,15 @@ pub(in crate::settings_window) struct ContainerCard {
 }
 
 impl ContainerCard {
+    pub(super) fn sync_appearance(
+        &self,
+        config: &Config,
+        theme: &crate::config::Theme,
+        cx: &mut App,
+    ) {
+        super::sync_inputs(&self.fields, config, theme, cx);
+    }
+
     fn new(
         config: &Config,
         theme: &crate::config::Theme,

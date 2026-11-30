@@ -11,6 +11,7 @@ mod layout;
 mod pull_requests;
 mod push;
 mod relays;
+mod voice;
 mod workspace_changes;
 
 #[test]

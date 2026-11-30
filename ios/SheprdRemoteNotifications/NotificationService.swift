@@ -97,6 +97,9 @@ final class NotificationService: UNNotificationServiceExtension {
         info[AlertKeys.computer] = opened.computer.hex
         info[AlertKeys.pane] = alert.pane
         if let permission = alert.permission { info[AlertKeys.permission] = NSNumber(value: permission.id.value) }
+        if let question = alert.askedPermission, let encoded = try? JSONEncoder().encode(question) {
+            info[AlertKeys.question] = encoded
+        }
         if alert.kind.isTerminal { info[AlertKeys.terminal] = true }
         if let pull = alert.pullRequest { info[AlertKeys.pullRequest] = pull.url.absoluteString }
         content.userInfo = info

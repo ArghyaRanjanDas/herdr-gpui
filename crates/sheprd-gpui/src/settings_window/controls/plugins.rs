@@ -204,6 +204,7 @@ impl SettingsWindow {
                 .child(list)
                 .child(self.sidebar_preview(&source)),
         )
+        .into_element()
     }
 
     #[allow(clippy::too_many_arguments)]

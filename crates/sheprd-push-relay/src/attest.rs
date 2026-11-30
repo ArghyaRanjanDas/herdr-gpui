@@ -12,9 +12,11 @@
 //! carries the same key id. The receipt Apple includes for
 //! fraud assessment is not used.
 
+pub mod android;
 mod cbor;
 mod error;
 
+pub use android::{AndroidAttested, AndroidVerifier, SecurityLevel};
 pub use error::Error;
 
 use sha2::{Digest as _, Sha256};
@@ -197,7 +199,7 @@ impl Verifier {
 /// Whether `child` is `parent`'s: the names link, `parent` may sign with
 /// `below` CAs under it, its key made the signature, and both certificates
 /// are valid at `now`. The same checks as `ios/Spikes/attest-check.py`.
-fn issued_by(
+pub(super) fn issued_by(
     child: &X509Certificate<'_>,
     parent: &X509Certificate<'_>,
     below: u32,
@@ -238,7 +240,7 @@ fn may_issue(parent: &X509Certificate<'_>, below: u32) -> bool {
 /// one readable extension saying it is not. x509-parser's
 /// `basic_constraints` reads an unparsable extension as absent, so the
 /// extension is looked up by its OID instead.
-fn is_ca(certificate: &X509Certificate<'_>) -> bool {
+pub(super) fn is_ca(certificate: &X509Certificate<'_>) -> bool {
     match certificate.get_extension_unique(&OID_X509_EXT_BASIC_CONSTRAINTS) {
         Ok(None) => false,
         Ok(Some(extension)) => !matches!(
@@ -250,7 +252,7 @@ fn is_ca(certificate: &X509Certificate<'_>) -> bool {
 }
 
 /// One DER certificate with nothing after it.
-fn certificate(der: &[u8]) -> Result<X509Certificate<'_>, Error> {
+pub(super) fn certificate(der: &[u8]) -> Result<X509Certificate<'_>, Error> {
     match X509Certificate::from_der(der) {
         Ok(([], certificate)) => Ok(certificate),
         _ => Err(Error::Certificate),

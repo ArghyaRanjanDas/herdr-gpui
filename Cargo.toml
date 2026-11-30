@@ -154,7 +154,7 @@ moonframe-diagram    = { default-features = false, features = ["view"], git = "h
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
 # thread and needs no async runtime.
-mdns-sd              = { default-features = false, version = "0.21.5" }
+mdns-sd              = { default-features = false, version = "0.22.0" }
 nix                  = { default-features = false, features = ["fs", "socket", "term", "user"], version = "=0.32.0" }
 notify               = "8.2"
 objc                 = "0.2"
@@ -211,7 +211,7 @@ p256                 = { default-features = false, features = ["ecdh", "ecdsa", 
 pgp                  = { default-features = false, version = "0.21" }
 sha2                 = "0.11.0"
 # Reads embedded bitmap strikes to spot fonts GPUI's Linux rasterizer panics on.
-skrifa               = { default-features = false, features = ["std"], version = "0.49" }
+skrifa               = { default-features = false, features = ["std"], version = "0.50" }
 # Tests hold a port with a socket that is bound but never listens; mdns-sd
 # already locks this version.
 socket2              = "0.6.5"
