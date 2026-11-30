@@ -391,10 +391,17 @@ final class Fleet {
     }
 
     /// Keeps the question a tapped notification carried so the chat shows it
-    /// immediately before the computer sends a fresh transcript.
+    /// immediately before the computer sends a fresh transcript, without
+    /// restoring a question already answered on a live chat.
     func seedQuestion(_ permission: Permission, for key: PaneKey) {
         if let store = chats[key] {
-            store.seedQuestion(permission)
+            let live: Bool = if !store.stale, case .online = status(of: key.device) { true } else { false }
+            switch store.seedQuestion(permission, live: live) {
+            case .ignoredResolved, .reopenedLive:
+                break
+            case .refreshLive, .seeded:
+                watch(store, background: background.contains(key))
+            }
         } else {
             seededQuestions[key] = permission
         }
@@ -410,7 +417,7 @@ final class Fleet {
         }
         let store = ChatStore(key: key, cached: cache.chat(key.device, pane: key.pane))
         if let seeded = seededQuestions.removeValue(forKey: key) {
-            store.seedQuestion(seeded)
+            _ = store.seedQuestion(seeded, live: false)
         }
         chats[key] = store
         watch(store, background: background)
@@ -829,6 +836,7 @@ final class Fleet {
         clients[device] = nil
         readers.removeValue(forKey: device)?.cancel()
         if let link = links.removeValue(forKey: device) { Task { await link.stop() } }
+        for store in chats.values where store.key.device == device { store.markStale() }
     }
 
     private func handle(_ update: LinkUpdate, from device: String) {
@@ -847,6 +855,7 @@ final class Fleet {
                     cache.save(lastSeen: updated, for: device)
                 }
                 machines[index].watching = false
+                for store in chats.values where store.key.device == device { store.markStale() }
                 onOffline?(device)
             }
             if case .revoked = status { stopLink(device) }

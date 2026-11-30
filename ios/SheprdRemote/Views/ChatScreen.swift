@@ -174,7 +174,7 @@ struct ChatScreen: View {
             }
         }
         .onChange(of: store?.pushedQuestionGeneration) { _, _ in
-            if let id = store?.pushedQuestion?.id, dismissedQuestion == id {
+            if let id = store?.reopenedQuestion, dismissedQuestion == id {
                 dismissedQuestion = nil
             }
         }
