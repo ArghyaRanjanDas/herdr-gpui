@@ -34,7 +34,7 @@ impl Recall {
             let path = sheprd_memory::path(&checkout.common_dir)
                 .ok_or(sheprd_memory::Error::NoStateDirectory)?;
             Ok(Self {
-                memory: Memory::open(&path)?,
+                memory: Memory::open_for_read(&path)?,
                 checkout,
                 offered: HashSet::new(),
             })
