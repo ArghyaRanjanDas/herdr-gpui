@@ -2,7 +2,7 @@
 
 use crate::control::{
     changes::AskId,
-    layout::{Ask, Failure, MAX_NAME, MAX_TERMINAL, Op},
+    layout::{Ask, Failure, HerdrCloseTarget, MAX_NAME, MAX_TERMINAL, Op},
 };
 
 fn ask(op: Op) -> Ask {
@@ -87,7 +87,9 @@ fn a_deletion_refusal_reads_as_itself_and_an_unknown_one_as_refused() {
 fn herdr_workspace_closing_validates_bounds_and_serializes_cleanly() {
     let op = Op::HerdrWorkspaceClosing {
         workspace: "w2".into(),
-        scope: Some("local:/tmp/herdr-client.sock".into()),
+        target: HerdrCloseTarget::Local {
+            scope: "local:/tmp/herdr-client.sock".into(),
+        },
         cancel: false,
     };
     assert!(ask(op.clone()).valid());
@@ -96,14 +98,20 @@ fn herdr_workspace_closing_validates_bounds_and_serializes_cleanly() {
         serde_json::json!({
             "herdr_workspace_closing": {
                 "workspace": "w2",
-                "scope": "local:/tmp/herdr-client.sock"
+                "target": {
+                    "kind": "local",
+                    "scope": "local:/tmp/herdr-client.sock"
+                }
             }
         })
     );
     assert!(
         ask(Op::HerdrWorkspaceClosing {
             workspace: "w2".into(),
-            scope: None,
+            target: HerdrCloseTarget::Wsl {
+                distro: "Ubuntu".into(),
+                session: "default".into(),
+            },
             cancel: true,
         })
         .valid()
@@ -111,7 +119,9 @@ fn herdr_workspace_closing_validates_bounds_and_serializes_cleanly() {
     assert!(
         !ask(Op::HerdrWorkspaceClosing {
             workspace: String::new(),
-            scope: None,
+            target: HerdrCloseTarget::Local {
+                scope: "local:/tmp/herdr-client.sock".into(),
+            },
             cancel: false,
         })
         .valid()
@@ -119,7 +129,9 @@ fn herdr_workspace_closing_validates_bounds_and_serializes_cleanly() {
     assert!(
         !ask(Op::HerdrWorkspaceClosing {
             workspace: "w2".into(),
-            scope: Some(String::new()),
+            target: HerdrCloseTarget::Local {
+                scope: "not-local".into(),
+            },
             cancel: false,
         })
         .valid()
@@ -127,7 +139,20 @@ fn herdr_workspace_closing_validates_bounds_and_serializes_cleanly() {
     assert!(
         !ask(Op::HerdrWorkspaceClosing {
             workspace: "w2".into(),
-            scope: Some("s".repeat(MAX_NAME + 1)),
+            target: HerdrCloseTarget::Local {
+                scope: format!("local:{}", "s".repeat(MAX_NAME)),
+            },
+            cancel: false,
+        })
+        .valid()
+    );
+    assert!(
+        !ask(Op::HerdrWorkspaceClosing {
+            workspace: "w2".into(),
+            target: HerdrCloseTarget::Wsl {
+                distro: String::new(),
+                session: "default".into(),
+            },
             cancel: false,
         })
         .valid()

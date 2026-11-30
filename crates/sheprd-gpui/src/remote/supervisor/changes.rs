@@ -191,11 +191,11 @@ fn change_layout(cx: &mut App, ask: &layout::Ask) -> Option<layout::Answer> {
     }
     if let layout::Op::HerdrWorkspaceClosing {
         workspace,
-        scope,
+        target,
         cancel,
     } = &ask.op
     {
-        mark_phone_herdr_close(cx, workspace, scope.as_deref(), *cancel);
+        mark_phone_herdr_close(cx, workspace, target, *cancel);
         return Some(layout::Answer::Done);
     }
     for window in MainWindow::all(cx) {
@@ -208,21 +208,30 @@ fn change_layout(cx: &mut App, ask: &layout::Ask) -> Option<layout::Answer> {
 }
 
 /// Records or clears a phone-initiated Herdr 1 workspace close or worktree
-/// removal on the global tab store so its disappearance tears down Herdr 2
-/// tabs instead of promoting them.
-fn mark_phone_herdr_close(cx: &mut App, workspace: &str, scope: Option<&str>, cancel: bool) {
+/// removal on the global tab store for the exact owning Herdr 1 target so its
+/// disappearance tears down Herdr 2 tabs without affecting unrelated endpoints.
+fn mark_phone_herdr_close(
+    cx: &mut App,
+    workspace: &str,
+    target: &layout::HerdrCloseTarget,
+    cancel: bool,
+) {
     let mut targets = Vec::new();
-    if let Some(path) = scope
-        .and_then(|saved| saved.strip_prefix("local:"))
-        .filter(|path| !path.is_empty())
-    {
-        targets.push(crate::browser::Scope::local(Path::new(path)));
-    } else {
-        for window in MainWindow::all(cx) {
-            if let Ok(found) = window.read_with(cx, |this, _| this.herdr_scopes_with(workspace)) {
-                for found in found {
-                    if !targets.contains(&found) {
-                        targets.push(found);
+    match target {
+        layout::HerdrCloseTarget::Local { scope } => {
+            if let Some(path) = scope.strip_prefix("local:").filter(|path| !path.is_empty()) {
+                targets.push(crate::browser::Scope::local(Path::new(path)));
+            }
+        }
+        layout::HerdrCloseTarget::Wsl { distro, session } => {
+            for window in MainWindow::all(cx) {
+                if let Ok(found) =
+                    window.read_with(cx, |this, _| this.wsl_herdr_scopes(distro, session))
+                {
+                    for found in found {
+                        if !targets.contains(&found) {
+                            targets.push(found);
+                        }
                     }
                 }
             }

@@ -46,35 +46,30 @@ struct ArchivedHerdrCheck {
     label: String,
     custom: bool,
     seen_front: Option<String>,
+    /// Focus state right after `workspace` disappeared, so delayed promotion
+    /// restores focus only if the user has not navigated since.
+    focus_at_start: Option<(u64, Option<String>, Option<String>)>,
     fallback_herdr: Option<String>,
     retain_projects: bool,
     checkout: String,
 }
 
 impl SheprdWindow {
-    /// Every endpoint scope in this window whose latest Herdr 1 snapshot lists
-    /// `workspace`, used as a fallback when a phone close has no local socket
-    /// scope (e.g. a WSL session).
-    pub(crate) fn herdr_scopes_with(&self, workspace: &str) -> Vec<Scope> {
+    /// Every endpoint scope in this window targeting the exact WSL distribution
+    /// and session `(distro, session)`.
+    pub(crate) fn wsl_herdr_scopes(&self, distro: &str, session: &str) -> Vec<Scope> {
         self.endpoints
             .iter()
-            .enumerate()
-            .filter_map(|(index, endpoint)| {
-                let live = if index == self.selected_endpoint {
-                    &self.live
-                } else {
-                    &endpoint.live
-                };
-                live.snapshot
-                    .as_ref()
-                    .is_some_and(|snapshot| {
-                        snapshot
-                            .workspaces
-                            .iter()
-                            .any(|row| row.workspace_id == workspace)
-                    })
-                    .then(|| scope(endpoint))
+            .filter(|endpoint| {
+                matches!(
+                    &endpoint.connection.target,
+                    ConnectTarget::Wsl {
+                        distro: endpoint_distro,
+                        session: endpoint_session,
+                    } if endpoint_distro == distro && endpoint_session == session
+                )
             })
+            .map(scope)
             .collect()
     }
     pub(super) fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
@@ -263,6 +258,15 @@ impl SheprdWindow {
                     let cwd = self.seen_workspace_cwd(&batch.seen_snapshot, &scope, &workspace, cx);
                     let (label, custom) = promoted_label(&workspace, &cwd);
                     if let Some(checkout) = archive_checkout {
+                        let focus_at_start = (batch.is_selected
+                            && batch.seen_front.as_deref() == Some(workspace.id.as_str()))
+                        .then(|| {
+                            (
+                                self.selection_epoch,
+                                self.kept_in_front().map(str::to_owned),
+                                self.herdr_workspace_in_front().map(str::to_owned),
+                            )
+                        });
                         self.verify_archived_herdr_workspace(
                             ArchivedHerdrCheck {
                                 scope: scope.clone(),
@@ -273,6 +277,7 @@ impl SheprdWindow {
                                 label,
                                 custom,
                                 seen_front: batch.seen_front.clone(),
+                                focus_at_start,
                                 fallback_herdr: batch.fallback_herdr.clone(),
                                 retain_projects: batch.retain_projects,
                                 checkout,
@@ -370,6 +375,17 @@ impl SheprdWindow {
             .endpoints
             .get(self.selected_endpoint)
             .is_some_and(|endpoint| scope(endpoint) == check.scope);
+        let restore_front = check
+            .focus_at_start
+            .as_ref()
+            .filter(|(epoch, kept_front, herdr_front)| {
+                is_selected
+                    && self.selection_epoch == *epoch
+                    && self.pending_navigation.is_none()
+                    && self.kept_in_front() == kept_front.as_deref()
+                    && self.herdr_workspace_in_front() == herdr_front.as_deref()
+            })
+            .and(check.seen_front.as_deref());
         let already = store(cx)
             .and_then(|store| store.promoted_workspace(&check.scope, &id, now))
             .map(|(target, is_new_kept)| (target.to_owned(), is_new_kept));
@@ -384,7 +400,7 @@ impl SheprdWindow {
             self.migrate_promoted_workspaces(
                 &check.scope,
                 is_selected,
-                check.seen_front.as_deref(),
+                restore_front,
                 &promoted,
                 &rescued,
                 cx,
@@ -409,7 +425,7 @@ impl SheprdWindow {
                     self.migrate_promoted_workspaces(
                         &check.scope,
                         is_selected,
-                        check.seen_front.as_deref(),
+                        restore_front,
                         &[(id, kept_id)],
                         &[],
                         cx,
@@ -421,7 +437,7 @@ impl SheprdWindow {
                     self.migrate_promoted_workspaces(
                         &check.scope,
                         is_selected,
-                        check.seen_front.as_deref(),
+                        restore_front,
                         &[],
                         &[(id, target, kept)],
                         cx,

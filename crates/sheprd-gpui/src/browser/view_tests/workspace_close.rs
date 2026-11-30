@@ -367,6 +367,88 @@ fn failed_archive_script_exit_of_last_herdr_1_tab_promotes_and_keeps_herdr_2_tab
 }
 
 #[gpui::test]
+fn delayed_archive_check_promotes_without_stealing_focus_after_navigation(
+    cx: &mut gpui::TestAppContext,
+) {
+    let checkout = tempfile::tempdir().unwrap();
+    let checkout_str = checkout.path().to_string_lossy().into_owned();
+    let (view, cx) = window(cx);
+    let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
+    let core_tab = cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store
+                .open(
+                    tab_scope.clone(),
+                    "w2",
+                    Some(core_terminal("t_delayed")),
+                    None,
+                )
+                .unwrap()
+        })
+    });
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(3);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w2".into());
+            next.focused_tab_id = Some("t2".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+            Store::update(cx, |store| {
+                store.mark_archiving_herdr_workspace(
+                    &tab_scope,
+                    "boot-1",
+                    "w2",
+                    "t2",
+                    &checkout_str,
+                )
+            });
+        });
+    });
+
+    // w2 disappears while its archive check starts in the background, shifting
+    // Herdr 1's focus to w0.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(2);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w0".into());
+            next.focused_tab_id = Some("t0".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+        });
+    });
+
+    // Before the background check settles, the user navigates to w1.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(2);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w1".into());
+            next.focused_tab_id = Some("t1".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+        });
+    });
+
+    // Now the background check finishes: tabs promote, but focus stays on w1.
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.kept_in_front(),
+            None,
+            "delayed promotion must not pull focus back after the user navigated"
+        );
+        assert_eq!(view.browser_key(), Some((tab_scope.clone(), "w1".into())));
+        let store = cx.global::<Store>();
+        let moved = store.get(core_tab).unwrap();
+        assert!(crate::browser::is_kept_id(&moved.workspace_id));
+        assert!(!store.has_ending());
+    });
+}
+
+#[gpui::test]
 fn full_workspace_limit_rescues_herdr_2_tabs_without_killing_them(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx);
     let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));

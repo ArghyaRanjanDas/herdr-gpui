@@ -37,13 +37,8 @@ impl Ask {
                 names_workspace(workspace)
             }
             Op::HerdrWorkspaceClosing {
-                workspace, scope, ..
-            } => {
-                names_workspace(workspace)
-                    && scope
-                        .as_ref()
-                        .is_none_or(|scope| !scope.is_empty() && scope.len() <= MAX_NAME)
-            }
+                workspace, target, ..
+            } => names_workspace(workspace) && target.valid(),
             Op::RenameWorkspace { workspace, name } => {
                 names_workspace(workspace) && !name.trim().is_empty() && name.len() <= MAX_NAME
             }
@@ -90,11 +85,39 @@ pub enum Op {
     /// down its Herdr 2 tabs instead of promoting them when it disappears.
     HerdrWorkspaceClosing {
         workspace: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        scope: Option<String>,
+        target: HerdrCloseTarget,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cancel: bool,
     },
+}
+
+/// Which Herdr 1 daemon owns a workspace a phone is closing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum HerdrCloseTarget {
+    /// A local Herdr 1 socket, named by desktop's `local:<socket_path>` scope.
+    Local { scope: String },
+    /// A WSL distribution's Herdr 1 daemon, matched by distribution and session.
+    Wsl { distro: String, session: String },
+}
+
+impl HerdrCloseTarget {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Local { scope } => {
+                scope
+                    .strip_prefix("local:")
+                    .is_some_and(|path| !path.is_empty())
+                    && scope.len() <= MAX_NAME
+            }
+            Self::Wsl { distro, session } => {
+                !distro.is_empty()
+                    && distro.len() <= MAX_TERMINAL
+                    && !session.is_empty()
+                    && session.len() <= MAX_TERMINAL
+            }
+        }
+    }
 }
 
 /// Sheprd's answer to an [`Ask`].

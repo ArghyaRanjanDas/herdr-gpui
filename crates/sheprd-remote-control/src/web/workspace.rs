@@ -9,7 +9,10 @@
 //! Sheprd, which runs that script first.
 
 use super::{ApiError, Device, Shared};
-use crate::{control::layout::Op, hub::ApiMethod};
+use crate::{
+    control::layout::{HerdrCloseTarget, Op},
+    hub::ApiMethod,
+};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -214,18 +217,40 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
     }
     let (_, raw_workspace) = crate::hub::split_workspace_id(&workspace);
     let raw_workspace = raw_workspace.to_owned();
-    let scope = target
-        .socket_path()
-        .ok()
-        .map(|path| format!("local:{}", path.display()));
-    let notified = notify_desktop_herdr_close(state, &raw_workspace, scope.as_deref(), false).await;
+    let close_target = herdr_close_target(&target);
+    let notified = match close_target.as_ref() {
+        Some(close_target) => {
+            notify_desktop_herdr_close(state, &raw_workspace, close_target, false).await
+        }
+        None => false,
+    };
     let (method, params) = herdr_call(action, &workspace);
     let result = state.hub.call(method, params).await;
-    if result.is_err() && notified {
-        let _ = notify_desktop_herdr_close(state, &raw_workspace, scope.as_deref(), true).await;
+    if result.is_err()
+        && notified
+        && let Some(close_target) = close_target.as_ref()
+    {
+        let _ = notify_desktop_herdr_close(state, &raw_workspace, close_target, true).await;
     }
     result?;
     Ok(Json(json!({})))
+}
+
+/// Identifies the exact Herdr 1 daemon owning a workspace so desktop never marks
+/// an unrelated endpoint sharing the same raw workspace ID.
+pub(crate) fn herdr_close_target(target: &ConnectTarget) -> Option<HerdrCloseTarget> {
+    match target {
+        ConnectTarget::Wsl { distro, session } => Some(HerdrCloseTarget::Wsl {
+            distro: distro.clone(),
+            session: session.clone(),
+        }),
+        _ => target
+            .socket_path()
+            .ok()
+            .map(|path| HerdrCloseTarget::Local {
+                scope: format!("local:{}", path.display()),
+            }),
+    }
 }
 
 /// Tells a running desktop Sheprd that the phone is explicitly closing or
@@ -235,12 +260,12 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
 async fn notify_desktop_herdr_close(
     state: &Shared,
     workspace: &str,
-    scope: Option<&str>,
+    target: &HerdrCloseTarget,
     cancel: bool,
 ) -> bool {
     let op = Op::HerdrWorkspaceClosing {
         workspace: workspace.to_owned(),
-        scope: scope.map(str::to_owned),
+        target: target.clone(),
         cancel,
     };
     let Ok(mut pending) = state

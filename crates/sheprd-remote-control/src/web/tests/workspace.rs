@@ -216,7 +216,9 @@ async fn phone_close_notifies_open_desktop_before_calling_herdr() {
             ask.op,
             layout::Op::HerdrWorkspaceClosing {
                 workspace: "w2".into(),
-                scope: Some(expected_scope),
+                target: layout::HerdrCloseTarget::Local {
+                    scope: expected_scope,
+                },
                 cancel: false,
             }
         );
@@ -307,14 +309,19 @@ async fn phone_refused_worktree_remove_cancels_desktop_close_mark() {
             let ask = layout.first().expect("expected HerdrWorkspaceClosing");
             let layout::Op::HerdrWorkspaceClosing {
                 workspace,
-                scope,
+                target,
                 cancel,
             } = &ask.op
             else {
                 panic!("unexpected op: {:?}", ask.op);
             };
             assert_eq!(workspace, "linked");
-            assert_eq!(scope.as_deref(), Some(expected_scope.as_str()));
+            assert_eq!(
+                target,
+                &layout::HerdrCloseTarget::Local {
+                    scope: expected_scope.clone(),
+                }
+            );
             cancels.push(*cancel);
             assert_eq!(
                 crate::server::answer_for_tests(
@@ -340,4 +347,20 @@ async fn phone_refused_worktree_remove_cancels_desktop_close_mark() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(body.contains("dirty"), "{body}");
     assert_eq!(desktop.join().unwrap(), vec![false, true]);
+}
+
+#[test]
+fn herdr_close_target_carries_wsl_distribution_and_session() {
+    use crate::{control::layout::HerdrCloseTarget, web::workspace::herdr_close_target};
+    let wsl = sheprd_client::ConnectTarget::Wsl {
+        distro: "Ubuntu".into(),
+        session: "dev".into(),
+    };
+    assert_eq!(
+        herdr_close_target(&wsl),
+        Some(HerdrCloseTarget::Wsl {
+            distro: "Ubuntu".into(),
+            session: "dev".into(),
+        })
+    );
 }
