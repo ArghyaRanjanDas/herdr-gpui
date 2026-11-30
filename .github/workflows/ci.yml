@@ -240,6 +240,9 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
+            # Self-hosted Mac VMs may come from an image built without it,
+            # as scripts/ci-runners/guest-setup.sh would install.
+            brew list openssl@3 >/dev/null 2>&1 || brew install --quiet openssl@3 </dev/null
             OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
           else
             OPENSSL=/usr/bin/openssl
