@@ -59,6 +59,7 @@ pub(super) fn label(panel: ActivityPanel) -> SharedString {
         ActivityPanel::Ports => fl!("sidebar-activity-ports"),
         ActivityPanel::Usage => fl!("sidebar-activity-usage"),
         ActivityPanel::Traces => fl!("sidebar-activity-traces"),
+        ActivityPanel::Memory => fl!("sidebar-activity-memory"),
     }
     .into()
 }
@@ -75,6 +76,7 @@ pub(super) fn icon(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Ports => "icons/plug.svg",
         ActivityPanel::Usage => "icons/chart.svg",
         ActivityPanel::Traces => "icons/sessions.svg",
+        ActivityPanel::Memory => "icons/brain.svg",
     }
 }
 
@@ -319,7 +321,8 @@ impl SheprdWindow {
                 | ActivityPanel::Automations
                 | ActivityPanel::Ports
                 | ActivityPanel::Usage
-                | ActivityPanel::Traces,
+                | ActivityPanel::Traces
+                | ActivityPanel::Memory,
             ) => {
                 let focus = self
                     .activity
@@ -351,6 +354,7 @@ impl SheprdWindow {
             ActivityPanel::Ports => self.render_local_ports_section(cx),
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Traces => self.render_traces_section(cx),
+            ActivityPanel::Memory => self.render_memory_section(window, cx),
             ActivityPanel::PullRequests | ActivityPanel::Issues | ActivityPanel::Tasks => {
                 return self.render_orchestrator_section();
             }
@@ -749,5 +753,6 @@ fn panel_selector(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Ports => "activity-ports",
         ActivityPanel::Usage => "activity-usage",
         ActivityPanel::Traces => "activity-traces",
+        ActivityPanel::Memory => "activity-memory",
     }
 }

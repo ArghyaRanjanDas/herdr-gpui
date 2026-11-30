@@ -31,6 +31,7 @@ fn failed(error: Error) -> crate::Error {
         | Error::Kind(_)
         | Error::Name { .. }
         | Error::NotInCheckout
+        | Error::SameName { .. }
         | Error::SameText { .. }
         | Error::TooLong { .. }
         | Error::TooManyPinned { .. }

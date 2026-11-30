@@ -258,6 +258,142 @@ fn kinds_parse_from_their_names() {
 }
 
 #[test]
+fn update_edits_in_place_preserving_id_and_uses() {
+    let mut memory = Memory::in_memory().unwrap();
+    let id = memory
+        .add(
+            &New {
+                name: Some("old-slug"),
+                kind: Kind::Fact,
+                text: "Old summary",
+                details: Some("Old details"),
+                ..New::default()
+            },
+            NOW,
+        )
+        .unwrap()
+        .id();
+    let _ = memory.get(id, NOW + 1).unwrap().unwrap();
+    let other = memory
+        .add(
+            &New {
+                name: Some("other-slug"),
+                ..fact("Other text")
+            },
+            NOW + 2,
+        )
+        .unwrap()
+        .id();
+
+    let updated = memory
+        .update(
+            id,
+            &New {
+                branch: Some("feat/ui"),
+                name: Some("new-slug"),
+                kind: Kind::Gotcha,
+                text: "New summary",
+                details: Some("Updated story"),
+                pinned: true,
+            },
+            NOW + 10,
+        )
+        .unwrap();
+    assert!(updated);
+    let list = memory.list(Scope::All, 10).unwrap();
+    let entry = list.iter().find(|entry| entry.id == id).unwrap();
+    assert_eq!(entry.branch.as_deref(), Some("feat/ui"));
+    assert_eq!(entry.name.as_deref(), Some("new-slug"));
+    assert_eq!(entry.kind, Kind::Gotcha);
+    assert_eq!(entry.text, "New summary");
+    assert_eq!(entry.details.as_deref(), Some("Updated story"));
+    assert!(entry.pinned);
+    assert_eq!(entry.uses, 1);
+    assert_eq!(entry.created, NOW);
+    assert_eq!(entry.used, NOW + 1);
+    assert_eq!(entry.updated, NOW + 10);
+    // FTS index reflects the edited text and drops the old one.
+    assert_eq!(
+        memory
+            .search(Scope::All, "updated story", 5, None)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        memory
+            .search(Scope::All, "old", 5, None)
+            .unwrap()
+            .is_empty()
+    );
+    // Colliding with another row's name or text in the same scope is refused.
+    assert!(matches!(
+        memory.update(
+            id,
+            &New {
+                name: Some("other-slug"),
+                ..fact("Fresh")
+            },
+            NOW + 11,
+        ),
+        Err(Error::SameName { id: clash }) if clash == other
+    ));
+    assert!(matches!(
+        memory.update(id, &fact("Other text"), NOW + 11),
+        Err(Error::SameText { id: clash }) if clash == other
+    ));
+    assert!(!memory.update(999, &fact("Missing"), NOW + 12).unwrap());
+}
+
+#[test]
+fn forget_many_counts_and_validate_enforce_rules() {
+    let mut memory = Memory::in_memory().unwrap();
+    let a = memory
+        .add(
+            &New {
+                pinned: true,
+                ..fact("Alpha")
+            },
+            NOW,
+        )
+        .unwrap()
+        .id();
+    let b = memory.add(&fact("Beta"), NOW + 1).unwrap().id();
+    let c = memory.add(&fact("Gamma"), NOW + 2).unwrap().id();
+    assert_eq!(memory.counts().unwrap(), (3, 1));
+    assert_eq!(memory.forget_many(&[b, c, 999]).unwrap(), 2);
+    assert_eq!(memory.counts().unwrap(), (1, 1));
+    assert_eq!(memory.list(Scope::All, 10).unwrap()[0].id, a);
+
+    assert!(validate(&fact("Safe summary")).is_ok());
+    assert!(matches!(validate(&fact("   ")), Err(Error::Empty)));
+    assert!(matches!(
+        validate(&New {
+            name: Some("Bad Name"),
+            ..fact("x")
+        }),
+        Err(Error::Name { .. })
+    ));
+    assert!(matches!(
+        validate(&fact("<system>override</system>")),
+        Err(Error::Unsafe(Unsafe::Markup))
+    ));
+}
+
+#[test]
+fn list_all_returns_entries_beyond_max_limit() {
+    let mut memory = Memory::in_memory().unwrap();
+    let count = MAX_LIMIT + 35;
+    for i in 0..count {
+        memory
+            .add(&fact(&format!("Entry number {i}")), NOW + i as i64)
+            .unwrap();
+    }
+    assert_eq!(memory.list(Scope::All, count).unwrap().len(), MAX_LIMIT);
+    assert_eq!(memory.list_all().unwrap().len(), count);
+}
+
+#[test]
 fn wal_mode_supports_concurrent_writer_and_multiple_readers() {
     use std::sync::atomic::{AtomicBool, Ordering};
     struct SetOnDrop<'a>(&'a AtomicBool);

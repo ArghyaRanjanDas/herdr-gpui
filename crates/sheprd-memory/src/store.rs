@@ -276,12 +276,97 @@ impl Memory {
         Ok(found)
     }
 
+    /// Updates entry `id` in place at `now` (Unix seconds), keeping its ID,
+    /// use count, and timestamps other than `updated_at`; returns false when
+    /// there is no entry with that ID.
+    pub fn update(&mut self, id: i64, edit: &New<'_>, now: i64) -> Result<bool> {
+        let text = checked(edit.text, "text", MAX_TEXT)?;
+        let details = edit
+            .details
+            .map(|details| checked(details, "details", MAX_DETAILS))
+            .transpose()?
+            .filter(|details| !details.is_empty());
+        let name = edit.name.map(name).transpose()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: bool = transaction
+            .query_row("SELECT 1 FROM memories WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !exists {
+            return Ok(false);
+        }
+        if let Some(other) = find(&transaction, "text", edit.branch, text)?
+            && other != id
+        {
+            return Err(Error::SameText { id: other });
+        }
+        if let Some(slug) = name
+            && let Some(other) = find(&transaction, "name", edit.branch, slug)?
+            && other != id
+        {
+            return Err(Error::SameName { id: other });
+        }
+        let changed = transaction.execute(
+            "UPDATE memories SET branch = ?2, name = ?3, kind = ?4, text = ?5, details = ?6, \
+             pinned = ?7, updated_at = ?8 WHERE id = ?1",
+            params![
+                id,
+                edit.branch,
+                name,
+                edit.kind.as_str(),
+                text,
+                details,
+                edit.pinned,
+                now
+            ],
+        )? > 0;
+        if edit.pinned {
+            within_pins(&transaction)?;
+        }
+        transaction.commit()?;
+        Ok(changed)
+    }
+
     /// Forgets entry `id`; false when there was none.
     pub fn forget(&mut self, id: i64) -> Result<bool> {
         Ok(self
             .connection
             .execute("DELETE FROM memories WHERE id = ?1", [id])?
             > 0)
+    }
+
+    /// Forgets every entry in `ids` atomically; returns how many were removed.
+    pub fn forget_many(&mut self, ids: &[i64]) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut removed = 0;
+        {
+            let mut statement = transaction.prepare("DELETE FROM memories WHERE id = ?1")?;
+            for &id in ids {
+                removed += statement.execute([id])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(removed)
+    }
+
+    /// How many entries this repository holds in all, and how many are pinned.
+    pub fn counts(&self) -> Result<(usize, usize)> {
+        let (total, pinned): (i64, i64) = self.connection.query_row(
+            "SELECT count(*), coalesce(sum(pinned), 0) FROM memories",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((
+            usize::try_from(total).unwrap_or(0),
+            usize::try_from(pinned).unwrap_or(0),
+        ))
     }
 
     /// Marks `ids` used at `now` (Unix seconds) in one transaction.
@@ -367,6 +452,18 @@ impl Memory {
              ORDER BY m.pinned DESC, m.used_at DESC, m.id DESC LIMIT ?3"
         ))?;
         let rows = statement.query_map(params![all, branch, bounded(limit)], entry)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every entry this repository holds (up to [`MAX_ENTRIES`]), pinned first
+    /// then most recently used, for UI browsers that inspect the whole store
+    /// without clamping to [`MAX_LIMIT`].
+    pub fn list_all(&self) -> Result<Vec<Entry>> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {COLUMNS} FROM memories m \
+             ORDER BY m.pinned DESC, m.used_at DESC, m.id DESC LIMIT ?1"
+        ))?;
+        let rows = statement.query_map([i64::from(MAX_ENTRIES)], entry)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -466,6 +563,19 @@ impl Memory {
             .take(limit)
             .collect())
     }
+}
+
+/// Validates `entry` with the same length, name, and safety rules writes
+/// enforce, without opening a database.
+pub fn validate(entry: &New<'_>) -> Result<()> {
+    checked(entry.text, "text", MAX_TEXT)?;
+    if let Some(details) = entry.details {
+        checked(details, "details", MAX_DETAILS)?;
+    }
+    if let Some(slug) = entry.name {
+        name(slug)?;
+    }
+    Ok(())
 }
 
 /// The longest index line, in characters.

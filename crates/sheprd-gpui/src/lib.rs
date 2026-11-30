@@ -110,6 +110,7 @@ mod machine;
 mod mark_layer;
 #[cfg(feature = "mcp")]
 mod mcp;
+mod memory;
 mod menu;
 mod menus;
 mod merged_cleanup;

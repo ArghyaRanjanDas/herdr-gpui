@@ -4,7 +4,7 @@
 settings-sidebar-section-layout = Layout
 settings-sidebar-section-spacing = Spacing
 settings-sidebar-activity-bar-title = Show activity bar
-settings-sidebar-activity-bar-hint = The icon column at the window's left edge that switches between workspaces, overview, pull requests, issues, security, automations, ports, usage and traces.
+settings-sidebar-activity-bar-hint = The icon column at the window's left edge that switches between workspaces, overview, pull requests, issues, security, automations, ports, usage, traces and memory.
 settings-sidebar-automations-title = Show automations
 settings-sidebar-ports-count-title = Count servers on Ports
 settings-sidebar-ports-count-hint = The number of servers you run on this computer, on the activity bar's Ports icon. On, Sheprd lists this computer's ports every 30 seconds while the Ports section is closed.

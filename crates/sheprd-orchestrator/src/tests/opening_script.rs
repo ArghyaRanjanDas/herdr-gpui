@@ -9,6 +9,10 @@ use std::{path::Path, process::Command, sync::atomic::AtomicBool, time::Duration
 
 const PROGRAMS: [&str; 2] = ["claude", "codex"];
 
+/// A login shell whose `PATH` is the test's own, so the agents a host's
+/// `/etc/paths` or profile adds (as on CI's macOS VMs) are never found.
+const LOGIN_SHELL: &str = "login-shell";
+
 /// Runs the opening script for `checkout` with `bin` first on `PATH`.
 fn open(dir: &Path, checkout: &Path, bin: &Path) -> Result<(repo::RepoInfo, Extras)> {
     open_within(dir, checkout, bin, Duration::from_secs(10))
@@ -29,6 +33,7 @@ fn open_within(
         ])
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("SHELL", bin.join(LOGIN_SHELL))
         .env("HOME", dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", dir.join("gitconfig"));
@@ -61,6 +66,7 @@ fn printed(dir: &Path, checkout: &Path, bin: &Path) -> Vec<u8> {
         ])
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("SHELL", bin.join(LOGIN_SHELL))
         .env("HOME", dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", dir.join("gitconfig"));
@@ -119,6 +125,12 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let bin = dir.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     test_executable::write(bin.join("claude"), "#!/bin/sh\n", 0o755).unwrap();
+    test_executable::write(
+        bin.join(LOGIN_SHELL),
+        "#!/bin/sh\nprintf %s \"$PATH\"\n",
+        0o755,
+    )
+    .unwrap();
     (dir, checkout, bin)
 }
 
