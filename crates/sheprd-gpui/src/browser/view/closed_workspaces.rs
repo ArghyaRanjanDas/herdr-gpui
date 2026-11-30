@@ -386,6 +386,13 @@ impl SheprdWindow {
                     && self.herdr_workspace_in_front() == herdr_front.as_deref()
             })
             .and(check.seen_front.as_deref());
+        // If the user already navigated away while this check ran, drop the
+        // deferred front watch so follow_removed_front does not later jump to
+        // the old workspace's sidebar neighbour.
+        if check.focus_at_start.is_some() && restore_front.is_none() {
+            self.front_watch
+                .forget_workspace(self.selected_endpoint, &id);
+        }
         let already = store(cx)
             .and_then(|store| store.promoted_workspace(&check.scope, &id, now))
             .map(|(target, is_new_kept)| (target.to_owned(), is_new_kept));

@@ -322,6 +322,7 @@ fn failed_archive_script_exit_of_last_herdr_1_tab_promotes_and_keeps_herdr_2_tab
             w2.new_workspace_cwd = checkout_str.clone();
             view.live.snapshot = Some(Arc::new(next));
             view.poll_browser(window, cx);
+            view.follow_removed_front(cx);
             Store::update(cx, |store| {
                 store.mark_archiving_herdr_workspace(
                     &tab_scope,
@@ -335,7 +336,9 @@ fn failed_archive_script_exit_of_last_herdr_1_tab_promotes_and_keeps_herdr_2_tab
     });
 
     // User exits the failed archive shell, closing the last Herdr 1 tab and
-    // dropping w2 while the checkout still exists on disk.
+    // dropping w2 while the checkout still exists on disk. Even when
+    // follow_removed_front runs before the checkout check finishes, successor
+    // navigation defers so the promoted workspace regains focus.
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let mut next = snapshot(2);
@@ -344,9 +347,15 @@ fn failed_archive_script_exit_of_last_herdr_1_tab_promotes_and_keeps_herdr_2_tab
             next.focused_tab_id = Some("t0".into());
             view.live.snapshot = Some(Arc::new(next));
             view.poll_browser(window, cx);
+            view.follow_removed_front(cx);
+            assert!(
+                view.pending_navigation.is_none(),
+                "automatic successor navigation must defer while archive check runs"
+            );
         });
     });
     cx.run_until_parked();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.follow_removed_front(cx)));
 
     view.read_with(cx, |view, cx| {
         let kept_id = view.kept_in_front().unwrap().to_owned();
@@ -432,8 +441,10 @@ fn delayed_archive_check_promotes_without_stealing_focus_after_navigation(
         });
     });
 
-    // Now the background check finishes: tabs promote, but focus stays on w1.
+    // Now the background check finishes: tabs promote, but focus stays on w1
+    // even after follow_removed_front runs.
     cx.run_until_parked();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.follow_removed_front(cx)));
     view.read_with(cx, |view, cx| {
         assert_eq!(
             view.kept_in_front(),
