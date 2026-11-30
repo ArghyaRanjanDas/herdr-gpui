@@ -1,8 +1,13 @@
 //! One repository's memory, open: the schema, writes, and the three reads
 //! (listing, search, and the index an agent sees before it starts).
 use crate::{Added, Entry, Error, Index, Kind, New, Result, Scope, safety};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
-use std::{path::Path, time::Duration};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
+};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// The newest schema this build reads and writes.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -23,6 +28,8 @@ pub const MAX_LIMIT: usize = 200;
 
 /// How long a write waits for another process's transaction.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Backoff interval when retrying `SQLITE_BUSY` / `SQLITE_LOCKED` during cold WAL enablement.
+const WAL_RETRY_SLEEP: Duration = Duration::from_millis(10);
 
 /// IDs use AUTOINCREMENT so that one is never reused: a `forget` from an
 /// agent that saw an entry before another forgot it cannot remove a newer
@@ -84,6 +91,52 @@ impl Memory {
         Self::with(Connection::open(path)?, true)
     }
 
+    /// Opens an existing, migrated memory database strictly read-only without
+    /// creating files, running migrations, or taking any write lock.
+    ///
+    /// Returns `Ok(None)` when `path` does not yet exist or has not yet been
+    /// migrated to [`SCHEMA_VERSION`]. Returns [`Error::NewerSchema`] when the
+    /// database was migrated by a newer build.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::CannotOpen =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        connection.set_transaction_behavior(TransactionBehavior::Deferred);
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "query_only", "ON")?;
+        let found = user_version(&connection)?;
+        if found > SCHEMA_VERSION {
+            return Err(Error::NewerSchema {
+                found,
+                known: SCHEMA_VERSION,
+            });
+        }
+        if found != SCHEMA_VERSION {
+            return Ok(None);
+        }
+        Ok(Some(Self { connection }))
+    }
+
+    /// Opens `path` read-only when it already exists at [`SCHEMA_VERSION`],
+    /// falling back to [`Self::open`] to create or migrate it otherwise.
+    pub fn open_for_read(path: &Path) -> Result<Self> {
+        if let Some(memory) = Self::open_read_only(path)? {
+            return Ok(memory);
+        }
+        Self::open(path)
+    }
+
     #[cfg(test)]
     pub(crate) fn in_memory() -> Result<Self> {
         Self::with(Connection::open_in_memory()?, false)
@@ -98,7 +151,7 @@ impl Memory {
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
-        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let found = user_version(&connection)?;
         if found > SCHEMA_VERSION {
             return Err(Error::NewerSchema {
                 found,
@@ -106,10 +159,7 @@ impl Memory {
             });
         }
         if on_disk {
-            let mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
-            if !mode.eq_ignore_ascii_case("wal") {
-                connection.pragma_update(None, "journal_mode", "wal")?;
-            }
+            enable_wal(&connection)?;
         }
         if found < SCHEMA_VERSION {
             let transaction =
@@ -233,6 +283,21 @@ impl Memory {
             > 0)
     }
 
+    /// Marks `ids` used at `now` (Unix seconds) in one transaction.
+    pub fn touch(&mut self, ids: &[i64], now: i64) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for &id in ids {
+            touch(&transaction, id, now)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// The entries `scope` sees, pinned first, then most recently used, at
     /// most `limit`.
     pub fn list(&self, scope: Scope<'_>, limit: usize) -> Result<Vec<Entry>> {
@@ -261,24 +326,25 @@ impl Memory {
         if words.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(now) = touch else {
-            let mut found = matching(&self.connection, scope, &words.join(" AND "), limit)?;
+        let found = {
+            let read_tx = read_transaction(&self.connection)?;
+            let mut found = matching(&read_tx, scope, &words.join(" AND "), limit)?;
             if found.is_empty() && words.len() > 1 {
-                found = matching(&self.connection, scope, &words.join(" OR "), limit)?;
+                found = matching(&read_tx, scope, &words.join(" OR "), limit)?;
             }
-            return Ok(found);
+            found
         };
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut found = matching(&transaction, scope, &words.join(" AND "), limit)?;
-        if found.is_empty() && words.len() > 1 {
-            found = matching(&transaction, scope, &words.join(" OR "), limit)?;
+        if let Some(now) = touch
+            && !found.is_empty()
+        {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for entry in &found {
+                self::touch(&transaction, entry.id, now)?;
+            }
+            transaction.commit()?;
         }
-        for entry in &found {
-            self::touch(&transaction, entry.id, now)?;
-        }
-        transaction.commit()?;
         Ok(found)
     }
 
@@ -288,13 +354,17 @@ impl Memory {
     pub fn index(&self, branch: Option<&str>, budget: usize) -> Result<Index> {
         let scope = Scope::Here { branch };
         let (all, branch_param) = scope_params(scope);
-        let total: i64 = self.connection.query_row(
+        let read_tx = read_transaction(&self.connection)?;
+        let total: i64 = read_tx.query_row(
             &format!("SELECT count(*) FROM memories m WHERE {IN_SCOPE}"),
             params![all, branch_param],
             |row| row.get(0),
         )?;
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT {COLUMNS} FROM memories m WHERE {IN_SCOPE} \
+        let mut statement = read_tx.prepare_cached(&format!(
+            "SELECT m.id, m.branch, m.name, m.kind, m.text, \
+             CASE WHEN m.details IS NOT NULL THEN '' ELSE NULL END, \
+             m.pinned, m.uses, m.created_at, m.used_at, m.updated_at \
+             FROM memories m WHERE {IN_SCOPE} \
              ORDER BY m.pinned DESC, (m.branch IS NOT NULL) DESC, (m.kind = 'handoff') DESC, \
              m.used_at DESC, m.id DESC LIMIT ?3"
         ))?;
@@ -340,6 +410,65 @@ impl Memory {
 
 /// The longest index line, in characters.
 const LINE: usize = 240;
+
+/// A read-only transaction: one consistent WAL snapshot without taking a write lock.
+fn read_transaction(connection: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(connection, TransactionBehavior::Deferred)
+}
+
+fn is_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+fn retry_busy<T>(mut op: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn user_version(connection: &Connection) -> rusqlite::Result<i64> {
+    retry_busy(|| connection.pragma_query_value(None, "user_version", |row| row.get(0)))
+}
+
+/// Enable WAL mode without failing on simultaneous first-open races, where
+/// SQLite returns `SQLITE_BUSY` immediately instead of waiting `busy_timeout`.
+fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match connection.pragma_query_value::<String, _>(None, "journal_mode", |row| row.get(0)) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(_) => {}
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        match connection.query_row("PRAGMA journal_mode = WAL", [], |row| {
+            row.get::<_, String>(0)
+        }) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(_) if Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+            }
+            Ok(_) => return Ok(()),
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
 
 /// `text` trimmed, not empty, at most `max` bytes, and safe to show.
 fn checked<'a>(text: &'a str, what: &'static str, max: usize) -> Result<&'a str> {
