@@ -200,21 +200,8 @@ impl SheprdWindow {
 
     fn sort_entries<'a>(&self, entries: &mut [Entry<'a>]) {
         let sort = self.local_ports.sort;
-        entries.sort_by(|a, b| {
-            let by = match sort {
-                Sort::Port => std::cmp::Ordering::Equal,
-                Sort::Cpu => b
-                    .listener
-                    .cpu
-                    .unwrap_or(-1.)
-                    .total_cmp(&a.listener.cpu.unwrap_or(-1.)),
-                Sort::Memory => b.listener.memory.cmp(&a.listener.memory),
-            };
-            a.category.cmp(&b.category).then(by).then(
-                (a.listener.number, a.listener.identity.pid)
-                    .cmp(&(b.listener.number, b.listener.identity.pid)),
-            )
-        });
+        entries
+            .sort_by(|a, b| super::compare(a.listener, a.category, b.listener, b.category, sort));
     }
 
     pub(crate) fn render_local_ports_section(
@@ -267,25 +254,30 @@ impl SheprdWindow {
         };
 
         let viewport_w = f32::from(window.viewport_size().width);
-        let inspector_open = selected_entry.is_some();
-        let table_w = if inspector_open {
-            (viewport_w - self.local_ports.pane_width).max(0.)
+        let sidebar_w = self.sidebar_column_width(viewport_w).unwrap_or(0.);
+        let section_w = (viewport_w - sidebar_w).max(0.);
+        // Compact columns + comfortable room for process names + row padding & gaps.
+        let min_table_w = look.column(PORT_COMPACT_W)
+            + look.column(120.)
+            + look.column(CPU_COMPACT_W)
+            + look.column(MEM_COMPACT_W)
+            + ACTIONS_COMPACT_W
+            + 48.;
+        let split_fits = section_w >= min_table_w + pane::PANE_MIN;
+        let max_pane_w = (section_w - min_table_w).max(pane::PANE_MIN);
+        let inspector_w = self
+            .local_ports
+            .pane_width
+            .clamp(pane::PANE_MIN, max_pane_w);
+        let table_w = if selected_entry.is_some() && split_fits {
+            (section_w - inspector_w).max(0.)
         } else {
-            viewport_w
+            section_w
         };
         let compact = table_w < COMPACT_WIDTH;
 
-        let table_pane = self.render_local_ports_table_pane(
-            entries.as_deref(),
-            compact,
-            now,
-            home.as_deref(),
-            &look,
-            cx,
-        );
-
         let content: AnyElement = match selected_entry {
-            Some((listener, owner, category)) if viewport_w < pane::PANE_MIN + 220. => self
+            Some((listener, owner, category)) if !split_fits => self
                 .render_local_port_inspector(
                     &listener,
                     owner.as_ref(),
@@ -296,43 +288,63 @@ impl SheprdWindow {
                     cx,
                 )
                 .into_any_element(),
-            Some((listener, owner, category)) => div()
-                .id("local-ports-split")
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .on_drag_move(
-                    cx.listener(|this, event: &DragMoveEvent<pane::PaneDrag>, window, cx| {
-                        match pane::Resize::of(event, window) {
-                            pane::Resize::Close => this.close_local_port_inspector(cx),
-                            pane::Resize::Width(width) => {
-                                this.local_ports.pane_width = width;
-                                cx.notify();
+            Some((listener, owner, category)) => {
+                let table_pane = self.render_local_ports_table_pane(
+                    entries.as_deref(),
+                    compact,
+                    now,
+                    home.as_deref(),
+                    &look,
+                    cx,
+                );
+                div()
+                    .id("local-ports-split")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .on_drag_move(cx.listener(
+                        move |this, event: &DragMoveEvent<pane::PaneDrag>, window, cx| {
+                            match pane::Resize::of(event, window) {
+                                pane::Resize::Close => this.close_local_port_inspector(cx),
+                                pane::Resize::Width(width) => {
+                                    this.local_ports.pane_width =
+                                        width.clamp(pane::PANE_MIN, max_pane_w);
+                                    cx.notify();
+                                }
                             }
-                        }
-                    }),
-                )
-                .child(table_pane)
-                .child(
-                    div()
-                        .debug_selector(|| "local-ports-inspector-pane".into())
-                        .flex_none()
-                        .w(px(self.local_ports.pane_width))
-                        .h_full()
-                        .flex()
-                        .child(pane::handle(theme, "local-ports-pane-handle"))
-                        .child(self.render_local_port_inspector(
-                            &listener,
-                            owner.as_ref(),
-                            category,
-                            now,
-                            home.as_deref(),
-                            &look,
-                            cx,
-                        )),
+                        },
+                    ))
+                    .child(table_pane)
+                    .child(
+                        div()
+                            .debug_selector(|| "local-ports-inspector-pane".into())
+                            .flex_none()
+                            .w(px(inspector_w))
+                            .h_full()
+                            .flex()
+                            .child(pane::handle(theme, "local-ports-pane-handle"))
+                            .child(self.render_local_port_inspector(
+                                &listener,
+                                owner.as_ref(),
+                                category,
+                                now,
+                                home.as_deref(),
+                                &look,
+                                cx,
+                            )),
+                    )
+                    .into_any_element()
+            }
+            None => self
+                .render_local_ports_table_pane(
+                    entries.as_deref(),
+                    compact,
+                    now,
+                    home.as_deref(),
+                    &look,
+                    cx,
                 )
                 .into_any_element(),
-            None => table_pane.into_any_element(),
         };
 
         div()

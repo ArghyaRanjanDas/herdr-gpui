@@ -211,6 +211,52 @@ fn clicking_a_row_opens_and_closes_the_inspector_pane(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn inspector_clamps_wide_saved_width_and_goes_solo_at_640px(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _channels) = fixture(cx, vec![listener(3000, 4242, 10)]);
+    let row = cx.debug_bounds("local-port-0").unwrap().center();
+    cx.simulate_click(row, Modifiers::default());
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.local_ports.pane_width = 950.;
+            cx.notify();
+        });
+    });
+    redraw(cx);
+
+    let section = cx.debug_bounds("local-ports-section").unwrap();
+    let pane = cx.debug_bounds("local-ports-inspector-pane").unwrap();
+    let row_bounds = cx.debug_bounds("local-port-0").unwrap();
+    let stop_bounds = cx.debug_bounds("local-port-0-stop").unwrap();
+    assert!(pane.right() <= section.right(), "{pane:?} {section:?}");
+    assert!(
+        row_bounds.right() <= pane.left(),
+        "{row_bounds:?} overlaps {pane:?}"
+    );
+    assert!(
+        stop_bounds.right() <= pane.left(),
+        "{stop_bounds:?} overflows table into {pane:?}"
+    );
+
+    // At 640px (native minimum window width), both panes cannot fit so the
+    // inspector renders alone without crowding out the table.
+    cx.simulate_resize(size(px(640.), px(700.)));
+    redraw(cx);
+    let section = cx.debug_bounds("local-ports-section").unwrap();
+    let inspector = cx.debug_bounds("local-ports-inspector").unwrap();
+    assert!(cx.debug_bounds("local-port-0").is_none());
+    assert!(inspector.left() >= section.left() && inspector.right() <= section.right());
+
+    let close = cx
+        .debug_bounds("local-ports-inspector-close")
+        .unwrap()
+        .center();
+    cx.simulate_click(close, Modifiers::default());
+    redraw(cx);
+    assert!(cx.debug_bounds("local-ports-inspector").is_none());
+    assert!(cx.debug_bounds("local-port-0").is_some());
+}
+
+#[gpui::test]
 fn scope_tabs_and_search_filter_listeners(cx: &mut gpui::TestAppContext) {
     let discord = Listener {
         name: "Discord".into(),
@@ -218,6 +264,7 @@ fn scope_tabs_and_search_filter_listeners(cx: &mut gpui::TestAppContext) {
         command: "/Applications/Discord.app/Contents/MacOS/Discord".into(),
         directory: Some(PathBuf::from("/")),
         project: Some("/".into()),
+        desktop_app: true,
         ..listener(6463, 200, 5)
     };
     let exposed = Listener {
@@ -284,42 +331,90 @@ fn scope_tabs_and_search_filter_listeners(cx: &mut gpui::TestAppContext) {
 
 #[test]
 fn desktop_app_classification_and_clean_directory_filter_noise() {
+    use crate::local_ports::filter::is_desktop_app_executable;
+
+    let args = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+
+    // Desktop & background .app/.appex executables classify as Desktop Apps.
+    assert!(is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper"
+        )),
+        "Discord Helper",
+        "Discord",
+        &args(
+            "/Applications/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper"
+        ),
+    ));
+    assert!(is_desktop_app_executable(
+        Some(Path::new("/Applications/Ollama.app/Contents/MacOS/Ollama")),
+        "Ollama",
+        "Ollama",
+        &args("/Applications/Ollama.app/Contents/MacOS/Ollama"),
+    ));
+    assert!(is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension"
+        )),
+        "IPNExtension",
+        "Tailscale",
+        &args(
+            "/Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension"
+        ),
+    ));
+
+    // Bundled CLI servers and dev infrastructure stay in Dev & Services.
+    assert!(!is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Ollama.app/Contents/Resources/ollama"
+        )),
+        "ollama",
+        "Ollama",
+        &args("/Applications/Ollama.app/Contents/Resources/ollama serve"),
+    ));
+    assert!(!is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper"
+        )),
+        "OrbStack Helper",
+        "OrbStack",
+        &args(
+            "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr"
+        ),
+    ));
+    assert!(!is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control"
+        )),
+        "sheprd-remote-control",
+        "Sheprd",
+        &args("/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control serve"),
+    ));
+
+    // Arguments referencing an .app path must never reclassify a CLI server.
+    let python_args = args(
+        "python3 -m http.server 8000 --directory /Applications/Foo.app/Contents/Resources/site",
+    );
+    assert!(!is_desktop_app_executable(
+        Some(Path::new("/usr/bin/python3")),
+        "python3",
+        "http.server 8000",
+        &python_args,
+    ));
+    assert!(!is_desktop_app_executable(
+        None,
+        "python3",
+        "http.server 8000",
+        &python_args,
+    ));
+
     let discord = Listener {
         name: "Discord".into(),
-        process: "Discord Helper".into(),
-        command: "/Applications/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper".into(),
+        desktop_app: true,
         ..listener(6463, 10, 1)
-    };
-    let ollama_gui = Listener {
-        name: "Ollama".into(),
-        process: "Ollama".into(),
-        command: "/Applications/Ollama.app/Contents/MacOS/Ollama".into(),
-        ..listener(49357, 11, 1)
-    };
-    let ollama_serve = Listener {
-        name: "Ollama".into(),
-        process: "ollama".into(),
-        command: "/Applications/Ollama.app/Contents/Resources/ollama serve".into(),
-        ..listener(11434, 12, 1)
-    };
-    let orbstack = Listener {
-        name: "OrbStack".into(),
-        process: "OrbStack Helper".into(),
-        command: "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper".into(),
-        ..listener(32222, 13, 1)
-    };
-    let sheprd = Listener {
-        name: "Sheprd".into(),
-        process: "sheprd-remote-control".into(),
-        command: "/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control serve".into(),
-        ..listener(7443, 14, 1)
     };
     assert_eq!(discord.category(false), Category::App);
     assert_eq!(discord.category(true), Category::Dev);
-    assert_eq!(ollama_gui.category(false), Category::App);
-    assert_eq!(ollama_serve.category(false), Category::Dev);
-    assert_eq!(orbstack.category(false), Category::Dev);
-    assert_eq!(sheprd.category(false), Category::Dev);
     assert_eq!(clean_directory(Path::new("/"), None), None);
     assert_eq!(
         clean_directory(Path::new("/Users/dev/app"), Some(Path::new("/Users/dev"))).as_deref(),

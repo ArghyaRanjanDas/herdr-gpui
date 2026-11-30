@@ -83,17 +83,27 @@ impl SheprdWindow {
                             .text_color(rgb(theme.subtext()))
                             .child(listener.name.clone()),
                     )
-                    .child(
+                    .child({
+                        let close_label = SharedString::from(fl!("local-ports-inspector-close"));
+                        let (tip_fg, tip_bg) = (theme.foreground, theme.surface);
                         look.icon_button(
                             "local-ports-inspector-close",
                             "icons/close.svg",
-                            fl!("local-ports-inspector-close"),
+                            close_label.clone(),
                         )
                         .debug_selector(|| "local-ports-inspector-close".into())
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| crate::usage::Hint {
+                                text: close_label.clone(),
+                                foreground: tip_fg,
+                                surface: tip_bg,
+                            })
+                            .into()
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_local_port_inspector(cx);
-                        })),
-                    ),
+                        }))
+                    }),
             )
             .child(self.inspector_badges(listener, &address, owner, look, cx))
             .child(self.inspector_actions(listener, copy_url, look, cx));

@@ -264,22 +264,36 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &look.theme;
-        let icon_btn = |id: &str, icon_path: &'static str, color: u32, danger: bool| {
-            let selector = format!("local-port-{index}-{id}");
-            let hover_bg = if danger { look.wash(RED) } else { theme.active };
-            div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .flex_none()
-                .size(px(24.))
-                .rounded(px(corners::SMALL))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |style| style.bg(rgb(hover_bg)))
-                .child(look.icon(icon_path, 12., color))
-        };
+        let (tip_fg, tip_bg) = (theme.foreground, theme.surface);
+        let icon_btn =
+            |id: &str, icon_path: &'static str, label: String, color: u32, danger: bool| {
+                let selector = format!("local-port-{index}-{id}");
+                let hover_bg = if danger { look.wash(RED) } else { theme.active };
+                let label = SharedString::from(label);
+                let tooltip_text = label.clone();
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .flex_none()
+                    .size(px(24.))
+                    .rounded(px(corners::SMALL))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(rgb(hover_bg)))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| crate::usage::Hint {
+                            text: tooltip_text.clone(),
+                            foreground: tip_fg,
+                            surface: tip_bg,
+                        })
+                        .into()
+                    })
+                    .child(look.icon(icon_path, 12., color))
+            };
 
         let mut actions = div()
             .flex_none()
@@ -300,12 +314,17 @@ impl SheprdWindow {
         if listener.url().is_some() {
             let opened = listener.clone();
             actions = actions.child(
-                icon_btn("open", "icons/external.svg", theme.subtext(), false).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.open_listener_page(&opened, window, cx);
-                    }),
-                ),
+                icon_btn(
+                    "open",
+                    "icons/external.svg",
+                    fl!("local-ports-open"),
+                    theme.subtext(),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_listener_page(&opened, window, cx);
+                })),
             );
         }
 
@@ -315,12 +334,17 @@ impl SheprdWindow {
                 .map(|url| url.as_str().to_owned())
                 .unwrap_or_else(|| listener.address());
             actions = actions.child(
-                icon_btn("copy", "icons/copy.svg", theme.subtext(), false).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.copy_local_port_text(copy_target.clone(), cx);
-                    },
-                )),
+                icon_btn(
+                    "copy",
+                    "icons/copy.svg",
+                    fl!("local-ports-copy-url"),
+                    theme.subtext(),
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.copy_local_port_text(copy_target.clone(), cx);
+                })),
             );
         }
 
@@ -330,44 +354,59 @@ impl SheprdWindow {
 
         let chosen = listener.clone();
         actions = actions.child(if listener.paused {
-            icon_btn("resume", "icons/play.svg", look.hue(GREEN), false).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.resume_local_port(&chosen, cx);
-                },
-            ))
+            icon_btn(
+                "resume",
+                "icons/play.svg",
+                fl!("local-ports-resume"),
+                look.hue(GREEN),
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.resume_local_port(&chosen, cx);
+            }))
         } else {
-            icon_btn("pause", "icons/pause.svg", theme.subtext(), false).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.ask_to_signal_ports(
-                        Pending {
-                            action: PortAction::Pause,
-                            listeners: vec![chosen.clone()],
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            ))
+            icon_btn(
+                "pause",
+                "icons/pause.svg",
+                fl!("local-ports-pause"),
+                theme.subtext(),
+                false,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.ask_to_signal_ports(
+                    Pending {
+                        action: PortAction::Pause,
+                        listeners: vec![chosen.clone()],
+                    },
+                    window,
+                    cx,
+                );
+            }))
         });
 
         let chosen = listener.clone();
         let danger = look.hue(RED);
         actions.child(
-            icon_btn("stop", "icons/stop.svg", danger, true).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.ask_to_signal_ports(
-                        Pending {
-                            action: PortAction::Stop,
-                            listeners: vec![chosen.clone()],
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            )),
+            icon_btn(
+                "stop",
+                "icons/stop.svg",
+                fl!("local-ports-stop"),
+                danger,
+                true,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.ask_to_signal_ports(
+                    Pending {
+                        action: PortAction::Stop,
+                        listeners: vec![chosen.clone()],
+                    },
+                    window,
+                    cx,
+                );
+            })),
         )
     }
 }

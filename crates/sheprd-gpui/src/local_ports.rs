@@ -88,6 +88,9 @@ pub(crate) struct Listener {
     pub memory: u64,
     /// One of the listeners every computer of its kind runs.
     pub system: bool,
+    /// A desktop or background macOS app bundle (`.app`/`.appex`), separated
+    /// from developer servers unless started inside a Herdr workspace.
+    pub desktop_app: bool,
     /// Stopped by SIGSTOP or a debugger.
     pub paused: bool,
 }
@@ -104,21 +107,31 @@ pub(crate) enum Sort {
     Memory,
 }
 
+/// Compares two listeners by category, active sort key, port, and pid.
+pub(super) fn compare(
+    a: &Listener,
+    a_category: Category,
+    b: &Listener,
+    b_category: Category,
+    sort: Sort,
+) -> std::cmp::Ordering {
+    let by = match sort {
+        Sort::Port => std::cmp::Ordering::Equal,
+        Sort::Cpu => b.cpu.unwrap_or(-1.).total_cmp(&a.cpu.unwrap_or(-1.)),
+        Sort::Memory => b.memory.cmp(&a.memory),
+    };
+    a_category
+        .cmp(&b_category)
+        .then(by)
+        .then((a.number, a.identity.pid).cmp(&(b.number, b.identity.pid)))
+}
+
 /// `listeners` in the order `sort` shows them: developer servers, then
 /// desktop apps, then system listeners, each by `sort`, ties by port and pid.
+#[cfg(test)]
 pub(crate) fn order(listeners: &[Listener], sort: Sort) -> Vec<&Listener> {
     let mut ordered: Vec<&Listener> = listeners.iter().collect();
-    ordered.sort_by(|a, b| {
-        let by = match sort {
-            Sort::Port => std::cmp::Ordering::Equal,
-            Sort::Cpu => b.cpu.unwrap_or(-1.).total_cmp(&a.cpu.unwrap_or(-1.)),
-            Sort::Memory => b.memory.cmp(&a.memory),
-        };
-        a.category(false)
-            .cmp(&b.category(false))
-            .then(by)
-            .then((a.number, a.identity.pid).cmp(&(b.number, b.identity.pid)))
-    });
+    ordered.sort_by(|a, b| compare(a, a.category(false), b, b.category(false), sort));
     ordered
 }
 
@@ -473,17 +486,24 @@ impl LocalPorts {
 
     /// How many of the user's developer servers and local services listen,
     /// leaving out desktop apps and the system's, each process once; `None`
-    /// before the first scan.
-    pub(crate) fn serving(&self) -> Option<usize> {
+    /// before the first scan. `owned` reports whether a pid belongs to a Herdr
+    /// workspace so bundled workspace servers match the Ports table.
+    pub(crate) fn serving_with(&self, mut owned: impl FnMut(u32) -> bool) -> Option<usize> {
         let mut processes: Vec<Identity> = self
             .listing()?
             .iter()
-            .filter(|listener| listener.category(false) == Category::Dev)
+            .filter(|listener| listener.category(owned(listener.identity.pid)) == Category::Dev)
             .map(|listener| listener.identity)
             .collect();
         processes.sort_unstable();
         processes.dedup();
         Some(processes.len())
+    }
+
+    /// Like [`Self::serving_with`] without workspace ownership information.
+    #[cfg(test)]
+    pub(crate) fn serving(&self) -> Option<usize> {
+        self.serving_with(|_| false)
     }
 
     /// Why the latest scan failed, in the app's language.

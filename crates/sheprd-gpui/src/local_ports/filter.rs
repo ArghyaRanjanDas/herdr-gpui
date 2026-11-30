@@ -92,24 +92,57 @@ const DEV_BUNDLE_HINTS: &[&str] = &[
     "nginx",
 ];
 
-/// Whether `listener` is a desktop/background `.app` bundle (like Discord,
-/// Spotify, Raycast, Adobe, or Tailscale) rather than a dev server or service.
-pub(crate) fn is_desktop_app(listener: &Listener) -> bool {
-    let command = listener.command.as_str();
-    let in_bundle = command.contains(".app/Contents/") || command.contains(".appex/Contents/");
-    if !in_bundle {
+/// Whether `executable` (or `argv[0]` when the OS gave no executable path)
+/// lives inside a macOS `.app` or `.appex` bundle that is a desktop/background
+/// app rather than a developer tool or bundled CLI server. Arguments after
+/// `argv[0]` are never searched for bundle paths so a server passed an `.app`
+/// path as an argument stays in Dev & Services.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn is_desktop_app_executable(
+    executable: Option<&Path>,
+    process: &str,
+    name: &str,
+    arguments: &[String],
+) -> bool {
+    let exe = executable.or_else(|| arguments.first().map(Path::new));
+    let Some(exe) = exe else {
         return false;
-    }
-    let lower_cmd = command.to_ascii_lowercase();
-    let lower_name = listener.name.to_ascii_lowercase();
-    let lower_proc = listener.process.to_ascii_lowercase();
+    };
+    let outermost_bundle = exe
+        .ancestors()
+        .filter(|ancestor| {
+            ancestor
+                .extension()
+                .is_some_and(|ext| ext == "app" || ext == "appex")
+        })
+        .last();
+    let Some(bundle) = outermost_bundle else {
+        return false;
+    };
+    let bundle_stem = bundle
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let exe_name = exe
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let lower_name = name.to_ascii_lowercase();
+    let lower_proc = process.to_ascii_lowercase();
     if DEV_BUNDLE_HINTS.iter().any(|hint| {
-        lower_name.contains(hint) || lower_proc.contains(hint) || lower_cmd.contains(hint)
+        lower_name.contains(hint)
+            || lower_proc.contains(hint)
+            || bundle_stem.contains(hint)
+            || exe_name.contains(hint)
     }) {
         return false;
     }
     // Bundled CLI servers like `/Applications/Ollama.app/Contents/Resources/ollama serve`.
-    if lower_cmd.contains("/contents/resources/") && lower_cmd.contains(" serve") {
+    let in_resources = exe
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir.to_string_lossy().eq_ignore_ascii_case("resources"));
+    if in_resources && arguments.get(1).is_some_and(|arg| arg == "serve") {
         return false;
     }
     true
@@ -120,7 +153,7 @@ pub(crate) fn is_desktop_app(listener: &Listener) -> bool {
 pub(crate) fn classify(listener: &Listener, owned: bool) -> Category {
     if listener.system {
         Category::System
-    } else if owned || !is_desktop_app(listener) {
+    } else if owned || !listener.desktop_app {
         Category::Dev
     } else {
         Category::App
