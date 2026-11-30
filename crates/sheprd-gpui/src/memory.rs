@@ -17,6 +17,7 @@ mod view;
 mod writes;
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;
 
 use crate::{
