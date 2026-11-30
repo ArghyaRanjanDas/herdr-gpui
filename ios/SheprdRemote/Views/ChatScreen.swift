@@ -437,7 +437,7 @@ private struct ChatDocument: View {
         .scrollDismissesKeyboard(.interactively)
         .coordinateSpace(.named(ChatEffectsModel.space))
         .environment(\.chatEffects, store.effects)
-        .environment(\.interactionReplies, InteractionReplies.replies(in: transcript.entries))
+        .environment(\.interactionReplies, snapshot.interactionStates(queued: transcript.queued))
         .environment(\.sendChatReply, { [fleet = model.fleet, key, terminal] text in
             if terminal != nil {
                 do {

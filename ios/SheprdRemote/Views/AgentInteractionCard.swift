@@ -5,9 +5,10 @@ extension EnvironmentValues {
     /// Sends a user reply back to the open chat (returns `nil` on success or
     /// an error message when delivery fails). `nil` in read-only previews.
     @Entry var sendChatReply: (@MainActor (String) async -> String?)?
-    /// The person's reply to each agent message holding an interaction, by
-    /// entry, so answered cards stay muted after a reload or scroll.
-    @Entry var interactionReplies: [EntryId: String] = [:]
+    /// The person's reply (or queued reply) to each agent message holding an
+    /// interaction, by entry, so answered cards stay muted after a reload or
+    /// scroll and withdrawn queued replies re-enable them.
+    @Entry var interactionReplies: [EntryId: InteractionReply] = [:]
 }
 
 /// Native SwiftUI presentation for persistent agent interactions (`:::modal`,
@@ -17,8 +18,8 @@ extension EnvironmentValues {
 /// behind Face ID App Lock.
 struct AgentInteractionCard: View {
     let interaction: AgentInteraction
-    /// What the person replied after this card's message, if anything.
-    var reply: String?
+    /// What the person replied (or queued) after this card's message, if anything.
+    var reply: InteractionReply?
     var onReply: (@MainActor (String) async -> String?)?
 
     @State private var completedSteps: Set<Int> = []
@@ -26,8 +27,13 @@ struct AgentInteractionCard: View {
     @State private var errorMessage: String?
     @State private var sending = false
     @State private var dismissed = false
-    /// The choice tapped here, before the transcript shows the reply.
-    @State private var picked: String?
+    /// Local single-reply pick/feedback, reconciled with `reply` so queued
+    /// replies clear cleanly if withdrawn from the queue.
+    @State private var cardState = InteractionCardState()
+    /// Live copy of `reply` and change counter so async sends never read a
+    /// stale value captured before `await`.
+    @State private var latestReply: InteractionReply?
+    @State private var replyRevision = 0
     @Environment(\.openURL) private var openURL
     @Environment(\.sendChatReply) private var envSendReply
 
@@ -36,35 +42,46 @@ struct AgentInteractionCard: View {
     }
 
     var body: some View {
-        if dismissed {
-            Button {
-                dismissed = false
-            } label: {
-                Label("Show \(interaction.title)", systemImage: iconName)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        } else if LockState.shared.hidesNames {
-            HStack(spacing: 10) {
-                Image(systemName: "lock.fill")
-                    .foregroundStyle(.secondary)
-                Text("Unlock Sheprd to view agent request")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(in: .rect(cornerRadius: 16))
-        } else {
-            cardContent
-                .padding(14)
+        Group {
+            if dismissed {
+                Button {
+                    dismissed = false
+                } label: {
+                    Label("Show \(interaction.title)", systemImage: iconName)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            } else if LockState.shared.hidesNames {
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.fill")
+                        .foregroundStyle(.secondary)
+                    Text("Unlock Sheprd to view agent request")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .glassEffect(in: .rect(cornerRadius: 18))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18)
-                        .stroke(accentColor.opacity(0.65), lineWidth: interaction.scope == .all ? 1.5 : 1)
-                )
+                .glassEffect(in: .rect(cornerRadius: 16))
+            } else {
+                cardContent
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassEffect(in: .rect(cornerRadius: 18))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18)
+                            .stroke(accentColor.opacity(0.65), lineWidth: interaction.scope == .all ? 1.5 : 1)
+                    )
+            }
+        }
+        .onAppear {
+            latestReply = reply
+            cardState.sync(from: nil, to: reply)
+        }
+        .onChange(of: reply) { old, new in
+            latestReply = new
+            replyRevision += 1
+            cardState.sync(from: old, to: new)
         }
     }
 
@@ -85,13 +102,55 @@ struct AgentInteractionCard: View {
         }
     }
 
+    /// Sends a single-reply card's action (`:::modal`, `:::diff`, `:::countdown`)
+    /// and reconciles local state against live transcript/queue updates so a
+    /// withdrawn queued reply re-enables the card.
+    private func sendChoice(_ text: String, choice: String, confirmation: String) {
+        guard let sender = replySender, !sending else { return }
+        let startRevision = replyRevision
+        sending = true
+        errorMessage = nil
+        Task {
+            let problem = await sender(text)
+            sending = false
+            if let problem {
+                errorMessage = problem
+            } else {
+                cardState.recordSend(
+                    choice: choice,
+                    confirmation: confirmation,
+                    currentReply: latestReply,
+                    replyChangedWhileSending: replyRevision != startRevision
+                )
+                Feedback.shared.touch(.send)
+            }
+        }
+    }
+
+    private var isSingleReply: Bool {
+        switch interaction.payload {
+        case .modal, .diff, .countdown: true
+        default: false
+        }
+    }
+
     /// A card that asks for one reply is done once the person sent one,
     /// from this card or by typing.
     private var answered: Bool {
-        switch interaction.payload {
-        case .modal, .diff, .countdown: picked != nil || reply != nil
-        default: false
-        }
+        isSingleReply && cardState.isAnswered(reply: reply)
+    }
+
+    /// A single-reply card whose reply is currently waiting in the chat queue.
+    private var queued: Bool {
+        isSingleReply && cardState.isQueued(reply: reply)
+    }
+
+    private var locked: Bool {
+        answered || queued
+    }
+
+    private var statusFeedback: String? {
+        isSingleReply ? cardState.feedback : feedback
     }
 
     private var iconName: String {
@@ -111,7 +170,7 @@ struct AgentInteractionCard: View {
     }
 
     private var accentColor: Color {
-        if answered { return .secondary }
+        if locked { return .secondary }
         return switch interaction.directive {
         case .urgent, .otp, .oauth, .countdown: .orange
         case .secret: .purple
@@ -161,8 +220,12 @@ struct AgentInteractionCard: View {
                 Text(errorMessage)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.red)
-            } else if let feedback {
-                Text(feedback)
+            } else if queued {
+                Label("Queued", systemImage: "clock")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            } else if let statusFeedback {
+                Text(statusFeedback)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.green)
             } else if answered {
@@ -173,9 +236,9 @@ struct AgentInteractionCard: View {
         }
     }
 
-    /// An answered card's choice: a muted pill that still reads clearly,
-    /// since the system's disabled button fades too far in light mode. A ✓
-    /// marks the one the person picked.
+    /// An answered or queued card's choice: a muted pill that still reads
+    /// clearly, since the system's disabled button fades too far in light
+    /// mode. A ✓ marks the one the person picked.
     private func answeredChoice(_ choice: String, chosen: Bool) -> some View {
         HStack(spacing: 4) {
             if chosen {
@@ -197,14 +260,14 @@ struct AgentInteractionCard: View {
         switch interaction.payload {
         case let .modal(_, choices, _):
             if !choices.isEmpty {
-                let chosen = picked ?? reply.flatMap { InteractionReplies.chosen($0, among: choices) }
+                let chosen = cardState.chosen(among: choices, reply: reply)
                 HStack(spacing: 8) {
                     ForEach(choices, id: \.self) { choice in
-                        if answered {
+                        if locked {
                             answeredChoice(choice, chosen: choice == chosen)
                         } else {
                             Button(choice) {
-                                send(choice, confirmation: "Sent: \(choice)") { picked = choice }
+                                sendChoice(choice, choice: choice, confirmation: "Sent: \(choice)")
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
@@ -220,11 +283,11 @@ struct AgentInteractionCard: View {
                     .foregroundStyle(.orange)
                 Spacer()
                 Button("Cancel", role: .destructive) {
-                    send("Cancel the scheduled action.", confirmation: "Cancelled") { picked = "Cancel" }
+                    sendChoice("Cancel the scheduled action.", choice: "Cancel", confirmation: "Cancelled")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(replySender == nil || sending || answered)
+                .disabled(replySender == nil || sending || locked)
             }
         case .otp:
             Label(
@@ -317,17 +380,17 @@ struct AgentInteractionCard: View {
                 }
                 HStack(spacing: 8) {
                     Button("Reject", role: .destructive) {
-                        send("Rejected proposed diff.", confirmation: "Rejected") { picked = "Reject" }
+                        sendChoice("Rejected proposed diff.", choice: "Reject", confirmation: "Rejected")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(replySender == nil || sending || answered)
+                    .disabled(replySender == nil || sending || locked)
                     Button("Approve") {
-                        send("Approved proposed diff — proceed.", confirmation: "Approved") { picked = "Approve" }
+                        sendChoice("Approved proposed diff — proceed.", choice: "Approve", confirmation: "Approved")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(replySender == nil || sending || answered)
+                    .disabled(replySender == nil || sending || locked)
                 }
             }
         case let .spotlight(target, step):
