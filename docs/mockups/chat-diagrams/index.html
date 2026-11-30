@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sheprd · Chat diagrams: color, room, pan and zoom</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="page">
+
+  <header class="head">
+    <div class="eyebrow">DESIGN MOCKUPS · CHAT · MERMAID / DOT FENCES</div>
+    <h1>Chat diagrams with color, more room, and pan and zoom</h1>
+    <p class="lede">
+      Today a fence is drawn with Moonframe's still <code>picture()</code>: one gray tone, and shrunk to fit the
+      column, so the sample below draws its labels at about <b>8&nbsp;px</b>. These mockups give it a color for each
+      kind of node, a <b>least readable zoom</b> so it never shrinks past that, and a live camera you can pan and zoom
+      in the card or in an expanded view.
+    </p>
+    <div class="tip">
+      <b>Everything below works.</b> Drag the diagram to move it. Pinch or hold <kbd>⌘</kbd> and scroll to zoom.
+      Swipe sideways to pan. Click the card first to pan with an ordinary scroll. Double-click zooms in.
+      Hover a node to light up its edges. <kbd>⤢</kbd> opens the expanded view.
+    </div>
+  </header>
+
+  <!-- ───────────── 1. Interactive ───────────── -->
+  <section class="section">
+    <div class="sec-head">
+      <span class="num">1</span>
+      <div>
+        <h2>In the chat</h2>
+        <p>The same message as your screenshot, in the chosen palette: <b>auto by shape, with the source's <code>classDef</code> on top</b>. Switch the palette, density, and theme to compare.</p>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="ctl">
+        <span class="ctl-label">Palette</span>
+        <div class="seg" data-ctl="palette">
+          <button data-v="auto">Auto, by shape</button>
+          <button data-v="classes" class="on">Auto + classDef ✓ chosen</button>
+          <button data-v="outline">Outline</button>
+          <button data-v="mono">Today (gray)</button>
+        </div>
+      </div>
+      <div class="ctl">
+        <span class="ctl-label">Density</span>
+        <div class="seg" data-ctl="density">
+          <button data-v="compact">Compact</button>
+          <button data-v="comfortable" class="on">Comfortable</button>
+          <button data-v="spacious">Spacious</button>
+        </div>
+      </div>
+      <div class="ctl">
+        <span class="ctl-label">Theme</span>
+        <div class="seg" data-ctl="theme">
+          <button data-v="light" class="on">Light</button>
+          <button data-v="dark">Dark</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="win" id="win" data-theme="light">
+      <div class="win-bar">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="win-title">Pi&nbsp;&nbsp;I think sheprd now understand mermaid, can you show me one random diagram? <span class="ok">✓ Completed</span></span>
+      </div>
+      <div class="chat" id="chat">
+        <div class="msg">
+          <div class="who"><span class="av">●</span> You</div>
+          <p>I think sheprd now understand mermaid, can you show me one random diagram?</p>
+        </div>
+        <div class="msg">
+          <div class="who"><span class="av pi">P</span> Pi</div>
+          <p>Here's one, showing how Sheprd connects to the daemons:</p>
+          <div class="card" id="card-main"></div>
+          <p>If it shows up as a code block and not a diagram, the renderer doesn't handle that diagram type or syntax yet.</p>
+          <div class="msg-foot">Copy · Read aloud</div>
+        </div>
+        <div class="msg">
+          <div class="who"><span class="av">●</span> You</div>
+          <p>(Scroll the chat over the card: an ordinary scroll moves the chat until you click the card.)</p>
+        </div>
+        <div class="spacer"></div>
+      </div>
+      <div class="overlay" id="overlay" hidden>
+        <div class="sheet" role="dialog" aria-label="Diagram">
+          <div class="sheet-head">
+            <span class="sheet-title">mermaid <span class="sub">· flowchart LR · 9 nodes, 12 edges</span></span>
+            <span class="grow"></span>
+            <button class="tbtn" data-act="copy-svg">Copy SVG</button>
+            <button class="tbtn" data-act="copy-png">Copy PNG</button>
+            <button class="tbtn" data-act="copy-src">Copy source</button>
+            <button class="tbtn x" data-act="close" title="Close (Esc)">✕</button>
+          </div>
+          <div class="sheet-body" id="sheet-body"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────────── 2. Before / after ───────────── -->
+  <section class="section">
+    <div class="sec-head">
+      <span class="num">2</span>
+      <div>
+        <h2>Before and after</h2>
+        <p>The same column width. On the left it shrinks to fit, at about 8&nbsp;px. On the right it never draws text below
+          12&nbsp;px. What doesn't fit fades at the edge, and a minimap shows where you are.</p>
+      </div>
+    </div>
+    <div class="pair">
+      <figure><figcaption>Today</figcaption><div class="win mini" data-theme="light"><div class="card" id="card-before"></div></div></figure>
+      <figure><figcaption>Proposed</figcaption><div class="win mini" data-theme="light"><div class="card" id="card-after"></div></div></figure>
+    </div>
+  </section>
+
+  <!-- ───────────── 3. Colors ───────────── -->
+  <section class="section">
+    <div class="sec-head">
+      <span class="num">3</span>
+      <div>
+        <h2>Where the colors come from</h2>
+        <p>Agents rarely style their diagrams, so the palette has to work with no styling. Colors come from the theme,
+          so light and dark both work, and an author's own styling always wins.</p>
+      </div>
+    </div>
+    <div class="rules">
+      <ol>
+        <li><b><code>style</code>, <code>classDef</code>, and <code>:::class</code> in the source win.</b> Moonframe already parses them into a fill or a tone.</li>
+        <li><b>Otherwise the shape picks the hue.</b> A stadium is an actor or an endpoint, a cylinder is a store, a hexagon
+          or rhombus is a decision or event, and a plain box is a step.</li>
+        <li><b>Nodes in a <code>subgraph</code> share its hue,</b> and the group draws as a soft tinted panel.</li>
+        <li><b>An edge takes its source's hue</b> at a lower opacity. Dotted edges stay dotted, and labels sit on a pill in the card's color.</li>
+        <li><b>Fills are a light tint over the card</b> (15% light, 20% dark), with the outline at 80% and text in a deep shade of the hue.
+          This is close to Moonframe's <code>Palette::node</code> tone path, so it reads in both themes.</li>
+      </ol>
+      <div class="swatches" id="swatches"></div>
+    </div>
+  </section>
+
+  <!-- ───────────── 4. Gestures ───────────── -->
+  <section class="section">
+    <div class="sec-head">
+      <span class="num">4</span>
+      <div>
+        <h2>Gestures</h2>
+        <p>The chat keeps its own scroll. The diagram only takes the gestures the chat doesn't use, until you click it.</p>
+      </div>
+    </div>
+    <table class="spec">
+      <thead><tr><th>Input</th><th>In the card</th><th>Card focused / expanded</th></tr></thead>
+      <tbody>
+        <tr><td>Vertical scroll</td><td>Scrolls the chat; a hint appears once</td><td>Pans</td></tr>
+        <tr><td>Horizontal swipe</td><td>Pans sideways (the chat has no sideways scroll)</td><td>Pans</td></tr>
+        <tr><td>Pinch, <kbd>⌘</kbd>/<kbd>⌃</kbd> + scroll</td><td>Zooms around the pointer</td><td>Zooms around the pointer</td></tr>
+        <tr><td>Drag</td><td>Pans (grab cursor); a click without moving, or <kbd>Tab</kbd>, focuses the card</td><td>Pans</td></tr>
+        <tr><td>Double-click</td><td>Zooms in 2× at the point; <kbd>⇧</kbd> zooms out</td><td>Same</td></tr>
+        <tr><td><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> <kbd>1</kbd></td><td>—</td><td>Zoom in, zoom out, fit, 100%</td></tr>
+        <tr><td>Arrows</td><td>—</td><td>Pan 40 px (<kbd>⇧</kbd>: 160 px)</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>—</td><td>Closes the expanded view, then unfocuses the card</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>—</td><td>On the focused card itself: opens the expanded view</td></tr>
+        <tr><td>Bottom-edge grip</td><td>Drag to make the card taller (240 to 640 px)</td><td>—</td></tr>
+        <tr><td>Hover a node</td><td>Lights up its edges and neighbors, dims the rest</td><td>Same</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ───────────── 5. Notes ───────────── -->
+  <section class="section">
+    <div class="sec-head">
+      <span class="num">5</span>
+      <div>
+        <h2>Notes for building it</h2>
+      </div>
+    </div>
+    <ul class="notes">
+      <li><b>Pan and zoom already exist</b> in Moonframe's interactive <code>DiagramView</code> (read mode, <code>set_scroll_needs_focus(true)</code>,
+        "as a chat does"). The card could swap <code>picture()</code> for it, held per <code>VisualId</code> next to <code>Charts</code>
+        in <code>chat/diagram/chart.rs</code>. Today <code>pinch</code> also waits for focus; this mockup lets pinch and <kbd>⌘</kbd>-scroll zoom without it.</li>
+      <li><b>For more room,</b> pass <code>Options</code> (<code>rank_gap</code> 56→80, <code>node_gap</code> 32→40, <code>padding</code> 16×10→18×11)
+        and stop shrinking below a least zoom, which needs a <code>picture</code> fit with a floor. The default is about 0.85 of 14&nbsp;px, so 12&nbsp;px text.</li>
+      <li><b>The auto palette</b> (rules 2 to 4) is a change to Moonframe's <code>view/style.rs</code>, upstream: a tone from the node's
+        kind when it has neither a fill nor a tone of its own.</li>
+      <li><b>The camera isn't saved.</b> It resets on relaunch. While a message streams, a closed fence keeps its chart and camera, as charts do today.</li>
+      <li><b>The expanded view</b> opens in the chat pane, not as a new window. It opens fitted to the pane, or exactly where you left the card if you had moved or zoomed it. Copy SVG uses <code>export_svg</code>.</li>
+      <li><b>Reduced motion</b> turns the 180 ms zoom easing and the open animation off.</li>
+    </ul>
+  </section>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
