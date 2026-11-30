@@ -331,8 +331,37 @@ fn live_answers_arrive_before_blocked_cache_write() {
     drop(blocker);
     if let Some(saving) = checkouts.saving.take() {
         let outcome = saving.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(outcome.succeeded);
+        assert!(outcome.saved_at.is_some());
     }
+}
+
+#[test]
+fn unchanged_checkout_renews_after_refresh_age_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders = create_git_worktree_fixture(dir.path());
+    let cache_path = crate::cache::path_in(dir.path());
+
+    let mut checkouts = Checkouts::from_cached(
+        &CachedCheckouts::load_from(cache_path.clone()),
+        &sheprd_client::ConnectTarget::Local,
+    );
+    let now = Instant::now();
+    checkouts.poll(folders.clone(), now);
+    finish_poll(&mut checkouts, &folders, now);
+
+    // Simulate a long-running session where an unchanged checkout ages past CHECKOUT_REFRESH_AGE.
+    let stale_time = chrono::Utc::now() - chrono::Duration::days(10);
+    checkouts.persisted.get_mut(&folders[0]).unwrap().saved_at = stale_time;
+
+    let later = now + REFRESH;
+    checkouts.poll(folders.clone(), later);
+    finish_poll(&mut checkouts, &folders, later);
+
+    let renewed = checkouts.persisted.get(&folders[0]).unwrap().saved_at;
+    assert!(
+        renewed > stale_time,
+        "unchanged kept checkout should renew saved_at once it ages past CHECKOUT_REFRESH_AGE"
+    );
 }
 
 #[test]

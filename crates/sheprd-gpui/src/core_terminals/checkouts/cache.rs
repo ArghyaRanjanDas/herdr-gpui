@@ -77,7 +77,15 @@ impl CachedCheckout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PersistedCheckout {
     pub(super) checkout: CachedCheckout,
-    pub(super) fresh: bool,
+    pub(super) saved_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl PersistedCheckout {
+    pub(super) fn is_fresh_at(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        let max_age =
+            chrono::Duration::from_std(CHECKOUT_REFRESH_AGE).unwrap_or(chrono::Duration::MAX);
+        self.saved_at >= now - max_age
+    }
 }
 
 pub(super) struct SeededCheckouts {
@@ -104,8 +112,6 @@ impl CachedCheckouts {
     }
 
     pub(crate) fn load_from(path: PathBuf) -> Self {
-        let refresh_cutoff = chrono::Utc::now()
-            - chrono::Duration::from_std(CHECKOUT_REFRESH_AGE).unwrap_or(chrono::Duration::MAX);
         let entries = Cache::open_read_only(&path)
             .inspect_err(|error| tracing::debug!(%error, "Cannot read checkout cache"))
             .ok()
@@ -123,12 +129,11 @@ impl CachedCheckouts {
             .map(|rows| {
                 rows.into_iter()
                     .map(|(key, entry)| {
-                        let fresh = entry.saved_at >= refresh_cutoff;
                         (
                             key,
                             PersistedCheckout {
                                 checkout: entry.value,
-                                fresh,
+                                saved_at: entry.saved_at,
                             },
                         )
                     })
@@ -177,21 +182,22 @@ pub(super) fn key(target: &ConnectTarget, cwd: &str) -> String {
 }
 
 /// Persists updated checkout entries, prunes closed checkouts, and enforces
-/// retention bounds in `cache.sqlite3` in one transaction. Returns whether
-/// the write succeeded so callers can retry failed saves.
+/// retention bounds in `cache.sqlite3` in one transaction. Returns the save
+/// timestamp when the write succeeded so callers can track age and retry failures.
 pub(super) fn sync_batch(
     path: &Path,
     target: &ConnectTarget,
     updates: &[(String, CachedCheckout)],
     remove: &[String],
-) -> bool {
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let saved_at = chrono::Utc::now();
     if updates.is_empty() && remove.is_empty() {
-        return true;
+        return Some(saved_at);
     }
     let Ok(mut cache) = Cache::open_at(path)
         .inspect_err(|error| tracing::debug!(%error, "Cannot open checkout cache for writing"))
     else {
-        return false;
+        return None;
     };
     let keyed_updates: Vec<(String, &CachedCheckout)> = updates
         .iter()
@@ -211,7 +217,7 @@ pub(super) fn sync_batch(
         MAX_CACHED_CHECKOUTS,
     ) {
         tracing::debug!(%error, "Cannot persist cached checkouts");
-        return false;
+        return None;
     }
-    true
+    Some(saved_at)
 }

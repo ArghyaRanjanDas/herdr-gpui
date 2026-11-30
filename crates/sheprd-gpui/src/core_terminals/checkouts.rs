@@ -43,7 +43,7 @@ struct Answers {
 struct SaveOutcome {
     updates: Vec<(String, CachedCheckout)>,
     removed: Vec<String>,
-    succeeded: bool,
+    saved_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// What the folders last answered, and the batch being asked.
@@ -85,15 +85,10 @@ impl Checkouts {
         };
         match saving.try_recv() {
             Ok(outcome) => {
-                if outcome.succeeded {
+                if let Some(saved_at) = outcome.saved_at {
                     for (cwd, checkout) in outcome.updates {
-                        self.persisted.insert(
-                            cwd,
-                            PersistedCheckout {
-                                checkout,
-                                fresh: true,
-                            },
-                        );
+                        self.persisted
+                            .insert(cwd, PersistedCheckout { checkout, saved_at });
                     }
                     for cwd in outcome.removed {
                         self.persisted.remove(&cwd);
@@ -213,6 +208,7 @@ impl Checkouts {
             .spawn(move || {
                 let home = home.or_else(|| home_on(&target));
                 let folders = probe_folders(&target, folders);
+                let now_utc = chrono::Utc::now();
                 let updates: Vec<(String, CachedCheckout)> =
                     if let Some((_, persisted, _, _)) = &save_job {
                         folders
@@ -223,9 +219,9 @@ impl Checkouts {
                                 };
                                 let current =
                                     CachedCheckout::from_parts(identity.as_ref(), answer.upstream);
-                                let unchanged = persisted
-                                    .get(&answer.cwd)
-                                    .is_some_and(|saved| saved.fresh && saved.checkout == current);
+                                let unchanged = persisted.get(&answer.cwd).is_some_and(|saved| {
+                                    saved.is_fresh_at(now_utc) && saved.checkout == current
+                                });
                                 (!unchanged).then(|| (answer.cwd.clone(), current))
                             })
                             .collect()
@@ -238,11 +234,11 @@ impl Checkouts {
                 if let Some((path, _, removed, save_send)) = save_job
                     && (!updates.is_empty() || !removed.is_empty())
                 {
-                    let succeeded = cache::sync_batch(&path, &target, &updates, &removed);
+                    let saved_at = cache::sync_batch(&path, &target, &updates, &removed);
                     let _ = save_send.send(SaveOutcome {
                         updates,
                         removed,
-                        succeeded,
+                        saved_at,
                     });
                 }
             });
