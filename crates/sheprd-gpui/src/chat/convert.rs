@@ -424,7 +424,7 @@ impl SheprdWindow {
         // Herdr drops `ClientShellPaneInput` for any pane this client is not
         // viewing, so a background or auto-converted pane receives its resume
         // line through Herdr's public API instead.
-        let send = self.send_background_script_line(&job.pane, &line, cx);
+        let send = self.send_background_script_line(&job.scope.boot, &job.pane, &line, cx);
         let pane = job.pane.clone();
         let automatic = job.automatic;
         cx.spawn(async move |this, cx| {

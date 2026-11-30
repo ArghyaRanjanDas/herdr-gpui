@@ -10,7 +10,7 @@ use sheprd_client::{
 };
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 /// Test hook for opening Herdr's public API stream without touching a live
@@ -26,6 +26,10 @@ pub(crate) struct ConnectionBridge {
     pub(crate) start_local_herdr: bool,
     pub handle: Option<ClientHandle>,
     pub inbox: Arc<Mutex<LiveState>>,
+    /// Peer PID of the connected local daemon (`0` when unset or remote), so
+    /// sibling public API socket calls can verify they reach the same daemon
+    /// process rather than a replacement started after a restart.
+    pub(crate) local_daemon_pid: Arc<AtomicU32>,
     pub drained: Arc<AtomicBool>,
     pub integrations: Arc<Mutex<IntegrationInbox>>,
     pub(crate) links: Arc<Mutex<crate::links::LinkInbox>>,
@@ -137,6 +141,7 @@ impl ConnectionBridge {
             handle: None,
             sound_cancel: state.sound_connection_cancel.clone(),
             inbox: Arc::new(Mutex::new(state)),
+            local_daemon_pid: Arc::new(AtomicU32::new(0)),
             drained: Arc::new(AtomicBool::new(true)),
             integrations: Arc::default(),
             links: Arc::default(),
@@ -161,6 +166,7 @@ impl ConnectionBridge {
         self.sound_cancel = state.sound_connection_cancel.clone();
         // Old readers and deferred paint acknowledgements retain only the old inbox.
         self.inbox = Arc::new(Mutex::new(state));
+        self.local_daemon_pid = Arc::new(AtomicU32::new(0));
         self.drained = Arc::new(AtomicBool::new(true));
         self.integrations = Arc::default();
         self.links = Arc::default();
@@ -194,6 +200,7 @@ impl ConnectionBridge {
         self.drained = Arc::new(AtomicBool::new(false));
         let target = self.target.clone();
         let startup_inbox = self.inbox.clone();
+        let local_daemon_pid = self.local_daemon_pid.clone();
         let start_local = self.start_local_herdr;
         let result =
             connect_with_connector(target, options, surface_active, move |target, stop| {
@@ -210,6 +217,10 @@ impl ConnectionBridge {
                     }
                 })
                 .map(|(stream, local)| {
+                    local_daemon_pid.store(
+                        crate::daemon::peer_pid(&stream).unwrap_or(0),
+                        Ordering::Release,
+                    );
                     if let Ok(mut state) = startup_inbox.lock() {
                         #[cfg(any(target_os = "macos", target_os = "linux"))]
                         {

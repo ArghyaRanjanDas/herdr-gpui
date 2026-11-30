@@ -602,7 +602,7 @@ impl SheprdWindow {
         // viewed by this client, so Herdr drops `ClientShellPaneInput` for
         // them. Deliver the launch line through Herdr's public API instead
         // without stealing focus.
-        let send = self.send_background_script_line(&pane, &line, cx);
+        let send = self.send_background_script_line(&starting.boot, &pane, &line, cx);
         let agent = starting.agent;
         let remote = starting.remote;
         cx.spawn(async move |this, cx| match send.await {

@@ -42,6 +42,18 @@ pub fn send_pane_line(target: &ConnectTarget, pane_id: &str, line: &str) -> Resu
     send_pane_input(target, pane_id, line, &["Enter"])
 }
 
+/// [`send_pane_line`], invoking `verify` on the connected stream immediately
+/// before writing any bytes so callers can verify the peer still matches the
+/// expected daemon boot or process. Blocking: run off the UI thread.
+pub fn send_pane_line_verified(
+    target: &ConnectTarget,
+    pane_id: &str,
+    line: &str,
+    verify: impl FnOnce(&Stream) -> Result<()>,
+) -> Result<()> {
+    send_pane_input_verified(target, pane_id, line, &["Enter"], verify)
+}
+
 /// Sends `line` followed by Enter to `pane_id` over the explicit public API
 /// socket at `api_socket`. Blocking: run off the UI thread.
 pub fn send_pane_line_at(api_socket: &Path, pane_id: &str, line: &str) -> Result<()> {
@@ -57,13 +69,25 @@ pub fn send_pane_input(
     text: &str,
     keys: &[&str],
 ) -> Result<()> {
+    send_pane_input_verified(target, pane_id, text, keys, |_| Ok(()))
+}
+
+fn send_pane_input_verified(
+    target: &ConnectTarget,
+    pane_id: &str,
+    text: &str,
+    keys: &[&str],
+    verify: impl FnOnce(&Stream) -> Result<()>,
+) -> Result<()> {
     if let ConnectTarget::Wsl { distro, session } = target {
         let mut bridge = crate::wsl_api_bridge(distro, session)?;
+        verify(bridge.stream_mut())?;
         return send_pane_input_on(bridge.stream_mut(), pane_id, text, keys);
     }
     let client_socket = target.socket_path()?;
     let api_socket = socket_for_client(&client_socket).ok_or(Error::NoLocalSocket)?;
     let mut stream = Stream::connect(&api_socket)?;
+    verify(&stream)?;
     send_pane_input_on(&mut stream, pane_id, text, keys)
 }
 

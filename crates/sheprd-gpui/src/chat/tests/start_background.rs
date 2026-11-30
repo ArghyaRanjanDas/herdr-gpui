@@ -268,3 +268,230 @@ fn pane_viewed_matches_herdr_shell_view_gate(cx: &mut gpui::TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn background_line_aborts_when_daemon_boot_changes_before_delivery(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let requests = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            super::start::local_window(view, &peer, cx);
+            let requests = mock_api_server(view, r#"{"id":"sheprd","result":{"type":"ok"}}"#);
+            view.start_chat_with_focus(Agent::Claude, None, None, false)
+                .unwrap();
+            requests
+        })
+    });
+    let tab = peer.request();
+    let created = json!({"result":{"type":"tab_created",
+        "tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}});
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            // Simulate the daemon restarting to a new boot in the inbox after
+            // `tab.create` answered, before the background worker delivers.
+            let mut restarted = (*view.live.snapshot.as_ref().unwrap().as_ref()).clone();
+            restarted.boot_id = "boot-v2".into();
+            view.endpoints[0].connection.inbox.lock().unwrap().snapshot = Some(Arc::new(restarted));
+            let id = tab["id"].as_str().unwrap().to_owned();
+            view.live.script_response = Some((id, Some(Ok(created))));
+            view.poll_chat_start(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.read_with(cx, |view, _| {
+            assert!(
+                view.flash.is_some(),
+                "stale boot must fail and flash instead of typing into the new daemon"
+            );
+        })
+    });
+    assert!(
+        requests.lock().unwrap().is_empty(),
+        "stale boot must not send pane.send_input to the replacement daemon"
+    );
+    assert_no_shell_pane_input(&mut peer);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[gpui::test]
+fn background_line_aborts_when_local_daemon_peer_pid_changes(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::Ordering;
+
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let requests = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            super::start::local_window(view, &peer, cx);
+            let requests = mock_api_server(view, r#"{"id":"sheprd","result":{"type":"ok"}}"#);
+            // Expected PID does not match the mock API stream's peer PID.
+            view.endpoints[0]
+                .connection
+                .local_daemon_pid
+                .store(u32::MAX, Ordering::Release);
+            view.start_chat_with_focus(Agent::Claude, None, None, false)
+                .unwrap();
+            requests
+        })
+    });
+    let tab = peer.request();
+    let created = json!({"result":{"type":"tab_created",
+        "tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}});
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let id = tab["id"].as_str().unwrap().to_owned();
+            view.live.script_response = Some((id, Some(Ok(created))));
+            view.poll_chat_start(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.read_with(cx, |view, _| {
+            assert!(
+                view.flash.is_some(),
+                "mismatched peer PID must fail and flash"
+            );
+        })
+    });
+    assert!(
+        requests.lock().unwrap().is_empty(),
+        "mismatched peer PID must abort before writing pane.send_input"
+    );
+    assert_no_shell_pane_input(&mut peer);
+}
+
+#[gpui::test]
+fn late_background_restore_failure_does_not_release_newer_claim(cx: &mut gpui::TestAppContext) {
+    use crate::chat::restore::{Outcome, plan::Scope as RestoreScope};
+    use sheprd_chat_protocol::restore::{self, Record};
+    use std::{
+        path::PathBuf,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint: sheprd_chat_protocol::EndpointId =
+        "0123456789abcdef0123456789abcdef".parse().unwrap();
+    let record = Record {
+        adapter: false,
+        agent: Agent::Claude,
+        cwd: PathBuf::from(if cfg!(windows) { r"C:\work" } else { "/work" }),
+        endpoint: endpoint.clone(),
+        pane: "w1:p9".into(),
+        session: "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10".into(),
+        socket: PathBuf::from(if cfg!(windows) {
+            r"C:\herdr\herdr.sock"
+        } else {
+            "/tmp/herdr.sock"
+        }),
+        thread: None,
+    };
+    record.write(dir.path()).unwrap();
+    assert!(restore::claim(dir.path(), &endpoint).unwrap());
+
+    let peer = MockPeer::advertising(&[]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let now = Instant::now();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            super::start::local_window(view, &peer, cx);
+            // Add the background pane `w1:p9` to the snapshot so `free` passes,
+            // while `w1:p1` stays focused so `w1:p9` uses background delivery.
+            let mut snapshot = (*view.live.snapshot.as_ref().unwrap().as_ref()).clone();
+            snapshot.panes.push(ClientShellPane {
+                pane_id: "w1:p9".into(),
+                workspace_id: "w1".into(),
+                tab_id: "w1:t9".into(),
+                label: None,
+                cwd: Some("/work".into()),
+                foreground_cwd: None,
+                focused: false,
+                right_click_passthrough: false,
+            });
+            let snapshot = Arc::new(snapshot);
+            view.live.snapshot = Some(snapshot.clone());
+            view.endpoints[0].connection.inbox.lock().unwrap().snapshot = Some(snapshot);
+
+            view.endpoints[0].connection.api_stream = Some(Arc::new(|| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "simulated late timeout",
+                ))
+            }));
+
+            let scope = RestoreScope {
+                boot: "boot-v1".into(),
+                connection: view.endpoints[0].generation,
+                selection: view.selection_epoch,
+            };
+            let (tx, rx) = mpsc::sync_channel(1);
+            tx.send(Outcome::Claimed {
+                at: now,
+                claimed: vec![(record.clone(), "resume line".into())],
+                next: None,
+                scope,
+            })
+            .unwrap();
+            view.chats.restore.job = Some(rx);
+            // Spawns the pending background API delivery and records `Typed`.
+            view.finish_chat_restore(dir.path(), true, now, cx);
+            assert_eq!(view.chats.restore.typed.len(), 1);
+            // Before the background API call finishes, switching endpoints
+            // settles and returns this attempt's claim immediately.
+            view.settle_typed_chats(dir.path(), None, now);
+            assert!(view.chats.restore.typed.is_empty());
+        })
+    });
+
+    // Wait for `settle_typed_chats`'s detached unclaim, then simulate another
+    // window taking a fresh claim on the same record before the stale failure
+    // callback runs.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while restore::claimed_path(dir.path(), &endpoint).exists() {
+        assert!(Instant::now() < deadline, "settle did not return the claim");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(restore::claim(dir.path(), &endpoint).unwrap());
+
+    // Now drive the pending stale API attempt to failure and run its callback.
+    cx.run_until_parked();
+
+    assert!(
+        restore::claimed_path(dir.path(), &endpoint).exists(),
+        "a late failure from an already-settled attempt must not release another window's claim"
+    );
+
+    // By contrast, when the attempt is still owned by this window, a failed
+    // background delivery removes its `Typed` entry and returns the claim.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let scope = RestoreScope {
+                boot: "boot-v1".into(),
+                connection: view.endpoints[0].generation,
+                selection: view.selection_epoch,
+            };
+            let (tx, rx) = mpsc::sync_channel(1);
+            tx.send(Outcome::Claimed {
+                at: now,
+                claimed: vec![(record, "resume line".into())],
+                next: None,
+                scope,
+            })
+            .unwrap();
+            view.chats.restore.job = Some(rx);
+            view.finish_chat_restore(dir.path(), true, now, cx);
+            assert_eq!(view.chats.restore.typed.len(), 1);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.read_with(cx, |view, _| {
+            assert!(view.chats.restore.typed.is_empty());
+        })
+    });
+    assert!(
+        !restore::claimed_path(dir.path(), &endpoint).exists(),
+        "an owned failed delivery must return its claim"
+    );
+}

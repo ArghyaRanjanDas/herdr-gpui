@@ -148,3 +148,32 @@ fn send_pane_line_reaches_sibling_api_socket_for_socket_target() {
     assert_eq!(request["params"]["text"], "echo bg");
     assert_eq!(request["params"]["keys"], json!(["Enter"]));
 }
+
+#[cfg(unix)]
+#[test]
+fn send_pane_line_verified_aborts_before_writing_when_verify_fails() {
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::Builder::new()
+        .prefix("hv")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let api_path = dir.path().join("herdr.sock");
+    let client_path = dir.path().join("herdr-client.sock");
+    let listener = UnixListener::bind(&api_path).unwrap();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received).unwrap();
+        received
+    });
+    let target = ConnectTarget::Socket(client_path);
+    let error = send_pane_line_verified(&target, "w2:p4", "echo bg", |_| Err(Error::CommandBoot))
+        .unwrap_err();
+    assert!(matches!(error, Error::CommandBoot));
+    assert!(
+        handle.join().unwrap().is_empty(),
+        "no bytes may be written once verify rejects the connected peer"
+    );
+}
