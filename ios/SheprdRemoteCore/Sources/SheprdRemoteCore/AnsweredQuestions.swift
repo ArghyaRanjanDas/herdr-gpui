@@ -21,20 +21,36 @@ public struct AnsweredQuestion: Codable, Hashable, Sendable {
     /// The question as the activity showed it: another computer's activity
     /// naming the same chat and permission shows a different one.
     public var question: String
+    /// The question's turn start (`turn(_:)`): a chat that restarts
+    /// numbers its questions from zero again.
+    public var turn: Int
     public var outcome: Outcome
     public var at: Date
 
-    public init(computer: String, pane: String, permission: PermissionId, question: String, outcome: Outcome, at: Date) {
+    public init(computer: String, pane: String, permission: PermissionId, question: String, turn: Int, outcome: Outcome, at: Date) {
         self.computer = computer
         self.pane = pane
         self.permission = permission
         self.question = question
+        self.turn = turn
         self.outcome = outcome
         self.at = at
     }
 
-    func names(_ facts: ChatActivityFacts, _ permission: PermissionId, _ question: String) -> Bool {
-        computer == facts.computerId && pane == facts.pane && self.permission == permission && self.question == question
+    /// `ChatActivityState.startedAt` in whole seconds, as the daemon sends it.
+    public static func turn(_ startedAt: Date) -> Int {
+        Int(startedAt.timeIntervalSince1970.rounded())
+    }
+
+    func names(_ facts: ChatActivityFacts, _ state: ChatActivityState) -> Bool {
+        guard let permission = state.permission, let question = state.question else { return false }
+        return computer == facts.computerId && pane == facts.pane && self.permission == permission
+            && self.question == question && turn == Self.turn(state.startedAt)
+    }
+
+    func sameQuestion(as other: AnsweredQuestion) -> Bool {
+        computer == other.computer && pane == other.pane && permission == other.permission
+            && question == other.question && turn == other.turn
     }
 }
 
@@ -44,15 +60,19 @@ public enum AnsweredQuestions {
     static let keep: TimeInterval = 15 * 60
     static let limit = 32
 
+    /// Only the app writes; answers finishing together take turns, so one
+    /// cannot write over the other.
+    private static let writing = NSLock()
+
     /// Records `answer`, replacing any earlier outcome for its question.
     public static func record(_ answer: AnsweredQuestion, in defaults: UserDefaults) {
-        var answers = load(from: defaults, now: answer.at).filter {
-            !($0.computer == answer.computer && $0.pane == answer.pane && $0.permission == answer.permission && $0.question == answer.question)
-        }
-        answers.append(answer)
-        let kept = Array(answers.suffix(limit))
-        if let data = try? JSONEncoder().encode(kept) {
-            defaults.set(data, forKey: key)
+        writing.withLock {
+            var answers = load(from: defaults, now: answer.at).filter { !$0.sameQuestion(as: answer) }
+            answers.append(answer)
+            let kept = Array(answers.suffix(limit))
+            if let data = try? JSONEncoder().encode(kept) {
+                defaults.set(data, forKey: key)
+            }
         }
     }
 
@@ -70,8 +90,8 @@ public enum AnsweredQuestions {
         _ state: ChatActivityState,
         in answers: [AnsweredQuestion]
     ) -> AnsweredQuestion.Outcome? {
-        guard state.phase == .question, let permission = state.permission, let question = state.question else { return nil }
-        return answers.last { $0.names(facts, permission, question) }?.outcome
+        guard state.phase == .question else { return nil }
+        return answers.last { $0.names(facts, state) }?.outcome
     }
 }
 

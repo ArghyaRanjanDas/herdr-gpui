@@ -19,7 +19,7 @@ struct AnswerButtons: View {
             }
             HStack(spacing: 8) {
                 ForEach(answers, id: \.id) { option in
-                    Button(intent: AnswerIntent(computer: facts.computerId, pane: facts.pane, permission: permission, option: option, question: question)) {
+                    Button(intent: AnswerIntent(computer: facts.computerId, pane: facts.pane, permission: permission, option: option, question: question, turn: state.startedAt)) {
                         Text(option.name)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)

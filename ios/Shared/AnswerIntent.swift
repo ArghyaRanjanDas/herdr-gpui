@@ -21,10 +21,13 @@ struct AnswerIntent: LiveActivityIntent {
     /// The question as the activity showed it, which must still be waiting
     /// on that chat (`ActivityAnswer`).
     @Parameter(title: "Question text") var question: String
+    /// When the question's turn began, in seconds since 1970: a chat that
+    /// restarts numbers its questions from zero again.
+    @Parameter(title: "Turn") var turn: Int
 
     init() {}
 
-    init(computer: String, pane: String, permission: PermissionId, option: ChatActivityState.Option, question: String) {
+    init(computer: String, pane: String, permission: PermissionId, option: ChatActivityState.Option, question: String, turn: Date) {
         self.computer = computer
         self.pane = pane
         self.permission = Int(clamping: permission.value)
@@ -32,6 +35,7 @@ struct AnswerIntent: LiveActivityIntent {
         self.optionName = option.name
         self.optionKind = option.kind.rawValue
         self.question = question
+        self.turn = AnsweredQuestion.turn(turn)
     }
 
     func perform() async throws -> some IntentResult {
@@ -61,7 +65,7 @@ struct AnswerIntent: LiveActivityIntent {
         // The activity shows the outcome at once (`AnsweredQuestions`),
         // rather than when the computer's next push arrives.
         if let outcome, let store = LiveActivityStyleSetting.store {
-            let answer = AnsweredQuestion(computer: computer, pane: pane, permission: permission, question: question, outcome: outcome, at: .now)
+            let answer = AnsweredQuestion(computer: computer, pane: pane, permission: permission, question: question, turn: turn, outcome: outcome, at: .now)
             AnsweredQuestions.record(answer, in: store)
             await ActivityTokens.redraw()
         }

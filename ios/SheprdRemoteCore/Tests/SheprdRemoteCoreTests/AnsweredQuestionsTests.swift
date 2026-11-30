@@ -13,11 +13,11 @@ final class AnsweredQuestionsTests: XCTestCase {
         defaults.removePersistentDomain(forName: "AnsweredQuestionsTests")
     }
 
-    private func asking(_ permission: PermissionId) -> ChatActivityState {
+    private func asking(_ permission: PermissionId, startedAt: Date? = nil) -> ChatActivityState {
         ChatActivityState(
             phase: .question,
             step: "gh api graphql",
-            startedAt: now,
+            startedAt: startedAt ?? now,
             question: "gh api graphql",
             waiting: 1,
             permission: permission,
@@ -27,7 +27,7 @@ final class AnsweredQuestionsTests: XCTestCase {
 
     private func record(_ outcome: AnsweredQuestion.Outcome, permission: PermissionId = 7, pane: String = "w1-p3", question: String = "gh api graphql", at: Date? = nil) {
         AnsweredQuestions.record(
-            AnsweredQuestion(computer: "AB", pane: pane, permission: permission, question: question, outcome: outcome, at: at ?? now),
+            AnsweredQuestion(computer: "AB", pane: pane, permission: permission, question: question, turn: AnsweredQuestion.turn(now), outcome: outcome, at: at ?? now),
             in: defaults
         )
     }
@@ -63,6 +63,21 @@ final class AnsweredQuestionsTests: XCTestCase {
     func testADifferentQuestionStillAsks() {
         record(.answered, question: "rm -rf build")
         XCTAssertEqual(drawn(asking(7)), asking(7))
+    }
+
+    /// A chat that restarts numbers its questions from zero again, in a
+    /// new turn.
+    func testTheSameNumberInALaterTurnStillAsks() {
+        record(.answered)
+        let restarted = asking(7, startedAt: now.addingTimeInterval(120))
+        XCTAssertEqual(drawn(restarted, at: now.addingTimeInterval(130)), restarted)
+    }
+
+    func testAnswersFinishingTogetherAreAllKept() {
+        DispatchQueue.concurrentPerform(iterations: 16) { index in
+            record(.answered, permission: PermissionId(UInt64(index)))
+        }
+        XCTAssertEqual(AnsweredQuestions.load(from: defaults, now: now).count, 16)
     }
 
     func testAFailedAnswerKeepsTheButtonsAndSaysWhy() {
