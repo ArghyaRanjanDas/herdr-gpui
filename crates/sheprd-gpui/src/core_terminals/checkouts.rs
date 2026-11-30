@@ -59,10 +59,10 @@ impl Checkouts {
         cached: &CachedCheckouts,
         target: &sheprd_client::ConnectTarget,
     ) -> Self {
-        let (known, upstream) = cached.entries_for(target);
+        let seeded = cached.entries_for(target);
         Self {
-            known,
-            upstream,
+            known: seeded.known,
+            upstream: seeded.upstream,
             cache: cached.path(),
             ..Self::default()
         }

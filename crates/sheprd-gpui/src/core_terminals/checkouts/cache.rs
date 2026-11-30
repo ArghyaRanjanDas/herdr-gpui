@@ -66,6 +66,11 @@ impl CachedCheckout {
     }
 }
 
+pub(super) struct SeededCheckouts {
+    pub(super) known: HashMap<String, Option<Identity>>,
+    pub(super) upstream: HashMap<String, (usize, usize)>,
+}
+
 /// Kept-workspace checkout metadata loaded from `cache.sqlite3` before GPUI starts.
 #[derive(Clone, Default)]
 pub(crate) struct CachedCheckouts {
@@ -114,13 +119,7 @@ impl CachedCheckouts {
         self.path.clone()
     }
 
-    pub(super) fn entries_for(
-        &self,
-        target: &ConnectTarget,
-    ) -> (
-        HashMap<String, Option<Identity>>,
-        HashMap<String, (usize, usize)>,
-    ) {
+    pub(super) fn entries_for(&self, target: &ConnectTarget) -> SeededCheckouts {
         let prefix = format!("{target:?}\n");
         let mut known = HashMap::new();
         let mut upstream = HashMap::new();
@@ -133,7 +132,7 @@ impl CachedCheckouts {
                 }
             }
         }
-        (known, upstream)
+        SeededCheckouts { known, upstream }
     }
 }
 

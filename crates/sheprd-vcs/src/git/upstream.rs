@@ -62,10 +62,9 @@ fn fast_read(dir: &str) -> Option<Option<(usize, usize)>> {
     };
     let upstream_ref = if remote == "." {
         merge
-    } else if let Some(short) = merge.strip_prefix("refs/heads/") {
-        format!("refs/remotes/{remote}/{short}")
     } else {
-        return None;
+        let short = merge.strip_prefix("refs/heads/")?;
+        format!("refs/remotes/{remote}/{short}")
     };
     let head_oid = resolve_ref(&local.common, &format!("refs/heads/{branch}"))?;
     let upstream_oid = resolve_ref(&local.common, &upstream_ref)?;
