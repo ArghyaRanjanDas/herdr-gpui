@@ -378,3 +378,89 @@ fn exchange_with_writer_replicates_without_holding_writer_across_transport() {
     drop(reader_b);
     writer_b.shutdown();
 }
+
+#[test]
+fn shutdown_fast_detaches_on_timeout_and_drop_does_not_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("traces/traces.sqlite3");
+    let mut writer = StoreWriter::start(&db_path).unwrap();
+    let handle = writer.handle();
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let blocker = std::thread::spawn(move || {
+        let _ = handle.write_low(move |_| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+            Ok(())
+        });
+    });
+    started_rx.recv().unwrap();
+
+    let start = Instant::now();
+    writer.shutdown_fast(Duration::from_millis(30));
+    drop(writer);
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(400),
+        "shutdown_fast + drop waited past timeout: {elapsed:?}"
+    );
+
+    // Let the detached worker exit cleanly before tempdir drops.
+    let _ = release_tx.send(());
+    let _ = blocker.join();
+}
+
+#[test]
+fn writer_panic_marks_stopped_and_unblocks_pending_and_future_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("traces/traces.sqlite3");
+    let writer = StoreWriter::start(&db_path).unwrap();
+    let handle = writer.handle();
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+
+    let h_panic = handle.clone();
+    let panicker = std::thread::spawn(move || {
+        h_panic.write_low::<(), _>(move |_| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+            panic!("simulated writer task panic");
+        })
+    });
+    started_rx.recv().unwrap();
+
+    // Queue both a high- and a low-priority write behind the panicking task.
+    let h_high = handle.clone();
+    let queued_high = std::thread::spawn(move || h_high.write_high(|_| Ok(())));
+    let h_low = handle.clone();
+    let queued_low = std::thread::spawn(move || h_low.write_low(|_| Ok(())));
+    std::thread::sleep(Duration::from_millis(20));
+
+    release_tx.send(()).unwrap();
+
+    assert!(matches!(
+        panicker.join().unwrap(),
+        Err(crate::Error::WriterStopped)
+    ));
+    assert!(matches!(
+        queued_high.join().unwrap(),
+        Err(crate::Error::WriterStopped)
+    ));
+    assert!(matches!(
+        queued_low.join().unwrap(),
+        Err(crate::Error::WriterStopped)
+    ));
+    assert!(matches!(
+        handle.write_high(|_| Ok(())),
+        Err(crate::Error::WriterStopped)
+    ));
+    assert!(matches!(
+        handle.write_low(|_| Ok(())),
+        Err(crate::Error::WriterStopped)
+    ));
+
+    // Dropping the writer after a worker panic completes cleanly.
+    drop(writer);
+}

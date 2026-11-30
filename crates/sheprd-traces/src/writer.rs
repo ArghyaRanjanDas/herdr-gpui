@@ -201,9 +201,13 @@ impl StoreWriter {
         }
         let finished = queues.finished;
         drop(queues);
-        if finished && let Some(worker) = self.worker.take() {
+        if let Some(worker) = self.worker.take()
+            && finished
+        {
             let _ = worker.join();
         }
+        // When `finished` is false, `worker` was taken and dropped above
+        // (detaching the thread) so a subsequent `Drop` cannot block past `timeout`.
     }
 
     fn stop_and_join(&mut self) {
@@ -320,7 +324,26 @@ impl StoreWriterHandle {
     }
 }
 
+struct ExitGuard<'a>(&'a State);
+
+impl Drop for ExitGuard<'_> {
+    fn drop(&mut self) {
+        let mut queues = self
+            .0
+            .queues
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queues.stopped = true;
+        queues.high.clear();
+        queues.low.clear();
+        queues.finished = true;
+        drop(queues);
+        self.0.done.notify_all();
+    }
+}
+
 fn run_writer(mut store: Store, state: &State) {
+    let _exit = ExitGuard(state);
     // StoreWriter owns WAL checkpointing so an interactive `write_high`
     // commit never unexpectedly triggers SQLite's automatic checkpoint fsync.
     let _ = store
@@ -466,14 +489,6 @@ fn run_writer(mut store: Store, state: &State) {
     }
 
     let _ = store.wal_checkpoint_truncate_nowait();
-    {
-        let mut queues = state
-            .queues
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        queues.finished = true;
-    }
-    state.done.notify_all();
 }
 
 fn notify_subscribers(state: &State, generation: u64) {
