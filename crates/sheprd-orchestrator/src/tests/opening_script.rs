@@ -8,6 +8,11 @@ use sheprd_client::{ConnectTarget, ScriptLimits, run_script_command};
 use std::{path::Path, process::Command, sync::atomic::AtomicBool, time::Duration};
 
 const PROGRAMS: [&str; 2] = ["claude", "codex"];
+/// The login shell the script asks for its `PATH`. A real one adds the
+/// host's own folders (macOS's `path_helper` adds Homebrew's), so agents
+/// installed on the test machine would be found too; this one answers with
+/// the `PATH` it was given.
+const LOGIN_SHELL: &str = "login-shell";
 
 /// Runs the opening script for `checkout` with `bin` first on `PATH`.
 fn open(dir: &Path, checkout: &Path, bin: &Path) -> Result<(repo::RepoInfo, Extras)> {
@@ -29,6 +34,7 @@ fn open_within(
         ])
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("SHELL", bin.join(LOGIN_SHELL))
         .env("HOME", dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", dir.join("gitconfig"));
@@ -61,6 +67,7 @@ fn printed(dir: &Path, checkout: &Path, bin: &Path) -> Vec<u8> {
         ])
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("SHELL", bin.join(LOGIN_SHELL))
         .env("HOME", dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", dir.join("gitconfig"));
@@ -119,6 +126,12 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let bin = dir.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     test_executable::write(bin.join("claude"), "#!/bin/sh\n", 0o755).unwrap();
+    test_executable::write(
+        bin.join(LOGIN_SHELL),
+        "#!/bin/sh\nprintf %s \"$PATH\"\n",
+        0o755,
+    )
+    .unwrap();
     (dir, checkout, bin)
 }
 
