@@ -3,8 +3,8 @@
 //! others, with the rail open. The first lists them in the rail's Pull
 //! requests section; the second is the same chat without that list.
 //! With the `mockup` feature, the app's pull request lookups know three of
-//! them, so their rows show titles and badge colors; the fourth shows as
-//! one no lookup knows.
+//! them, so their rows show titles and badge colors; the fourth, reviewed
+//! on an enterprise managed user's fork, shows as one no lookup knows.
 
 use sheprd_chat_protocol::{
     Entry, EntryId, EntryKind, PullRequest, PullRequestAction, Tool, ToolContent, ToolKind,
@@ -12,6 +12,9 @@ use sheprd_chat_protocol::{
 };
 
 const REPO: &str = "sheprd-labs/sheprd"; // i18n: data
+/// A fork owned by an enterprise managed user, whose name ends in a
+/// `_shortcode`.
+const FORK: &str = "mona_octocorp/sheprd"; // i18n: data
 
 fn shell(id: u64, call: &str, title: &str, output: &str) -> Entry {
     Entry {
@@ -59,7 +62,7 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
     let pull =
         |number, actions: &[PullRequestAction]| PullRequest::new(REPO, number, actions.to_vec());
     transcript.pull_requests = [
-        pull(1436, &[PullRequestAction::Reviewed]),
+        PullRequest::new(FORK, 1436, vec![PullRequestAction::Reviewed]),
         pull(1440, &[PullRequestAction::Commented]),
         pull(1452, &[PullRequestAction::Merged]),
         pull(
