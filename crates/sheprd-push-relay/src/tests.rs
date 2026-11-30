@@ -36,6 +36,7 @@ mod options;
 mod relay;
 mod serve;
 mod shared;
+mod sqlite_concurrency;
 mod store;
 mod web;
 

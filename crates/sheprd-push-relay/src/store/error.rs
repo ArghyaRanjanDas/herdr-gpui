@@ -25,6 +25,10 @@ pub enum Error {
     PostgresPlainText,
     #[error("the SQLite database failed")]
     Sqlite(#[from] rusqlite::Error),
+    #[error("the SQLite worker stopped")]
+    SqliteClosed,
+    #[error("could not start a SQLite worker thread")]
+    SqliteWorkerSpawn(#[source] std::io::Error),
     #[error("the database task did not finish")]
     Task(#[from] tokio::task::JoinError),
     // keep-sorted end
