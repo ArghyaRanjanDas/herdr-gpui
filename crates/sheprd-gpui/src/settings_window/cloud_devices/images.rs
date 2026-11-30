@@ -231,7 +231,7 @@ impl SettingsWindow {
         if let Some(message) = &images.message {
             card = card.child(div().min_w_0().child(message.clone()));
         }
-        card
+        card.into_element()
     }
 
     fn sandbox_image_row(

@@ -70,7 +70,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn render_image(&self, image: &Image, cx: &Context<Self>) -> Div {
+    fn render_image(&self, image: &Image, last: bool, cx: &Context<Self>) -> Div {
         let name = &image.name;
         let id = |what: &str| format!("machine-image-{name}-{what}");
         let asking = self.machines.confirming.as_ref() == Some(&Deletion::Image(name.clone()));
@@ -102,6 +102,7 @@ impl SettingsWindow {
                     "settings-machines-image-delete-ask",
                     name = name.as_str()
                 ))
+                .when(last, ui::Row::last)
                 .control(controls.child(confirm).child(cancel))
                 .into_div();
         }
@@ -119,11 +120,28 @@ impl SettingsWindow {
                 "settings-machines-image-size",
                 size = gigabytes(image.disk_bytes)
             ))
+            .when(last, ui::Row::last)
             .control(controls.child(new).child(delete))
             .into_div()
     }
 
     pub(super) fn render_images(&self, images: &[Image], cx: &Context<Self>) -> Div {
+        let total = images.len();
+        let card = ui::card(&self.theme)
+            .child(
+                div()
+                    .py(px(8.))
+                    .when(total > 0, |note| {
+                        note.border_b_1().border_color(rgb(self.theme.active))
+                    })
+                    .child(self.control_note(fl!("settings-machines-images-description"))),
+            )
+            .children(
+                images
+                    .iter()
+                    .enumerate()
+                    .map(|(index, image)| self.render_image(image, index + 1 == total, cx)),
+            );
         div()
             .flex()
             .flex_col()
@@ -132,7 +150,6 @@ impl SettingsWindow {
                 &fl!("settings-machines-images"),
                 None,
             ))
-            .child(self.control_note(fl!("settings-machines-images-description")))
-            .children(images.iter().map(|image| self.render_image(image, cx)))
+            .child(card)
     }
 }

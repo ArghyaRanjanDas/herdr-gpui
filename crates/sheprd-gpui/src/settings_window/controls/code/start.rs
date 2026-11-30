@@ -46,16 +46,50 @@ impl SettingsWindow {
     /// The two ways to get a server. Starting VS Code needs it installed,
     /// in a build that shows pages.
     pub(super) fn render_code_mode(&self, mode: Option<CodeMode>, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
         let cli = Launcher::cli(cx);
         let can_start = crate::browser::EMBEDDED && matches!(cli, Some(Cli::Found(_)));
-        let choice = |id: &'static str, label: String, choice: CodeMode, enabled: bool| {
-            self.control_choice(id, label, mode == Some(choice), enabled)
+        let segment = |id: &'static str, label: String, choice: CodeMode, enabled: bool| {
+            let selected = mode == Some(choice);
+            let button = div()
+                .id(id)
                 .debug_selector(move || id.into())
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, _, _, cx| {
+                .role(Role::RadioButton)
+                .aria_label(label.clone())
+                .aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+            crate::accessibility::disabled(button, !enabled)
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(corners::SMALL))
+                .whitespace_nowrap()
+                .text_size(px(12.))
+                .font_weight(if selected {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(rgb(if selected {
+                    theme.foreground
+                } else {
+                    theme.subtext()
+                }))
+                .when(selected, |seg| seg.bg(rgb(theme.active)))
+                .when(!enabled, |seg| seg.opacity(0.5))
+                .when(enabled, |seg| {
+                    seg.cursor_pointer().when(!selected, |seg| {
+                        seg.hover(|s| s.text_color(rgb(theme.foreground)))
+                    })
+                })
+                .when(enabled, |seg| {
+                    seg.on_click(cx.listener(move |this, _, _, cx| {
                         this.choose_code_mode(choice, cx);
                     }))
                 })
+                .child(label)
         };
         let note = match cli {
             _ if !crate::browser::EMBEDDED => fl!("settings-code-no-pages"),
@@ -65,31 +99,36 @@ impl SettingsWindow {
             }
             Some(Cli::Missing) | None => fl!("settings-code-missing"),
         };
+        let strip = div()
+            .row()
+            .flex_wrap()
+            .max_w_full()
+            .p(px(2.))
+            .rounded(px(corners::CONTROL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(theme.background))
+            .child(segment(
+                "settings-code-start",
+                fl!("settings-code-start"),
+                CodeMode::Start,
+                can_start,
+            ))
+            .child(segment(
+                "settings-code-address",
+                fl!("settings-code-address"),
+                CodeMode::Address,
+                true,
+            ));
         self.control_card(&fl!("settings-code-vscode"))
             .relative()
             .debug_selector(|| "code-mode".into())
             .child(crate::settings_window::search::track_bounds(
                 "code-mode".into(),
             ))
-            .child(
-                div()
-                    .row()
-                    .flex_wrap()
-                    .gap(px(12.))
-                    .child(choice(
-                        "settings-code-start",
-                        fl!("settings-code-start"),
-                        CodeMode::Start,
-                        can_start,
-                    ))
-                    .child(choice(
-                        "settings-code-address",
-                        fl!("settings-code-address"),
-                        CodeMode::Address,
-                        true,
-                    )),
-            )
+            .child(div().row().child(strip))
             .child(self.control_note(note))
+            .into_element()
     }
 
     /// The server the app starts: its license until accepted, then how it is.
@@ -116,52 +155,70 @@ impl SettingsWindow {
             // The mode card says why.
             Startup::Address | Startup::Finding | Startup::Missing => card,
         }
+        .into_element()
     }
 
     /// The terms to accept before the app may start VS Code.
     fn render_code_license(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
         let link = |id: &'static str, label: String, url: &'static str| {
             div()
                 .id(id)
-                .text_color(crate::menu::accent(&self.theme))
+                .text_size(px(12.))
+                .text_color(crate::menu::accent(theme))
                 .cursor_pointer()
                 .hover(|style| style.underline())
                 .on_click(move |_, _, cx| cx.open_url(url))
                 .child(label)
         };
-        let accept = self
-            .control_choice(
-                "settings-code-accept",
-                fl!("settings-code-accept"),
-                false,
-                true,
-            )
-            .debug_selector(|| "settings-code-accept".into())
-            .flex_none()
-            .on_click(cx.listener(|this, _, _, cx| this.accept_code_license(cx)));
+        let accept = crate::settings_window::ui::primary_button(
+            theme,
+            "settings-code-accept",
+            fl!("settings-code-accept"),
+            true,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.accept_code_license(cx)));
         div()
             .debug_selector(|| "settings-code-license".into())
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(div().min_w_0().child(fl!("settings-code-license-terms")))
+            .gap(px(10.))
             .child(
                 div()
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .child(fl!("settings-code-license-terms")),
+            )
+            .child(
+                div()
+                    .pt(px(10.))
+                    .border_t_1()
+                    .border_color(rgb(theme.active))
                     .row()
                     .flex_wrap()
-                    .gap(px(16.))
-                    .child(link(
-                        "settings-code-license-link",
-                        fl!("settings-code-license-link"),
-                        LICENSE_URL,
-                    ))
-                    .child(link(
-                        "settings-code-privacy-link",
-                        fl!("settings-code-privacy-link"),
-                        PRIVACY_URL,
-                    )),
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(link(
+                                "settings-code-license-link",
+                                fl!("settings-code-license-link"),
+                                LICENSE_URL,
+                            ))
+                            .child(link(
+                                "settings-code-privacy-link",
+                                fl!("settings-code-privacy-link"),
+                                PRIVACY_URL,
+                            )),
+                    )
+                    .child(accept),
             )
-            .child(div().row().child(accept))
     }
 
     fn render_code_state(&self, icon: &'static str, color: u32, text: SharedString) -> Div {

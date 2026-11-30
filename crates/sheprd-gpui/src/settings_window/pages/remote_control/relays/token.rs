@@ -280,7 +280,7 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn relay_token_row(
         &self,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<ui::Row> {
         let prompt = &self.remote.token;
         let relay = prompt.relay.as_ref()?;
         let theme = &self.theme;
@@ -335,14 +335,14 @@ impl SettingsWindow {
         .control(save)
         .control(forget)
         .control(cancel);
-        Some(row.into_any_element())
+        Some(row)
     }
 
     /// The row offering a relay a link brought, if any.
     pub(in crate::settings_window) fn linked_relay_row(
         &self,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<ui::Row> {
         let prompt = &self.remote.token;
         let (relay, _) = prompt.linked.as_ref()?;
         let theme = &self.theme;
@@ -385,8 +385,7 @@ impl SettingsWindow {
             )
             .description(note)
             .control(add)
-            .control(dismiss)
-            .into_any_element(),
+            .control(dismiss),
         )
     }
 }

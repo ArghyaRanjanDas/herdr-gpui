@@ -31,6 +31,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "tabs-layout", fl!("settings-tabs-layout"))
                     .description(fl!("settings-tabs-layout-description"))
+                    .stacked()
                     .control(ui::segmented(
                         theme,
                         "tabs-layout-control",
@@ -81,6 +82,7 @@ impl SettingsWindow {
                     fl!("settings-tabs-herdr-2-scrollback"),
                 )
                 .description(fl!("settings-tabs-herdr-2-scrollback-description"))
+                .stacked()
                 .last()
                 .control(ui::segmented(
                     theme,
