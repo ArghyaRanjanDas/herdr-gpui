@@ -348,6 +348,10 @@ impl RowLayout for Orca {
         super::super::row::trunk_below(key, tree, gutter(cx), cx)
     }
 
+    fn child_step(&self, cx: &RowContext<'_>) -> f32 {
+        cx.look.density.card_indent()
+    }
+
     fn agent(&self, agent: AgentRow<'_>, state: RowState, cx: &RowContext<'_>) -> Div {
         let (theme, font) = (cx.theme, cx.font);
         let key = agent.key.as_str();

@@ -67,6 +67,8 @@ mod host_origin;
 #[cfg(test)]
 mod host_wash;
 #[cfg(test)]
+mod hub_worktree_depth;
+#[cfg(test)]
 mod layouts;
 #[cfg(test)]
 mod listening_ports;

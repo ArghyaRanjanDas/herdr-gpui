@@ -406,6 +406,9 @@ project_roots = []
 [sidebar]
 # Additional open folders whose direct child projects form a foldable group.
 # workspace_groups = ["~/Projects"]
+# Whether other open folders group themselves once two Git projects (or two
+# `<folder>_` names) are open beneath them. Default: true.
+# auto_workspace_groups = false
 # Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
 # missing), "DejaVu Sans Mono" on Linux (or an installed monospace family such
 # as JetBrains Mono when DejaVu is missing).
