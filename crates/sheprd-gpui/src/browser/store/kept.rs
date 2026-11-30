@@ -4,7 +4,6 @@
 //! reads (`sheprd_session::SavedTabs`).
 
 use super::{Scope, Store, Tab};
-use crate::reorder::Beside;
 use sheprd_session::{
     SavedWorkspace,
     saved::{MAX_CWD_BYTES, MAX_LABEL_CHARS},
@@ -92,6 +91,7 @@ impl Store {
         {
             return false;
         }
+        self.forget_closed_project_path(scope, cwd);
         self.workspaces.push(workspace);
         self.save();
         true
@@ -176,33 +176,44 @@ impl Store {
         tabs
     }
 
-    /// Moves a kept workspace beside another of its host; whether it moved.
-    pub(crate) fn move_kept(&mut self, scope: &Scope, id: &str, beside: Beside<&str>) -> bool {
-        let (Beside::Before(anchor) | Beside::After(anchor)) = beside;
-        let find = |workspaces: &[SavedWorkspace], id: &str| {
-            workspaces
-                .iter()
-                .position(|workspace| workspace.scope == scope.as_str() && workspace.id == id)
+    /// Moves a complete block in display order and saves it once. A stale
+    /// member or anchor invalidates the whole request.
+    pub(crate) fn move_kept(
+        &mut self,
+        scope: &Scope,
+        ids: &[String],
+        before: Option<&str>,
+    ) -> bool {
+        let belongs = |row: &SavedWorkspace| row.scope == scope.as_str();
+        let current: Vec<_> = self.kept_workspaces(scope).collect();
+        let mut order = current.clone();
+        let mut block = Vec::new();
+        for id in ids {
+            let Some(i) = order.iter().position(|row| row.id == *id) else {
+                return false;
+            };
+            block.push(order.remove(i));
+        }
+        let at = if let Some(anchor) = before {
+            let Some(i) = order.iter().position(|row| row.id == anchor) else {
+                return false;
+            };
+            i
+        } else {
+            order.len()
         };
-        if anchor == id {
+        order.splice(at..at, block);
+        if order == current {
             return false;
         }
-        let (Some(from), Some(_)) = (find(&self.workspaces, id), find(&self.workspaces, anchor))
-        else {
-            return false;
-        };
-        let workspace = self.workspaces.remove(from);
-        let Some(at) = find(&self.workspaces, anchor) else {
-            self.workspaces.insert(from, workspace);
-            return false;
-        };
-        let to = match beside {
-            Beside::Before(_) => at,
-            Beside::After(_) => at + 1,
-        };
-        self.workspaces.insert(to, workspace);
-        if to == from {
-            return false;
+        let sorted: Vec<_> = order.into_iter().cloned().collect();
+        for (row, next) in self
+            .workspaces
+            .iter_mut()
+            .filter(|row| belongs(row))
+            .zip(sorted)
+        {
+            *row = next;
         }
         self.save();
         true

@@ -22,6 +22,7 @@ use {
     },
 };
 
+mod details;
 mod native_region;
 mod theme;
 
@@ -128,6 +129,7 @@ impl Native for Bridge {
 /// The providers state is published through.
 #[derive(Clone)]
 struct Feeds {
+    details_scope: details::Scope,
     load: Feed,
     main: Feed,
     theme: Feed,
@@ -145,6 +147,16 @@ impl Feeds {
     /// Whether every provider has `state`.
     fn offer(&self, last: &mut Published, state: HostedState) -> bool {
         // `palette` is for the toolkit, not mods.
+        let enabled =
+            state.main["moonframe_tools"] == true && state.main["details_visible"] == true;
+        let scope = state.main["workspaces"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["focused"] == true))
+            .and_then(|row| row["local_folder"].as_str())
+            .filter(|path| enabled && std::path::Path::new(path).is_absolute());
+        if let Ok(mut current) = self.details_scope.lock() {
+            *current = scope.map(str::to_owned);
+        }
         let load = self.load.offer(&mut last.load, state.load);
         let main = self.main.offer(&mut last.main, state.main);
         let theme = self.theme.offer(&mut last.theme, state.theme);
@@ -155,6 +167,26 @@ impl Feeds {
 /// What a mod's message to `provider:sheprd` asks for, if anything. A row
 /// on another device names it with `endpoint`; without one the selected
 /// device's is meant.
+fn project_group_action(message: &Data) -> Option<Action> {
+    let field = |key| message.get(key).and_then(Data::as_str);
+    let id = || uuid::Uuid::parse_str(field("id")?).ok();
+    match field("project_group")? {
+        "create" => Some(Action::CreateProjectGroup(field("name")?.to_owned())),
+        "remove" => Some(Action::RemoveProjectGroup(id()?)),
+        "fold" => Some(Action::ToggleProjectGroup(id()?)),
+        "open" => Some(Action::OpenProjectGroup(id()?)),
+        "move" => Some(Action::AssignProjectGroup {
+            workspace: field("workspace")?.to_owned(),
+            group: if message.get("id").is_some() {
+                Some(id()?)
+            } else {
+                None
+            },
+        }),
+        _ => None,
+    }
+}
+
 fn action(message: &Data) -> Option<Action> {
     let text = |key: &str| message.get(key).and_then(Data::as_str).map(str::to_owned);
     let flag = |key: &str| message.get(key).and_then(Data::as_bool);
@@ -216,6 +248,7 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| flag("devices_overview").map(|_| Action::DevicesOverview))
         .or_else(|| text("toggle_device").map(Action::ToggleDevice))
         .or_else(|| text("select_device").map(Action::SelectDevice))
+        .or_else(|| project_group_action(message))
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
@@ -349,7 +382,9 @@ pub(crate) fn run() -> ExitCode {
     let (actions, received) = bounded(ACTION_QUEUE);
     // One is enough: a wake only says to look.
     let (wake, woken) = bounded(1);
+    let details = details::Details::default();
     let feeds = Feeds {
+        details_scope: details.scope.clone(),
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
@@ -395,6 +430,7 @@ pub(crate) fn run() -> ExitCode {
         // Sheprd's log file, which its Logs window reads, beside stderr.
         .log_layer(crate::embed::log_layer())
         .native("sheprd", move || bridge.clone())
+        .native("sheprd_details", move || details.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("sheprd", move |init: &ViewInit, window, cx| {
@@ -581,7 +617,7 @@ fn publish_state(
     cx.spawn_in(window, async move |_, cx| {
         let mut follow = theme::Follow::default();
         let mut last = Published::default();
-        let mut stamp: Option<Stamp> = None;
+        let mut stamp: Option<(Stamp, u64)> = None;
         let mut refresh = Instant::now() + REFRESH;
         loop {
             let wait = refresh.saturating_duration_since(Instant::now());
@@ -600,7 +636,11 @@ fn publish_state(
                 refresh = Instant::now() + REFRESH;
             }
             let alive = cx.update(|_, cx| {
-                let now = host.stamp(cx);
+                let now = (
+                    host.stamp(cx),
+                    cx.try_global::<crate::sidebar::hosted::project_groups::Groups>()
+                        .map_or(0, |groups| groups.revision()),
+                );
                 if due || stamp.as_ref() != Some(&now) {
                     let state = host.state(cx);
                     follow.apply(&state.palette, cx);

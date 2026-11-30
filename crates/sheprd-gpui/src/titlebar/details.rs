@@ -1,6 +1,6 @@
 //! The details pane's toggle, at the bar's end over the pane it opens. Only
 //! a window another app hosts has the pane: Moonframe lays it out beside
-//! the main view and reads [`SheprdWindow::details_visible`].
+//! the main view and reads [`SheprdWindow::details_position`].
 
 use super::SIDEBAR_TOGGLE_SIZE;
 use crate::{direction::Logical, i18n::fl, window::SheprdWindow};
@@ -20,7 +20,7 @@ impl SheprdWindow {
             .debug_selector(|| "toggle-details".into())
             .role(Role::Button)
             .aria_label(fl!("titlebar-details"))
-            .aria_expanded(self.details_visible)
+            .aria_expanded(self.details_position.visible())
             .map(|control| self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, control))
             .flex_none()
             .self_center()
@@ -35,10 +35,11 @@ impl SheprdWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                this.details_visible = !this.details_visible;
+                this.details_position = this.details_position.next();
+                this.save_chrome();
                 cx.notify();
             }))
-            .child(details_glyph(self.details_visible, &self.theme))
+            .child(details_glyph(self.details_position.visible(), &self.theme))
             .into_any_element()
     }
 }

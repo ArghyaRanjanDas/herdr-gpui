@@ -54,12 +54,15 @@ fn the_title_bar_region_ends_with_the_details_toggle_and_reports_its_width(
     let end = cx.update(|window, _| window.viewport_size().width);
     assert!(end - glyph.right() >= slot.right() - avatar.right());
     assert!(glyph.size.height <= px(14.));
-    cx.simulate_click(toggle.center(), Default::default());
-    let shown = view.update(cx, |view, cx| {
-        (
-            view.details_visible,
-            view.hosted_state(cx).main["details_visible"].clone(),
-        )
-    });
-    assert_eq!(shown, (true, serde_json::Value::Bool(true)));
+    for expected in [(true, false), (false, false), (true, true), (true, false)] {
+        cx.simulate_click(toggle.center(), Default::default());
+        let shown = view.update(cx, |view, cx| {
+            let state = view.hosted_state(cx).main;
+            (
+                state["details_visible"].as_bool().unwrap(),
+                state["details_left"].as_bool().unwrap(),
+            )
+        });
+        assert_eq!(shown, expected);
+    }
 }

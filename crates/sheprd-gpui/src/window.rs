@@ -213,7 +213,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) deliveries: crate::agent_notes::Deliveries,
     /// Whether the details pane a hosting layout draws beside the main view
     /// is open; its toggle ends the title bar while hosted.
-    pub(crate) details_visible: bool,
+    pub(crate) details_position: preferences::DetailsPosition,
     /// A press on a device's header that may lift it for reordering.
     pub(crate) device_drag: Option<sidebar::DeviceDrag>,
     /// The devices the sidebar lists.
@@ -614,6 +614,9 @@ impl SheprdWindow {
         }
         if self.chat_rail_width.chosen().is_none() {
             self.chat_rail_width.restore(chrome.chat_rail_width);
+        }
+        if self.details_position == preferences::DetailsPosition::Initial {
+            self.details_position = chrome.details_position;
         }
         if self.review_files_width.chosen().is_none() {
             self.review_files_width.restore(chrome.review_files_width);

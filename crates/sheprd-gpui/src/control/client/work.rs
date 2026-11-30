@@ -121,6 +121,7 @@ pub(super) fn describe_mute(mute: &MuteInfo) -> String {
 
 pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
+        WorktreeCommand::Groups => WorkOp::ProjectGroups {},
         WorktreeCommand::List => WorkOp::KeptList {},
         WorktreeCommand::Create { branch } => {
             return context.act(Request::Work, WorkOp::KeptCreate { branch });
@@ -132,6 +133,16 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
         WorktreeCommand::Unmute => WorkOp::Mute { muted: false },
     };
     match context.call(Request::Work, op)? {
+        Response::Work {
+            reply: Reply::ProjectGroups { groups },
+        } => {
+            let text = groups
+                .iter()
+                .map(|group| format!("{}\t{}", group.id, group.name))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Output::data(text, &serde_json::json!({"groups":groups}))
+        }
         Response::Work {
             reply: Reply::Worktrees { worktrees },
         } => {

@@ -10,7 +10,6 @@ use crate::{
     SheprdWindow,
     browser::{Location, Scope, Store, scope},
     i18n::fl,
-    reorder::Beside,
     window::Flash,
 };
 use gpui::{prelude::*, *};
@@ -495,14 +494,14 @@ impl SheprdWindow {
     }
 
     /// Moves a kept workspace beside another of the selected host's.
-    pub(crate) fn move_kept_workspace(
+    pub(crate) fn move_kept_workspaces(
         &mut self,
-        id: &str,
-        beside: Beside<&str>,
+        ids: &[String],
+        before: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
         let scope = scope_of(self);
-        let moved = Store::update(cx, |store| store.move_kept(&scope, id, beside));
+        let moved = Store::update(cx, |store| store.move_kept(&scope, ids, before));
         if moved {
             self.refresh_core_session(cx);
             cx.notify();
