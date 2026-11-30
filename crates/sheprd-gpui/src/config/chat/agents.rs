@@ -93,13 +93,9 @@ impl<'de> Deserialize<'de> for ChatAgents {
         let names = Vec::<String>::deserialize(deserializer)?;
         let mut agents = Vec::with_capacity(names.len());
         for name in names {
-            let agent = name.parse::<Agent>().map_err(|_| {
-                let known: Vec<&str> = Agent::ALL.iter().map(|agent| agent.name()).collect();
-                serde::de::Error::custom(format!(
-                    "unknown agent `{name}`, expected one of {}",
-                    known.join(", ")
-                ))
-            })?;
+            let agent = name
+                .parse::<Agent>()
+                .map_err(|_| serde::de::Error::unknown_variant(&name, Agent::NAMES))?;
             agents.push(agent);
         }
         Ok(Self::only(&agents))

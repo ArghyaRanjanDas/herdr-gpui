@@ -67,3 +67,9 @@ fn the_list_is_saved_beside_other_chat_settings_and_removed_when_all() {
     assert!(!text.contains("agents"), "{text}");
     assert_eq!(Config::parse(&text).unwrap().chat.agents, ChatAgents::All);
 }
+
+#[test]
+fn every_agent_name_is_listed_for_errors() {
+    let names: Vec<&str> = Agent::ALL.iter().map(|agent| agent.name()).collect();
+    assert_eq!(names, Agent::NAMES);
+}
