@@ -79,6 +79,7 @@ mod sent_notes;
 mod session;
 mod shortcuts;
 mod start;
+mod start_background;
 mod start_brief;
 mod stop;
 mod streaming;

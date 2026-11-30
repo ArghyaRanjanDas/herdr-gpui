@@ -458,6 +458,10 @@ impl SheprdWindow {
     }
 
     /// Type the fixed line that runs a script into the pane its tab made.
+    ///
+    /// Uses `ClientShellPaneInput`, which Herdr only accepts while this client
+    /// is viewing `pane` with no popup open; for background panes, use
+    /// [`Self::send_background_script_line`].
     pub(crate) fn type_script_line(&self, boot: &str, pane: &str, line: &str) -> crate::Result<()> {
         let handle = self.endpoints[self.selected_endpoint]
             .connection
@@ -472,6 +476,65 @@ impl SheprdWindow {
                 crate::menu::enter_key(),
             ],
         )?)
+    }
+
+    /// Whether this client is currently viewing `pane` with no popup blocking
+    /// shell input, matching Herdr's `ClientShellPaneInput` gate.
+    pub(crate) fn pane_viewed(&self, pane: &str) -> bool {
+        if self
+            .live
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.popup.is_some())
+        {
+            return false;
+        }
+        let Some(snapshot) = self.live.snapshot.as_deref() else {
+            return false;
+        };
+        if snapshot.focused_pane_id.as_deref() == Some(pane) {
+            return true;
+        }
+        let Some(focused_tab) = snapshot.focused_tab_id.as_deref() else {
+            return false;
+        };
+        let zoomed = snapshot
+            .tabs
+            .iter()
+            .find(|tab| tab.tab_id == focused_tab)
+            .is_some_and(|tab| tab.zoomed);
+        !zoomed
+            && snapshot
+                .panes
+                .iter()
+                .any(|known| known.pane_id == pane && known.tab_id == focused_tab)
+    }
+
+    /// Deliver `line` followed by Enter to a pane that may not be viewed by
+    /// this client, off the UI thread, through Herdr's public API
+    /// (`pane.send_input` over the API socket / WSL bridge, or `herdr pane run`
+    /// on SSH/cloud hosts). Never steals focus or changes the viewed tab.
+    pub(crate) fn send_background_script_line(
+        &self,
+        pane: &str,
+        line: &str,
+        cx: &App,
+    ) -> Task<crate::Result<()>> {
+        let connection = &self.endpoints[self.selected_endpoint].connection;
+        let target = connection.target.clone();
+        #[cfg(test)]
+        let api_stream = connection.api_stream.clone();
+        let pane = pane.to_owned();
+        let line = line.to_owned();
+        cx.background_executor().spawn(async move {
+            send_background_line_to(
+                &target,
+                &pane,
+                &line,
+                #[cfg(test)]
+                api_stream.as_ref(),
+            )
+        })
     }
 
     /// Whether a script, of a worktree or a new cloud device, a closed
@@ -717,6 +780,42 @@ impl SheprdWindow {
 
 /// How long the trust question ignores clicks after it opens by itself.
 const ARMING_DELAY: std::time::Duration = std::time::Duration::from_millis(600);
+/// How long a remote `herdr pane run` may wait without progress.
+const BACKGROUND_LINE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Delivers `line` followed by Enter to `pane` on `target` through Herdr's
+/// public API (`pane.send_input` over the API socket / WSL bridge, or
+/// `herdr pane run` on SSH/cloud hosts) rather than `ClientShellPaneInput`.
+/// Blocking: run off the UI thread.
+fn send_background_line_to(
+    target: &sheprd_client::ConnectTarget,
+    pane: &str,
+    line: &str,
+    #[cfg(test)] api_stream: Option<&crate::connection::ApiStreamFactory>,
+) -> crate::Result<()> {
+    #[cfg(test)]
+    if let Some(factory) = api_stream {
+        let mut stream = factory().map_err(sheprd_client::Error::Io)?;
+        return Ok(sheprd_client::herdr::api::send_pane_line_on(
+            &mut stream,
+            pane,
+            line,
+        )?);
+    }
+    match sheprd_client::herdr::api::send_pane_line(target, pane, line) {
+        Ok(()) => Ok(()),
+        Err(sheprd_client::Error::NoLocalSocket) if target.is_remote() => {
+            let host = crate::teleport::host_for(target)?;
+            let script = format!(
+                "{} >/dev/null\n",
+                crate::teleport::Host::herdr_line(&["pane", "run", pane, line]).trim_end()
+            );
+            host.capture_within(&script, BACKGROUND_LINE_TIMEOUT, &AtomicBool::new(false))?;
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
 
 /// A script as the trust question shows it: every line, since trusting
 /// covers all of it (the file is bounded by `config::MAX_BYTES`), with

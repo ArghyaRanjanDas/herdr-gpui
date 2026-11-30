@@ -395,15 +395,52 @@ impl SheprdWindow {
         let Some(job) = self.chats.converting.take() else {
             return;
         };
-        let typed = result.and_then(|line| {
-            self.type_script_line(&job.scope.boot, &job.pane, &line)
+        let line = match result {
+            Ok(line) => line,
+            Err(error) => {
+                if job.automatic {
+                    self.auto_convert_failed(&job.pane, &error);
+                } else {
+                    self.flash_convert_error(&error, cx);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        if self.pane_viewed(&job.pane) {
+            if let Err(error) = self
+                .type_script_line(&job.scope.boot, &job.pane, &line)
                 .map_err(|error| Error::Type(Arc::new(error)))
-        });
-        match typed {
-            Err(error) if job.automatic => self.auto_convert_failed(&job.pane, &error),
-            Err(error) => self.flash_convert_error(&error, cx),
-            Ok(()) => {}
+            {
+                if job.automatic {
+                    self.auto_convert_failed(&job.pane, &error);
+                } else {
+                    self.flash_convert_error(&error, cx);
+                }
+            }
+            cx.notify();
+            return;
         }
+        // Herdr drops `ClientShellPaneInput` for any pane this client is not
+        // viewing, so a background or auto-converted pane receives its resume
+        // line through Herdr's public API instead.
+        let send = self.send_background_script_line(&job.pane, &line, cx);
+        let pane = job.pane.clone();
+        let automatic = job.automatic;
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = send.await {
+                let error = Error::Type(Arc::new(error));
+                let _ = this.update(cx, |this, cx| {
+                    if automatic {
+                        this.auto_convert_failed(&pane, &error);
+                    } else {
+                        this.flash_convert_error(&error, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 }

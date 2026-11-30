@@ -13,7 +13,15 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Test hook for opening Herdr's public API stream without touching a live
+/// user daemon.
+#[cfg(test)]
+pub(crate) type ApiStreamFactory =
+    Arc<dyn Fn() -> std::io::Result<sheprd_client::Stream> + Send + Sync>;
+
 pub(crate) struct ConnectionBridge {
+    #[cfg(test)]
+    pub(crate) api_stream: Option<ApiStreamFactory>,
     pub target: ConnectTarget,
     pub(crate) start_local_herdr: bool,
     pub handle: Option<ClientHandle>,
@@ -122,6 +130,8 @@ impl ConnectionBridge {
     pub fn new(target: ConnectTarget) -> Self {
         let state = LiveState::default();
         Self {
+            #[cfg(test)]
+            api_stream: None,
             target,
             start_local_herdr: true,
             handle: None,
