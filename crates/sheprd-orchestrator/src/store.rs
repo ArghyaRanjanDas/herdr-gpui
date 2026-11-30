@@ -21,6 +21,11 @@ use std::{
 
 #[cfg(test)]
 pub(crate) mod faults;
+mod migrate;
+pub(crate) mod wal;
+
+pub use migrate::SCHEMA_V0;
+pub use wal::WalCheckpoint;
 
 /// The newest schema this build reads and writes.
 pub const SCHEMA_VERSION: i64 = 7;
@@ -28,118 +33,65 @@ pub const SCHEMA_VERSION: i64 = 7;
 /// How long a write waits for the other application's transaction.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Version 0: agent-launcher's schema before the shared-state contract,
-/// verbatim, so a database either application creates is complete.
-pub const SCHEMA_V0: &str = r#"
-CREATE TABLE IF NOT EXISTS event_log (
-    seq INTEGER PRIMARY KEY NOT NULL,
-    at_unix_ms INTEGER NOT NULL,
-    level TEXT NOT NULL,
-    message TEXT NOT NULL
+macro_rules! item_columns {
+    () => {
+        "provider, host, repository, native_id, identifier, title, \
+         description, state, url, author, labels_json, parent_id, blocked_by_json, priority, \
+         created_at, updated_at, pull_request_json, activity_json, assignee, acceptance"
+    };
+}
+
+macro_rules! run_columns {
+    () => {
+        "id, issue_key, workspace_json, agent, model, state_json, message, \
+         session_id, started_at, updated_at, owner"
+    };
+}
+
+const SELECT_ITEMS_SQL: &str = concat!("SELECT ", item_columns!(), " FROM issues");
+const INSERT_ITEM_SQL: &str = concat!(
+    "INSERT INTO issues (canonical_key, source, ",
+    item_columns!(),
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+     ?18, ?19, ?20, ?21, ?22) \
+     ON CONFLICT(canonical_key) DO UPDATE SET source = excluded.source, \
+     provider = excluded.provider, host = excluded.host, \
+     repository = excluded.repository, native_id = excluded.native_id, \
+     identifier = excluded.identifier, title = excluded.title, \
+     description = excluded.description, state = excluded.state, url = excluded.url, \
+     author = excluded.author, labels_json = excluded.labels_json, \
+     parent_id = excluded.parent_id, blocked_by_json = excluded.blocked_by_json, \
+     priority = excluded.priority, created_at = excluded.created_at, \
+     updated_at = excluded.updated_at, pull_request_json = excluded.pull_request_json, \
+     activity_json = excluded.activity_json, assignee = excluded.assignee, \
+     acceptance = excluded.acceptance"
 );
-
-CREATE TABLE IF NOT EXISTS away_state (
-    id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
-    state_json TEXT NOT NULL
+const SELECT_RUNS_SQL: &str = concat!(
+    "SELECT ",
+    run_columns!(),
+    " FROM runs ORDER BY started_at DESC, id"
 );
-
-CREATE TABLE IF NOT EXISTS issues (
-    canonical_key TEXT PRIMARY KEY NOT NULL,
-    source TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    host TEXT NOT NULL,
-    repository TEXT NOT NULL,
-    native_id TEXT NOT NULL,
-    identifier TEXT NOT NULL,
-    title TEXT NOT NULL,
-    description TEXT,
-    state TEXT NOT NULL,
-    url TEXT,
-    author TEXT,
-    labels_json TEXT NOT NULL,
-    parent_id TEXT,
-    blocked_by_json TEXT NOT NULL,
-    priority INTEGER,
-    created_at TEXT,
-    updated_at TEXT,
-    pull_request_json TEXT,
-    activity_json TEXT
+const UPSERT_RUN_SQL: &str = concat!(
+    "INSERT INTO runs (",
+    run_columns!(),
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+     ON CONFLICT(id) DO UPDATE SET \
+     workspace_json = excluded.workspace_json, agent = excluded.agent, \
+     model = excluded.model, state_json = excluded.state_json, \
+     message = excluded.message, session_id = excluded.session_id, \
+     started_at = excluded.started_at, updated_at = excluded.updated_at"
 );
-
-CREATE INDEX IF NOT EXISTS issues_source_idx ON issues(source);
-
-CREATE TABLE IF NOT EXISTS source_checkpoints (
-    source TEXT PRIMARY KEY NOT NULL,
-    checkpoint_json TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS security_advisory_cache (
-    source TEXT PRIMARY KEY NOT NULL,
-    issues_json TEXT NOT NULL,
-    checkpoint_json TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS runs (
-    id TEXT PRIMARY KEY NOT NULL,
-    issue_key TEXT NOT NULL,
-    workspace_json TEXT,
-    agent TEXT NOT NULL,
-    model TEXT,
-    state_json TEXT NOT NULL,
-    message TEXT,
-    session_id TEXT,
-    started_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS runs_updated_idx ON runs(updated_at, id);
-
-CREATE TABLE IF NOT EXISTS events (
-    run_id TEXT NOT NULL,
-    sequence INTEGER NOT NULL CHECK (sequence >= 0),
-    timestamp TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    PRIMARY KEY (run_id, sequence)
-);
-
-CREATE TABLE IF NOT EXISTS herdr_activity_samples (
-    sampled_at_unix_ms INTEGER PRIMARY KEY NOT NULL,
-    counts_json TEXT,
-    expected_endpoints INTEGER NOT NULL CHECK (expected_endpoints >= 0),
-    fresh_endpoints INTEGER NOT NULL CHECK (fresh_endpoints >= 0),
-    stale_endpoints INTEGER NOT NULL CHECK (stale_endpoints >= 0),
-    never_observed_endpoints INTEGER NOT NULL CHECK (never_observed_endpoints >= 0),
-    failed_endpoints INTEGER NOT NULL CHECK (failed_endpoints >= 0),
-    excluded_endpoints INTEGER NOT NULL CHECK (excluded_endpoints >= 0),
-    inventory_complete INTEGER NOT NULL,
-    completeness_json TEXT NOT NULL
-);
-"#;
-
-const HERDR_SESSIONS_V1: &str = "CREATE TABLE IF NOT EXISTS herdr_sessions (
-    run_id TEXT PRIMARY KEY NOT NULL,
-    host TEXT,
-    session TEXT,
-    workspace_id TEXT NOT NULL,
-    pane_id TEXT NOT NULL,
-    agent_name TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-)";
-
-/// Version 2: each open pull request's last read review and checks.
-const PULL_REQUEST_STATUS_V2: &str = "CREATE TABLE IF NOT EXISTS pull_request_status (
-    repository TEXT NOT NULL,
-    number INTEGER NOT NULL,
-    status_json TEXT NOT NULL,
-    PRIMARY KEY (repository, number)
-)";
-
-const ITEM_COLUMNS: &str = "provider, host, repository, native_id, identifier, title, \
-     description, state, url, author, labels_json, parent_id, blocked_by_json, priority, \
-     created_at, updated_at, pull_request_json, activity_json, assignee, acceptance";
-
-const RUN_COLUMNS: &str = "id, issue_key, workspace_json, agent, model, state_json, message, \
-     session_id, started_at, updated_at, owner";
+const SELECT_SESSIONS_SQL: &str = "SELECT run_id, host, session, workspace_id, pane_id, terminal, agent_name, \
+     updated_at, target_json, pending, adopted_json, checkout_token FROM herdr_sessions";
+const UPSERT_SESSION_SQL: &str = "INSERT INTO herdr_sessions (run_id, host, session, workspace_id, pane_id, \
+     terminal, agent_name, updated_at, target_json, pending, adopted_json, checkout_token) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+     ON CONFLICT(run_id) DO UPDATE SET host = excluded.host, \
+     session = excluded.session, workspace_id = excluded.workspace_id, \
+     pane_id = excluded.pane_id, terminal = excluded.terminal, \
+     agent_name = excluded.agent_name, updated_at = excluded.updated_at, \
+     target_json = excluded.target_json, pending = excluded.pending, \
+     adopted_json = excluded.adopted_json, checkout_token = excluded.checkout_token";
 
 /// What this build may do with the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +103,13 @@ pub enum Access {
     },
 }
 
+pub(crate) struct ReadSnapshot {
+    pub(crate) data_version: i64,
+    pub(crate) items: Vec<Item>,
+    pub(crate) runs: Vec<Run>,
+    pub(crate) sessions: Vec<HerdrSession>,
+}
+
 pub struct Store {
     connection: Connection,
     access: Access,
@@ -158,12 +117,12 @@ pub struct Store {
 
 impl Store {
     /// Opens `path`, creating the private directory and file when missing,
-    /// and migrates it to [`SCHEMA_VERSION`].
+    /// ensures WAL mode is active, and migrates it to [`SCHEMA_VERSION`].
     pub fn open(path: &Path) -> Result<Self> {
         crate::private_file::prepare(path)?;
         let mut connection = Connection::open(path)?;
-        configure_connection(&connection, false)?;
-        let access = migrate(&mut connection)?;
+        configure_connection(&mut connection, false)?;
+        let access = migrate::migrate(&mut connection)?;
         Ok(Self { connection, access })
     }
 
@@ -175,7 +134,7 @@ impl Store {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = match Connection::open_with_flags(path, flags) {
+        let mut connection = match Connection::open_with_flags(path, flags) {
             Ok(connection) => connection,
             Err(rusqlite::Error::SqliteFailure(error, _))
                 if error.code == rusqlite::ErrorCode::CannotOpen =>
@@ -184,10 +143,13 @@ impl Store {
             }
             Err(error) => return Err(error.into()),
         };
-        configure_connection(&connection, true)?;
-        let found = user_version(&connection)?;
+        configure_connection(&mut connection, true)?;
+        let found = wal::retry_busy(BUSY_TIMEOUT, || {
+            connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+        })?;
         let current = found > SCHEMA_VERSION
-            || (found == SCHEMA_VERSION && has_column(&connection, "herdr_sessions", "terminal")?);
+            || (found == SCHEMA_VERSION
+                && migrate::has_column(&connection, "herdr_sessions", "terminal")?);
         if !current {
             return Ok(None);
         }
@@ -237,6 +199,54 @@ impl Store {
         self.access
     }
 
+    /// Configures SQLite's `PRAGMA wal_autocheckpoint` page threshold on this
+    /// connection. Dedicated writers may pass `0` to prevent automatic
+    /// checkpoint stalls on interactive commits and manage checkpoints
+    /// explicitly with [`Self::wal_checkpoint_passive`] and
+    /// [`Self::wal_checkpoint_truncate_nowait`].
+    pub fn set_wal_autocheckpoint(&self, pages: i64) -> Result<()> {
+        self.writable()?;
+        wal::set_autocheckpoint(&self.connection, pages)?;
+        Ok(())
+    }
+
+    /// Runs a non-blocking `PRAGMA wal_checkpoint(PASSIVE)` on this connection.
+    pub fn wal_checkpoint_passive(&self) -> Result<WalCheckpoint> {
+        self.writable()?;
+        Ok(wal::checkpoint_passive(&self.connection)?)
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` on this connection.
+    pub fn wal_checkpoint_truncate(&self) -> Result<WalCheckpoint> {
+        self.writable()?;
+        Ok(wal::checkpoint_truncate(&self.connection)?)
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` without waiting on `busy_timeout`,
+    /// falling back to a non-blocking `PASSIVE` checkpoint if another reader
+    /// holds a snapshot so shutdown never stalls.
+    pub fn wal_checkpoint_truncate_nowait(&self) -> Result<WalCheckpoint> {
+        self.writable()?;
+        Ok(wal::checkpoint_truncate_nowait(
+            &self.connection,
+            BUSY_TIMEOUT,
+        )?)
+    }
+
+    pub(crate) fn wal_path(&self) -> Option<PathBuf> {
+        self.connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(|path| PathBuf::from(format!("{path}-wal")))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pragma_i64(&self, name: &str) -> Result<i64> {
+        Ok(self
+            .connection
+            .pragma_query_value(None, name, |row| row.get(0))?)
+    }
+
     fn writable(&self) -> Result<()> {
         match self.access {
             Access::ReadWrite => Ok(()),
@@ -255,22 +265,36 @@ impl Store {
             .query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 
+    /// Reads `data_version`, items, runs, and sessions from one consistent
+    /// `DEFERRED` read snapshot without taking a write lock.
+    pub(crate) fn read_snapshot(&self) -> Result<ReadSnapshot> {
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Deferred)?;
+        let data_version: i64 =
+            transaction.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        let items = read_items(&transaction)?;
+        let runs = read_runs(&transaction)?;
+        let sessions = read_sessions(&transaction)?;
+        transaction.commit()?;
+        Ok(ReadSnapshot {
+            data_version,
+            items,
+            runs,
+            sessions,
+        })
+    }
+
     /// Every cached item, of every source.
     pub fn items(&self) -> Result<Vec<Item>> {
-        let mut statement = self
-            .connection
-            .prepare(&format!("SELECT {ITEM_COLUMNS} FROM issues"))?;
-        let rows = statement.query_map([], |row| Ok(item_from_row(row)))?;
-        rows.map(|row| row?).collect()
+        read_items(&self.connection)
     }
 
     pub fn checkpoint(&self, source: &SourceKey) -> Result<Option<Checkpoint>> {
-        self.connection
-            .query_row(
-                "SELECT checkpoint_json FROM source_checkpoints WHERE source = ?1",
-                [source.canonical()],
-                |row| row.get::<_, String>(0),
-            )
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT checkpoint_json FROM source_checkpoints WHERE source = ?1")?;
+        statement
+            .query_row([source.canonical()], |row| row.get::<_, String>(0))
             .optional()?
             .map(|json| decode("checkpoint_json", &json))
             .transpose()
@@ -289,15 +313,23 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute("DELETE FROM issues WHERE source = ?1", [&key])?;
-        for item in items {
-            insert_item(&transaction, &key, item)?;
+        {
+            let mut delete = transaction.prepare_cached("DELETE FROM issues WHERE source = ?1")?;
+            delete.execute([&key])?;
         }
-        transaction.execute(
-            "INSERT INTO source_checkpoints (source, checkpoint_json) VALUES (?1, ?2) \
-             ON CONFLICT(source) DO UPDATE SET checkpoint_json = excluded.checkpoint_json",
-            params![key, encode("checkpoint_json", checkpoint)?],
-        )?;
+        {
+            let mut insert = transaction.prepare_cached(INSERT_ITEM_SQL)?;
+            for item in items {
+                insert_item(&mut insert, &key, item)?;
+            }
+        }
+        {
+            let mut upsert = transaction.prepare_cached(
+                "INSERT INTO source_checkpoints (source, checkpoint_json) VALUES (?1, ?2) \
+                 ON CONFLICT(source) DO UPDATE SET checkpoint_json = excluded.checkpoint_json",
+            )?;
+            upsert.execute(params![key, encode("checkpoint_json", checkpoint)?])?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -330,13 +362,12 @@ impl Store {
         Ok(())
     }
 
-    /// Every non-confidential run, of either owner.
     /// The last read review and checks of every open pull request, by
     /// repository and number.
     pub fn pr_statuses(&self) -> Result<HashMap<(String, u64), PrStatus>> {
         let mut statement = self
             .connection
-            .prepare("SELECT repository, number, status_json FROM pull_request_status")?;
+            .prepare_cached("SELECT repository, number, status_json FROM pull_request_status")?;
         let rows = statement.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -365,10 +396,11 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "DELETE FROM pull_request_status WHERE repository = ?1",
-            [repository],
-        )?;
+        {
+            let mut delete = transaction
+                .prepare_cached("DELETE FROM pull_request_status WHERE repository = ?1")?;
+            delete.execute([repository])?;
+        }
         {
             let mut insert = transaction.prepare_cached(
                 "INSERT INTO pull_request_status (repository, number, status_json) \
@@ -386,20 +418,11 @@ impl Store {
     }
 
     pub fn runs(&self) -> Result<Vec<Run>> {
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT {RUN_COLUMNS} FROM runs ORDER BY started_at DESC, id"
-        ))?;
-        let rows = statement.query_map([], |row| Ok(run_from_row(row)))?;
-        rows.map(|row| row?).collect()
+        read_runs(&self.connection)
     }
 
     pub fn sessions(&self) -> Result<Vec<HerdrSession>> {
-        let mut statement = self.connection.prepare(
-            "SELECT run_id, host, session, workspace_id, pane_id, terminal, agent_name, \
-             updated_at, target_json, pending, adopted_json, checkout_token FROM herdr_sessions",
-        )?;
-        let rows = statement.query_map([], |row| Ok(session_from_row(row)))?;
-        rows.map(|row| row?).collect()
+        read_sessions(&self.connection)
     }
 
     /// Writes a run Sheprd dispatched, with its Herdr session, in one
@@ -422,20 +445,19 @@ impl Store {
 
     pub(crate) fn save_prompt(&self, run: &str, prompt: &str) -> Result<()> {
         self.writable()?;
-        self.connection.execute(
-            "INSERT INTO run_prompts(run_id, prompt) VALUES (?1, ?2)",
-            params![run, prompt],
-        )?;
+        let mut statement = self
+            .connection
+            .prepare_cached("INSERT INTO run_prompts(run_id, prompt) VALUES (?1, ?2)")?;
+        statement.execute(params![run, prompt])?;
         Ok(())
     }
 
     pub(crate) fn prompt(&self, run: &str) -> Result<String> {
-        self.connection
-            .query_row(
-                "SELECT prompt FROM run_prompts WHERE run_id = ?1",
-                [run],
-                |row| row.get(0),
-            )
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT prompt FROM run_prompts WHERE run_id = ?1")?;
+        statement
+            .query_row([run], |row| row.get(0))
             .optional()?
             .ok_or(Error::NothingToOpen)
     }
@@ -444,10 +466,11 @@ impl Store {
     /// intent remains pending after a crash; absence never permits replay.
     pub(crate) fn claim_restart(&self, run: &str, previous: &str, next: &str) -> Result<()> {
         self.writable()?;
-        let changed = self.connection.execute(
-            "UPDATE herdr_sessions SET agent_name = ?3, terminal = NULL, pending = 1 WHERE run_id = ?1 AND agent_name = ?2",
-            params![run, previous, next],
+        let mut statement = self.connection.prepare_cached(
+            "UPDATE herdr_sessions SET agent_name = ?3, terminal = NULL, pending = 1 \
+             WHERE run_id = ?1 AND agent_name = ?2",
         )?;
+        let changed = statement.execute(params![run, previous, next])?;
         if changed != 1 {
             return Err(Error::Busy);
         }
@@ -469,11 +492,9 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         refuse_foreign(&transaction, &run.id)?;
         if existing {
-            let found: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE id = ?1)",
-                [&run.id],
-                |row| row.get(0),
-            )?;
+            let mut check =
+                transaction.prepare_cached("SELECT EXISTS(SELECT 1 FROM runs WHERE id = ?1)")?;
+            let found: bool = check.query_row([&run.id], |row| row.get(0))?;
             if !found {
                 return Err(Error::RunNotFound(run.id.clone()));
             }
@@ -486,16 +507,9 @@ impl Store {
         // A run's task is set once: `issue_key` stays out of the update, so
         // an action that read the run before `settle_beads` moved it cannot
         // write the old key back.
-        transaction.execute(
-            &format!(
-                "INSERT INTO runs ({RUN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
-                 ON CONFLICT(id) DO UPDATE SET \
-                 workspace_json = excluded.workspace_json, agent = excluded.agent, \
-                 model = excluded.model, state_json = excluded.state_json, \
-                 message = excluded.message, session_id = excluded.session_id, \
-                 started_at = excluded.started_at, updated_at = excluded.updated_at"
-            ),
-            params![
+        {
+            let mut upsert = transaction.prepare_cached(UPSERT_RUN_SQL)?;
+            upsert.execute(params![
                 run.id,
                 run.item_key,
                 workspace,
@@ -507,8 +521,8 @@ impl Store {
                 time(run.started_at),
                 time(run.updated_at),
                 run.owner.as_str(),
-            ],
-        )?;
+            ])?;
+        }
         match session {
             Some(session) => {
                 // A Herdr 2 session leaves Herdr 1's columns empty, which
@@ -526,32 +540,31 @@ impl Store {
                     .as_ref()
                     .map(|target| encode("target_json", target))
                     .transpose()?;
-                transaction.execute(
-                    "INSERT INTO herdr_sessions (run_id, host, session, workspace_id, pane_id, \
-                     terminal, agent_name, updated_at, target_json, pending, adopted_json, checkout_token) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
-                     ON CONFLICT(run_id) DO UPDATE SET host = excluded.host, \
-                     session = excluded.session, workspace_id = excluded.workspace_id, \
-                     pane_id = excluded.pane_id, terminal = excluded.terminal, \
-                     agent_name = excluded.agent_name, updated_at = excluded.updated_at, \
-                     target_json = excluded.target_json, pending = excluded.pending, adopted_json = excluded.adopted_json, checkout_token = excluded.checkout_token",
-                    params![
-                        run.id,
-                        session.host,
-                        session.session,
-                        workspace_id,
-                        pane_id,
-                        terminal,
-                        session.agent_name,
-                        time(session.updated_at),
-                        target,
-                        matches!(session.pane, Pane::Pending),
-                        session.adopted.as_ref().map(|receipt| encode("adopted_json", receipt)).transpose()?,
-                        session.checkout_token,
-                    ],
-                )?;
+                let adopted = session
+                    .adopted
+                    .as_ref()
+                    .map(|receipt| encode("adopted_json", receipt))
+                    .transpose()?;
+                let mut upsert = transaction.prepare_cached(UPSERT_SESSION_SQL)?;
+                upsert.execute(params![
+                    run.id,
+                    session.host,
+                    session.session,
+                    workspace_id,
+                    pane_id,
+                    terminal,
+                    session.agent_name,
+                    time(session.updated_at),
+                    target,
+                    matches!(session.pane, Pane::Pending),
+                    adopted,
+                    session.checkout_token,
+                ])?;
             }
             None => {
-                transaction.execute("DELETE FROM herdr_sessions WHERE run_id = ?1", [&run.id])?;
+                let mut delete =
+                    transaction.prepare_cached("DELETE FROM herdr_sessions WHERE run_id = ?1")?;
+                delete.execute([&run.id])?;
             }
         }
         transaction.commit()?;
@@ -565,16 +578,42 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         refuse_foreign(&transaction, id)?;
-        let deleted = transaction.execute("DELETE FROM runs WHERE id = ?1", [id])?;
-        if deleted == 0 {
-            return Err(Error::RunNotFound(id.to_owned()));
+        {
+            let mut delete = transaction.prepare_cached("DELETE FROM runs WHERE id = ?1")?;
+            let deleted = delete.execute([id])?;
+            if deleted == 0 {
+                return Err(Error::RunNotFound(id.to_owned()));
+            }
         }
-        transaction.execute("DELETE FROM events WHERE run_id = ?1", [id])?;
-        transaction.execute("DELETE FROM herdr_sessions WHERE run_id = ?1", [id])?;
-        transaction.execute("DELETE FROM run_prompts WHERE run_id = ?1", [id])?;
+        for sql in [
+            "DELETE FROM events WHERE run_id = ?1",
+            "DELETE FROM herdr_sessions WHERE run_id = ?1",
+            "DELETE FROM run_prompts WHERE run_id = ?1",
+        ] {
+            let mut statement = transaction.prepare_cached(sql)?;
+            statement.execute([id])?;
+        }
         transaction.commit()?;
         Ok(())
     }
+}
+
+fn read_items(connection: &Connection) -> Result<Vec<Item>> {
+    let mut statement = connection.prepare_cached(SELECT_ITEMS_SQL)?;
+    let rows = statement.query_map([], |row| Ok(item_from_row(row)))?;
+    rows.map(|row| row?).collect()
+}
+
+fn read_runs(connection: &Connection) -> Result<Vec<Run>> {
+    let mut statement = connection.prepare_cached(SELECT_RUNS_SQL)?;
+    let rows = statement.query_map([], |row| Ok(run_from_row(row)))?;
+    rows.map(|row| row?).collect()
+}
+
+fn read_sessions(connection: &Connection) -> Result<Vec<HerdrSession>> {
+    let mut statement = connection.prepare_cached(SELECT_SESSIONS_SQL)?;
+    let rows = statement.query_map([], |row| Ok(session_from_row(row)))?;
+    rows.map(|row| row?).collect()
 }
 
 /// Points this app's runs of any other Beads source at the same bead of
@@ -582,7 +621,7 @@ impl Store {
 fn move_runs(transaction: &Transaction<'_>, current: &SourceKey) -> Result<()> {
     let moved: Vec<(String, String)> = {
         let mut statement =
-            transaction.prepare("SELECT id, issue_key FROM runs WHERE owner = ?1")?;
+            transaction.prepare_cached("SELECT id, issue_key FROM runs WHERE owner = ?1")?;
         let rows = statement.query_map([Owner::Sheprd.as_str()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
@@ -600,21 +639,18 @@ fn move_runs(transaction: &Transaction<'_>, current: &SourceKey) -> Result<()> {
             })
             .collect()
     };
+    let mut update = transaction.prepare_cached("UPDATE runs SET issue_key = ?1 WHERE id = ?2")?;
     for (id, key) in moved {
-        transaction.execute(
-            "UPDATE runs SET issue_key = ?1 WHERE id = ?2",
-            params![key, id],
-        )?;
+        update.execute(params![key, id])?;
     }
     Ok(())
 }
 
 /// Fails when a run with `id` exists and another application owns it.
 fn refuse_foreign(transaction: &Transaction<'_>, id: &str) -> Result<()> {
-    let owner = transaction
-        .query_row("SELECT owner FROM runs WHERE id = ?1", [id], |row| {
-            row.get::<_, String>(0)
-        })
+    let mut statement = transaction.prepare_cached("SELECT owner FROM runs WHERE id = ?1")?;
+    let owner = statement
+        .query_row([id], |row| row.get::<_, String>(0))
         .optional()?;
     match owner.map(|owner| owner.parse::<Owner>()).transpose()? {
         Some(Owner::AgentLauncher | Owner::Branch) => Err(Error::NotOwner(id.to_owned())),
@@ -622,141 +658,28 @@ fn refuse_foreign(transaction: &Transaction<'_>, id: &str) -> Result<()> {
     }
 }
 
-fn configure_connection(connection: &Connection, read_only: bool) -> Result<()> {
-    connection.busy_timeout(BUSY_TIMEOUT)?;
-    connection.pragma_update(None, "temp_store", "MEMORY")?;
-    connection.pragma_update(None, "cache_size", -4000)?;
-    if read_only {
-        connection.pragma_update(None, "query_only", true)?;
+fn configure_connection(connection: &mut Connection, read_only: bool) -> Result<()> {
+    connection.set_transaction_behavior(if read_only {
+        TransactionBehavior::Deferred
     } else {
-        connection.pragma_update(None, "synchronous", "NORMAL")?;
-    }
+        TransactionBehavior::Immediate
+    });
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let pragmas = if read_only {
+        "PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000; PRAGMA query_only = ON;"
+    } else {
+        "PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000; PRAGMA synchronous = NORMAL;"
+    };
+    connection.execute_batch(pragmas)?;
     Ok(())
 }
 
-/// Brings the schema to [`SCHEMA_VERSION`], or reports that it is newer.
-fn migrate(connection: &mut Connection) -> Result<Access> {
-    let version = user_version(connection)?;
-    if version > SCHEMA_VERSION {
-        return Ok(Access::ReadOnly { found: version });
-    }
-    if version == SCHEMA_VERSION && has_column(connection, "herdr_sessions", "terminal")? {
-        return Ok(Access::ReadWrite);
-    }
-    if version < 1 {
-        // SQLite cannot change the journal mode inside a transaction.
-        connection.query_row("PRAGMA journal_mode = WAL", [], |row| {
-            row.get::<_, String>(0)
-        })?;
-    }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // The other application may have migrated while this one waited.
-    let version = user_version(&transaction)?;
-    if version > SCHEMA_VERSION {
-        return Ok(Access::ReadOnly { found: version });
-    }
-    transaction.execute_batch(SCHEMA_V0)?;
-    // agent-launcher's own column additions, in its order.
-    if !has_column(&transaction, "issues", "pull_request_json")? {
-        transaction.execute("ALTER TABLE issues ADD COLUMN pull_request_json TEXT", [])?;
-        // Legacy GitHub checkpoints cover issues only; force a full PR bootstrap.
-        transaction.execute(
-            "DELETE FROM source_checkpoints WHERE source GLOB 'github:*'",
-            [],
-        )?;
-    }
-    if !has_column(&transaction, "issues", "activity_json")? {
-        transaction.execute("ALTER TABLE issues ADD COLUMN activity_json TEXT", [])?;
-    }
-    if !has_column(&transaction, "runs", "model")? {
-        transaction.execute("ALTER TABLE runs ADD COLUMN model TEXT", [])?;
-    }
-    if version < 1 {
-        if !has_column(&transaction, "runs", "owner")? {
-            transaction.execute(
-                "ALTER TABLE runs ADD COLUMN owner TEXT NOT NULL DEFAULT 'agent-launcher'",
-                [],
-            )?;
-        }
-        transaction.execute(HERDR_SESSIONS_V1, [])?;
-    }
-    // Added without a new version: older builds name their columns, so
-    // they read and write sessions as before, and see a Herdr 2 session as
-    // one whose Herdr 1 pane is gone.
-    if !has_column(&transaction, "herdr_sessions", "terminal")? {
-        transaction.execute("ALTER TABLE herdr_sessions ADD COLUMN terminal TEXT", [])?;
-    }
-    if version < 2 {
-        transaction.execute(PULL_REQUEST_STATUS_V2, [])?;
-    }
-    if version < 3 {
-        // Empty until each bead's next sync fills them in.
-        for column in ["assignee", "acceptance"] {
-            if !has_column(&transaction, "issues", column)? {
-                transaction.execute(&format!("ALTER TABLE issues ADD COLUMN {column} TEXT"), [])?;
-            }
-        }
-    }
-    if version < 4 {
-        if !has_column(&transaction, "herdr_sessions", "target_json")? {
-            transaction.execute_batch("ALTER TABLE herdr_sessions ADD COLUMN target_json TEXT;")?;
-        }
-        if !has_column(&transaction, "herdr_sessions", "pending")? {
-            transaction.execute(
-                "ALTER TABLE herdr_sessions ADD COLUMN pending INTEGER NOT NULL DEFAULT 0",
-                [],
-            )?;
-        }
-    }
-    if version < 5 {
-        transaction.execute_batch("CREATE TABLE IF NOT EXISTS run_prompts (run_id TEXT PRIMARY KEY NOT NULL, prompt TEXT NOT NULL)")?;
-    }
-    if version < 6 && !has_column(&transaction, "herdr_sessions", "adopted_json")? {
-        transaction.execute_batch("ALTER TABLE herdr_sessions ADD COLUMN adopted_json TEXT")?;
-    }
-    if version < 7 && !has_column(&transaction, "herdr_sessions", "checkout_token")? {
-        transaction.execute_batch("ALTER TABLE herdr_sessions ADD COLUMN checkout_token TEXT")?;
-    }
-    if version < SCHEMA_VERSION {
-        transaction.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
-    }
-    transaction.commit()?;
-    Ok(Access::ReadWrite)
-}
-
-fn user_version(connection: &Connection) -> Result<i64> {
-    Ok(connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
-}
-
-fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool> {
-    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-    let names = statement.query_map([], |row| row.get::<_, String>("name"))?;
-    for name in names {
-        if name? == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn insert_item(transaction: &Transaction<'_>, source: &str, item: &Item) -> Result<()> {
+fn insert_item(
+    statement: &mut rusqlite::CachedStatement<'_>,
+    source: &str,
+    item: &Item,
+) -> Result<()> {
     let key = &item.key;
-    let mut statement = transaction.prepare_cached(&format!(
-        "INSERT INTO issues (canonical_key, source, {ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, \
-         ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, \
-         ?22) \
-         ON CONFLICT(canonical_key) DO UPDATE SET source = excluded.source, \
-         provider = excluded.provider, host = excluded.host, \
-         repository = excluded.repository, native_id = excluded.native_id, \
-         identifier = excluded.identifier, title = excluded.title, \
-         description = excluded.description, state = excluded.state, url = excluded.url, \
-         author = excluded.author, labels_json = excluded.labels_json, \
-         parent_id = excluded.parent_id, blocked_by_json = excluded.blocked_by_json, \
-         priority = excluded.priority, created_at = excluded.created_at, \
-         updated_at = excluded.updated_at, pull_request_json = excluded.pull_request_json, \
-         activity_json = excluded.activity_json, assignee = excluded.assignee, \
-         acceptance = excluded.acceptance"
-    ))?;
     statement.execute(params![
         key.canonical(),
         source,
@@ -791,80 +714,72 @@ fn insert_item(transaction: &Transaction<'_>, source: &str, item: &Item) -> Resu
 }
 
 fn item_from_row(row: &Row<'_>) -> Result<Item> {
-    let provider: String = row.get("provider")?;
+    let provider: String = row.get(0)?;
     Ok(Item {
         key: ItemKey {
             source: SourceKey {
                 provider: provider.parse()?,
-                host: row.get("host")?,
-                repository: row.get("repository")?,
+                host: row.get(1)?,
+                repository: row.get(2)?,
             },
-            native_id: row.get("native_id")?,
+            native_id: row.get(3)?,
         },
-        identifier: row.get("identifier")?,
-        title: row.get("title")?,
-        description: row.get("description")?,
-        acceptance: row.get("acceptance")?,
-        state: row.get("state")?,
-        url: row.get("url")?,
-        author: row.get("author")?,
-        assignee: row.get("assignee")?,
-        labels: decode("labels_json", &row.get::<_, String>("labels_json")?)?,
-        parent_id: row.get("parent_id")?,
-        blocked_by: decode("blocked_by_json", &row.get::<_, String>("blocked_by_json")?)?,
-        priority: row.get("priority")?,
-        created_at: optional_time(row, "created_at")?,
-        updated_at: optional_time(row, "updated_at")?,
-        pull_request: optional_json::<PullRequest>(row, "pull_request_json")?,
-        activity: optional_json::<Activity>(row, "activity_json")?,
+        identifier: row.get(4)?,
+        title: row.get(5)?,
+        description: row.get(6)?,
+        state: row.get(7)?,
+        url: row.get(8)?,
+        author: row.get(9)?,
+        labels: decode("labels_json", &row.get::<_, String>(10)?)?,
+        parent_id: row.get(11)?,
+        blocked_by: decode("blocked_by_json", &row.get::<_, String>(12)?)?,
+        priority: row.get(13)?,
+        created_at: optional_time(row, 14, "created_at")?,
+        updated_at: optional_time(row, 15, "updated_at")?,
+        pull_request: optional_json::<PullRequest>(row, 16, "pull_request_json")?,
+        activity: optional_json::<Activity>(row, 17, "activity_json")?,
+        assignee: row.get(18)?,
+        acceptance: row.get(19)?,
     })
 }
 
 fn run_from_row(row: &Row<'_>) -> Result<Run> {
     Ok(Run {
-        id: row.get("id")?,
-        item_key: row.get("issue_key")?,
-        workspace: optional_json::<Workspace>(row, "workspace_json")?,
-        agent: row.get("agent")?,
-        model: row.get("model")?,
-        state: decode("state_json", &row.get::<_, String>("state_json")?)?,
-        message: row.get("message")?,
-        session_id: row.get("session_id")?,
-        started_at: parse_time("started_at", row.get("started_at")?)?,
-        updated_at: parse_time("updated_at", row.get("updated_at")?)?,
-        owner: row.get::<_, String>("owner")?.parse()?,
+        id: row.get(0)?,
+        item_key: row.get(1)?,
+        workspace: optional_json::<Workspace>(row, 2, "workspace_json")?,
+        agent: row.get(3)?,
+        model: row.get(4)?,
+        state: decode("state_json", &row.get::<_, String>(5)?)?,
+        message: row.get(6)?,
+        session_id: row.get(7)?,
+        started_at: parse_time("started_at", row.get(8)?)?,
+        updated_at: parse_time("updated_at", row.get(9)?)?,
+        owner: row.get::<_, String>(10)?.parse()?,
     })
 }
 
 fn session_from_row(row: &Row<'_>) -> Result<HerdrSession> {
     Ok(HerdrSession {
-        checkout_token: row.get("checkout_token")?,
-        adopted: row
-            .get::<_, Option<String>>("adopted_json")?
-            .as_deref()
-            .map(|json| decode("adopted_json", json))
-            .transpose()?,
-        run_id: row.get("run_id")?,
-        host: row.get("host")?,
-        target: row
-            .get::<_, Option<String>>("target_json")?
-            .as_deref()
-            .map(|json| decode("target_json", json))
-            .transpose()?,
-        session: row.get("session")?,
-        pane: if row.get::<_, bool>("pending")? {
+        run_id: row.get(0)?,
+        host: row.get(1)?,
+        session: row.get(2)?,
+        pane: if row.get::<_, bool>(9)? {
             Pane::Pending
         } else {
-            match row.get::<_, Option<String>>("terminal")? {
+            match row.get::<_, Option<String>>(5)? {
                 Some(terminal) => Pane::Herdr2 { terminal },
                 None => Pane::Herdr1 {
-                    workspace_id: row.get("workspace_id")?,
-                    pane_id: row.get("pane_id")?,
+                    workspace_id: row.get(3)?,
+                    pane_id: row.get(4)?,
                 },
             }
         },
-        agent_name: row.get("agent_name")?,
-        updated_at: parse_time("updated_at", row.get("updated_at")?)?,
+        agent_name: row.get(6)?,
+        updated_at: parse_time("updated_at", row.get(7)?)?,
+        target: optional_json(row, 8, "target_json")?,
+        adopted: optional_json(row, 10, "adopted_json")?,
+        checkout_token: row.get(11)?,
     })
 }
 
@@ -878,9 +793,10 @@ fn decode<T: serde::de::DeserializeOwned>(column: &'static str, json: &str) -> R
 
 fn optional_json<T: serde::de::DeserializeOwned>(
     row: &Row<'_>,
+    index: usize,
     column: &'static str,
 ) -> Result<Option<T>> {
-    row.get::<_, Option<String>>(column)?
+    row.get::<_, Option<String>>(index)?
         .map(|json| decode(column, &json))
         .transpose()
 }
@@ -901,8 +817,12 @@ fn parse_time(column: &'static str, value: String) -> Result<DateTime<Utc>> {
     }
 }
 
-fn optional_time(row: &Row<'_>, column: &'static str) -> Result<Option<DateTime<Utc>>> {
-    row.get::<_, Option<String>>(column)?
+fn optional_time(
+    row: &Row<'_>,
+    index: usize,
+    column: &'static str,
+) -> Result<Option<DateTime<Utc>>> {
+    row.get::<_, Option<String>>(index)?
         .map(|value| parse_time(column, value))
         .transpose()
 }

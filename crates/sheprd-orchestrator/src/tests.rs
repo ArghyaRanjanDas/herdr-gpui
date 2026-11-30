@@ -55,6 +55,7 @@ mod ssh_slots;
 mod store;
 mod store_beads;
 mod store_sessions;
+mod store_wal;
 
 fn at(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value)

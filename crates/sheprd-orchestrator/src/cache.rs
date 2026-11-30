@@ -73,14 +73,19 @@ pub struct Cache {
     connection: Connection,
 }
 
-fn configure_connection(connection: &Connection, read_only: bool) -> Result<()> {
-    connection.busy_timeout(BUSY_TIMEOUT)?;
-    connection.pragma_update(None, "temp_store", "MEMORY")?;
-    if read_only {
-        connection.pragma_update(None, "query_only", true)?;
+fn configure_connection(connection: &mut Connection, read_only: bool) -> Result<()> {
+    connection.set_transaction_behavior(if read_only {
+        TransactionBehavior::Deferred
     } else {
-        connection.pragma_update(None, "synchronous", "NORMAL")?;
-    }
+        TransactionBehavior::Immediate
+    });
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let pragmas = if read_only {
+        "PRAGMA temp_store = MEMORY; PRAGMA query_only = ON;"
+    } else {
+        "PRAGMA temp_store = MEMORY; PRAGMA synchronous = NORMAL;"
+    };
+    connection.execute_batch(pragmas)?;
     Ok(())
 }
 
@@ -88,12 +93,12 @@ impl Cache {
     pub fn open_at(path: &Path) -> Result<Self> {
         crate::private_file::prepare(path)?;
         let mut connection = Connection::open(path)?;
-        configure_connection(&connection, false)?;
-        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        configure_connection(&mut connection, false)?;
+        crate::store::wal::enable_wal(&connection, BUSY_TIMEOUT)?;
+        let version: i64 = crate::store::wal::retry_busy(BUSY_TIMEOUT, || {
+            connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+        })?;
         if version < SCHEMA_VERSION {
-            connection.query_row("PRAGMA journal_mode = WAL", [], |row| {
-                row.get::<_, String>(0)
-            })?;
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
             if version < SCHEMA_VERSION {
@@ -112,7 +117,7 @@ impl Cache {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = match Connection::open_with_flags(path, flags) {
+        let mut connection = match Connection::open_with_flags(path, flags) {
             Ok(connection) => connection,
             Err(rusqlite::Error::SqliteFailure(error, _))
                 if error.code == rusqlite::ErrorCode::CannotOpen =>
@@ -121,12 +126,14 @@ impl Cache {
             }
             Err(error) => return Err(error.into()),
         };
-        configure_connection(&connection, true)?;
-        let has_table: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries')",
-            [],
-            |row| row.get(0),
-        )?;
+        configure_connection(&mut connection, true)?;
+        let has_table: bool = crate::store::wal::retry_busy(BUSY_TIMEOUT, || {
+            connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries')",
+                [],
+                |row| row.get(0),
+            )
+        })?;
         if !has_table {
             return Ok(None);
         }
