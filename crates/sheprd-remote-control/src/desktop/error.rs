@@ -56,6 +56,8 @@ pub enum Error {
     RelayBanned(sheprd_relay::ban::Ban),
     #[error("the other computer's relay details are not valid")]
     RelayInfo,
+    #[error("no relay reached the other computer in time")]
+    RelayTimeout,
     #[error("could not start the async runtime")]
     Runtime(#[source] std::io::Error),
     #[error("the connection through the relay ended")]
