@@ -35,6 +35,37 @@ fn a_hub_childs_worktrees_nest_under_it(cx: &mut gpui::TestAppContext) {
     assert_eq!(guide.left(), parent.left());
     let pass = cx.debug_bounds("trunk-pass-local-w4").unwrap();
     assert_eq!(pass.left(), hub_guide.left());
+    // Every layout steps each level in by its own child indent, so a
+    // worktree's name sits as far past its checkout's as the checkout's sits
+    // past the hub's. Icons off, so all three rows lead with the same marks.
+    for mode in crate::config::LayoutMode::ALL
+        .into_iter()
+        .filter(|mode| mode.lists_workspaces())
+    {
+        view.update(cx, |view, cx| {
+            view.config.layout.mode = mode;
+            view.config.show_repository_icons = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+        let (Some(hub), Some(checkout), Some(worktree)) = (
+            cx.debug_bounds("name-herdr"),
+            cx.debug_bounds("name-agent-launcher"),
+            cx.debug_bounds("name-sidebar-child"),
+        ) else {
+            panic!("{mode:?} names no rows");
+        };
+        assert!(checkout.left() > hub.left(), "{mode:?}");
+        assert_eq!(
+            worktree.left() - checkout.left(),
+            checkout.left() - hub.left(),
+            "{mode:?}"
+        );
+    }
+    view.update(cx, |view, cx| {
+        view.config.layout.mode = Default::default();
+        cx.notify();
+    });
     // The last depth-1 child ends the hub's trunk, so nothing passes it on.
     view.update(cx, |view, cx| {
         let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());

@@ -346,7 +346,12 @@ impl SheprdWindow {
                     // its own checkout; the hub's trunk passes it to the next.
                     let parent_cx = &row_cx;
                     let row_cx = RowContext {
-                        nest: parent_cx.nest + if depth > 1 { layout.child_indent() } else { 0. },
+                        nest: parent_cx.nest
+                            + if depth > 1 {
+                                rows.child_step(parent_cx)
+                            } else {
+                                0.
+                            },
                         ..*parent_cx
                     };
                     let pass = |suffix: &str| {
