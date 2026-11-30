@@ -94,6 +94,7 @@ mod uploads;
 mod user_messages;
 mod viewer;
 mod visual;
+mod voice;
 mod widget_toggle;
 mod widgets;
 mod width;

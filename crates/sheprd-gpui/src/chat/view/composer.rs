@@ -14,7 +14,7 @@ use sheprd_chat_protocol::Command;
 
 impl SheprdWindow {
     /// The two icon-only actions beside the composer settings.
-    pub(super) fn chat_composer_action(
+    pub(in crate::chat) fn chat_composer_action(
         &self,
         id: &'static str,
         path: &'static str,
@@ -248,6 +248,17 @@ impl SheprdWindow {
                     }))
             }
         };
+        // Voice mode opens beside the round button, as on the phone.
+        let send = div()
+            .id("chat-send-row")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .when(transcript.status.accepts_prompts(), |row| {
+                row.child(self.render_chat_voice_button(chat, cx))
+            })
+            .child(send);
         let draft = div()
             .debug_selector(|| "chat-composer".into())
             .min_h(px(self.chat_text_size() * 1.6))

@@ -38,7 +38,7 @@
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>Programs running in Sheprd terminals are allowed to request access to your location.</string>
     <key>NSLocationUsageDescription</key><string>Programs running in Sheprd terminals are allowed to request access to your location.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Programs running in Sheprd terminals are allowed to request access to your location.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Programs running in Sheprd terminals are allowed to request access to the microphone.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Sheprd listens to the microphone while you talk with an agent in voice mode. Programs running in Sheprd terminals are also allowed to request access to the microphone.</string>
     <key>NSNetworkVolumesUsageDescription</key><string>Programs running in Sheprd terminals are allowed to request access to files on network volumes.</string>
     <key>NSPhotoLibraryAddUsageDescription</key><string>Programs running in Sheprd terminals are allowed to request permission to add to your photo library.</string>
     <key>NSPhotoLibraryUsageDescription</key><string>Programs running in Sheprd terminals are allowed to request access to view and edit your photo library.</string>

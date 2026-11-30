@@ -1,4 +1,5 @@
 mod chooser;
+mod transcription;
 
 use super::{SettingsWindow, ui};
 use crate::{
@@ -21,12 +22,16 @@ pub(in crate::settings_window) struct VoicePage {
     notice: String,
     busy: bool,
     previewing: bool,
+    transcription: transcription::Transcription,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Sheet {
     List(usize),
     Account,
+    /// The transcription providers, with the highlighted one.
+    Transcribers(usize),
+    Transcriber,
 }
 
 impl VoicePage {
@@ -49,8 +54,27 @@ impl VoicePage {
             notice: String::new(),
             busy: false,
             previewing: false,
+            transcription: transcription::Transcription::new(cx),
         }
     }
+}
+
+/// Opens Settings at Voice, as voice mode does when no provider writes
+/// down what is said.
+pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, cx: &mut App) {
+    crate::settings_window::open(source, cx);
+    // Queued after `open`'s own deferred work, so the window exists by now.
+    cx.defer(|cx| {
+        let Some(handle) = cx
+            .default_global::<crate::settings_window::SettingsWindowHandle>()
+            .window
+        else {
+            return;
+        };
+        let _ = handle.update(cx, |view, window, cx| {
+            view.select_section(crate::settings_window::Section::Voice, window, cx);
+        });
+    });
 }
 
 impl SettingsWindow {
@@ -90,6 +114,7 @@ impl SettingsWindow {
             .set(false, crate::motion::now(), false);
         self.voice.verifier = None;
         self.voice.key.update(cx, |field, cx| field.clear(cx));
+        self.voice.transcription.clear(cx);
         self.dropdown = None;
         cx.notify();
     }
@@ -99,17 +124,27 @@ impl SettingsWindow {
             return;
         }
         self.voice.busy = true;
-        let job = cx.background_executor().spawn(async { voice::load() });
+        let job = cx
+            .background_executor()
+            .spawn(async { (voice::load(), voice::transcribe::saved()) });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.voice.busy = false;
-                match result {
+                let (speaking, transcription) = result;
+                match speaking {
                     Ok(saved) => {
                         this.voice.saved = saved;
                         this.voice.notice.clear();
                     }
                     Err(e) => this.voice.notice = e.to_string(),
+                }
+                match transcription {
+                    Ok(saved) => {
+                        this.voice.transcription.saved = saved;
+                        this.voice.transcription.notice.clear();
+                    }
+                    Err(e) => this.voice.transcription.notice = e.to_string(),
                 }
                 cx.notify();
             });
@@ -328,6 +363,17 @@ impl SettingsWindow {
                 )
                 .control(div().w(px(220.)).child(self.voice.key.clone())),
             )
+            .when(self.voice.provider == Provider::ElevenLabs, |page| {
+                let id = voice::looks_like_elevenlabs_id(self.voice.key.read(cx).text());
+                page.when(id, |page| {
+                    page.child(
+                        div()
+                            .text_color(rgb(theme.palette[3]))
+                            .child(fl!("settings-voice-elevenlabs-not-id")),
+                    )
+                })
+                .child(self.control_note(fl!("settings-voice-elevenlabs-permissions")))
+            })
             .when(self.voice.verifier.is_some(), |page| {
                 page.child(action(
                     "voice-authorize",

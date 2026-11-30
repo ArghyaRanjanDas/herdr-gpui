@@ -162,11 +162,15 @@ final class AudioFeed: @unchecked Sendable {
     private let feeding: AsyncStream<AnalyzerInput>.Continuation
     /// Called on the audio thread with each buffer's loudness, 0 to 1.
     private let level: (@Sendable (Float) -> Void)?
+    /// Called on the audio thread with each buffer the transcriber gets.
+    private let recorded: (@Sendable (AVAudioPCMBuffer) -> Void)?
 
-    init(format: AVAudioFormat, into feeding: AsyncStream<AnalyzerInput>.Continuation, level: (@Sendable (Float) -> Void)? = nil) {
+    init(format: AVAudioFormat, into feeding: AsyncStream<AnalyzerInput>.Continuation,
+         level: (@Sendable (Float) -> Void)? = nil, recorded: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil) {
         self.format = format
         self.feeding = feeding
         self.level = level
+        self.recorded = recorded
     }
 
     func start() throws {
@@ -176,6 +180,7 @@ final class AudioFeed: @unchecked Sendable {
         let format = format
         let feeding = feeding
         let level = level
+        let recorded = recorded
         input.installTap(onBus: 0, bufferSize: 4096, format: source) { buffer, _ in
             level?(Self.loudness(buffer))
             let ratio = format.sampleRate / source.sampleRate
@@ -193,6 +198,7 @@ final class AudioFeed: @unchecked Sendable {
                 return buffer
             }
             if error == nil, converted.frameLength > 0 {
+                recorded?(converted)
                 feeding.yield(AnalyzerInput(buffer: converted))
             }
         }

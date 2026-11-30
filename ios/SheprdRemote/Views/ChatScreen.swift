@@ -568,9 +568,10 @@ private struct ChatDocument: View {
         switch row.kind {
         case .divider:
             Divider().padding(.vertical, filter.promptsOnly ? 2 : 6)
-        case let .prompt(turnId, text, isLatest, collapsedMeta):
+        case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
             ChatPromptRow(
                 text: text,
+                spoken: spoken,
                 promptAbove: !filter.promptsOnly && isLatest ? $promptAbove : nil,
                 brief: transcript.brief(turnId),
                 promptsOnly: filter.promptsOnly,

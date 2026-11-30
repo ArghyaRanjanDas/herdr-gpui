@@ -312,7 +312,12 @@ impl Context {
             body.push('\n');
             body.push_str(&note::guest(guest));
         }
-        Some(note::wrap(place, guest.as_ref(), &body))
+        let spoken = origin.as_ref().is_some_and(|origin| origin.spoken);
+        if spoken {
+            body.push('\n');
+            body.push_str(&self.part(Kind::Spoken, origin.clone()));
+        }
+        Some(note::wrap(place, guest.as_ref(), spoken, &body))
     }
 
     /// A guest's words as the agent gets them: nothing in them can pass

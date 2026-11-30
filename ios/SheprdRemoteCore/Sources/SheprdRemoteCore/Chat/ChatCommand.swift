@@ -4,7 +4,9 @@ import Foundation
 /// `sheprd_chat_protocol::Command` as serde writes it.
 public enum ChatCommand: Encodable, Hashable, Sendable {
     /// `attachments` are ids the daemon gave uploaded pictures, never paths.
-    case prompt(text: String, attachments: [String] = [])
+    /// `spoken` says the person said it aloud and hears the answer read
+    /// aloud; the daemon keeps only that from the origin the phone sends.
+    case prompt(text: String, attachments: [String] = [], spoken: Bool = false)
     /// Ends the running turn and declines its questions; the queue is held
     /// until a prompt in it is sent now or withdrawn.
     case cancel
@@ -31,22 +33,30 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case toggle(Bool)
     }
 
-    enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent
+    enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent, origin
         case callId = "call_id"
     }
     enum ValueKeys: String, CodingKey { case type, id, value }
     enum AttachmentKeys: String, CodingKey { case path }
+    enum OriginKeys: String, CodingKey { case device, via, spoken }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .prompt(text, attachments):
+        case let .prompt(text, attachments, spoken):
             try c.encode("prompt", forKey: .command)
             try c.encode(text, forKey: .text)
             var list = c.nestedUnkeyedContainer(forKey: .attachments)
             for id in attachments {
                 var item = list.nestedContainer(keyedBy: AttachmentKeys.self)
                 try item.encode(id, forKey: .path)
+            }
+            if spoken {
+                // The daemon sets the device and connection itself.
+                var origin = c.nestedContainer(keyedBy: OriginKeys.self, forKey: .origin)
+                try origin.encode("phone_app", forKey: .device)
+                try origin.encode("other", forKey: .via)
+                try origin.encode(true, forKey: .spoken)
             }
         case .cancel:
             try c.encode("cancel", forKey: .command)

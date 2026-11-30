@@ -6,10 +6,11 @@ import Foundation
 @MainActor
 public final class StreamingSpeech {
     public enum Failure: LocalizedError {
-        case response(Int), invalid, audio(OSStatus)
+        /// The provider refused, saying why when it did.
+        case response(Int, String?), invalid, audio(OSStatus)
         public var errorDescription: String? {
             switch self {
-            case let .response(code): "The voice provider returned HTTP \(code)."
+            case let .response(code, said): "The voice provider returned HTTP \(code)" + (said.map { ": \($0)" } ?? ".")
             case .invalid: "The voice provider returned invalid or oversized audio."
             case let .audio(status): "Speech playback failed (\(status))."
             }
@@ -47,6 +48,59 @@ public final class StreamingSpeech {
         connection = session
         try mp3.open()
         try await Self.receive(request, session: session, player: self)
+        try await drain()
+    }
+
+    /// Plays MP3 bytes as they come, such as from [`Self.fetch`], which may
+    /// have gathered them while another piece played.
+    public func play(_ chunks: AsyncThrowingStream<Data, Error>) async throws {
+        defer { stop() }
+        guard !stopped else { throw CancellationError() }
+        try mp3.open()
+        for try await data in chunks {
+            var start = data.startIndex
+            while start < data.endIndex {
+                let end = min(start + 2048, data.endIndex)
+                try await append(data[start..<end])
+                start = end
+            }
+        }
+        try await drain()
+    }
+
+    /// Starts downloading `request` now and keeps its bytes until they are
+    /// played, at most 8 MiB. Ending the stream's reader cancels it.
+    public nonisolated static func fetch(_ request: URLRequest, session: URLSession) -> AsyncThrowingStream<Data, Error> {
+        let (stream, sink) = AsyncThrowingStream.makeStream(of: Data.self)
+        let task = Task {
+            do {
+                let (bytes, response) = try await session.bytes(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(status) else { throw Failure.response(status, await ProviderMessage.read(bytes)) }
+                let limit = 8 * 1024 * 1024
+                guard response.expectedContentLength <= limit else { throw Failure.invalid }
+                var chunk = Data()
+                var total = 0
+                for try await byte in bytes {
+                    total += 1
+                    guard total <= limit else { throw Failure.invalid }
+                    chunk.append(byte)
+                    if chunk.count == 2048 {
+                        sink.yield(chunk)
+                        chunk.removeAll(keepingCapacity: true)
+                    }
+                }
+                if !chunk.isEmpty { sink.yield(chunk) }
+                sink.finish()
+            } catch {
+                sink.finish(throwing: error)
+            }
+        }
+        sink.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    private func drain() async throws {
         try Task.checkCancellation()
         guard !stopped, started, let queue else { throw Failure.invalid }
         // An asynchronous stop drains the hardware, including its final buffer,
@@ -67,7 +121,7 @@ public final class StreamingSpeech {
         try await withTaskCancellationHandler {
             let (bytes, response) = try await session.bytes(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(status) else { throw Failure.response(status) }
+            guard (200..<300).contains(status) else { throw Failure.response(status, await ProviderMessage.read(bytes)) }
             let limit = 8 * 1024 * 1024
             guard response.expectedContentLength <= limit else { throw Failure.invalid }
             var chunk = Data()

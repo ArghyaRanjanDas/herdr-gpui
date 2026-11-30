@@ -155,7 +155,8 @@ public struct ChatTurnRow: Identifiable, Sendable {
 
     public enum Kind: Sendable {
         case divider
-        case prompt(turnId: EntryId, text: String, isLatest: Bool, collapsedMeta: String?)
+        /// `spoken`: the person said it aloud, and heard the answer.
+        case prompt(turnId: EntryId, text: String, isLatest: Bool, collapsedMeta: String?, spoken: Bool = false)
         case steps(tools: [Tool])
         case entry(Entry)
         case agentMessage(id: EntryId, text: String, message: AgentMessage)
@@ -208,7 +209,8 @@ extension ChatTurns {
                         turnId: turnId,
                         text: prompt.text,
                         isLatest: turnId == latestTurnId,
-                        collapsedMeta: collapsedMeta
+                        collapsedMeta: collapsedMeta,
+                        spoken: turn.first?.spoken ?? false
                     )
                 ))
             }

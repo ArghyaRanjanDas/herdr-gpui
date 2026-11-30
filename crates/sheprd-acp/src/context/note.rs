@@ -87,7 +87,14 @@ impl Told {
 
 /// The whole note around `body`: the opening tag, naming the place when
 /// the body says where the person is, the body, and the closing tag.
-pub(super) fn wrap(place: Option<Place>, guest: Option<&Guest>, body: &str) -> String {
+/// `spoken` marks a note ahead of words the person said aloud, which a
+/// client reading the conversation back shows as spoken.
+pub(super) fn wrap(
+    place: Option<Place>,
+    guest: Option<&Guest>,
+    spoken: bool,
+    body: &str,
+) -> String {
     let mut tag = String::from(OPEN);
     // Valid names hold no quotes or markup, so they quote as they are.
     if let Some(guest) = guest.filter(|guest| guest.is_valid()) {
@@ -104,6 +111,9 @@ pub(super) fn wrap(place: Option<Place>, guest: Option<&Guest>, body: &str) -> S
     {
         let paths = if opens_paths { "here" } else { "elsewhere" };
         tag.push_str(&format!(" device=\"{name}\" paths=\"{paths}\""));
+    }
+    if spoken {
+        tag.push_str(sheprd_chat_protocol::SPOKEN_TAG);
     }
     format!("{tag} sum=\"{:016x}\">\n{body}{CLOSE}", checksum(body))
 }

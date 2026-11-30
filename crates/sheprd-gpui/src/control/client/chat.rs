@@ -52,6 +52,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
         ChatCommand::Unread { switch, pane } => ChatOp::Unread { switch, pane },
+        ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
     };
@@ -95,6 +96,16 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 format!("{pane_id} is read")
             },
             &serde_json::json!({ "pane_id": pane_id, "unread": unread }),
+        ),
+        Response::Chat {
+            reply: Reply::Voice { pane_id, on },
+        } => Output::data(
+            if on {
+                format!("{pane_id} is in voice mode")
+            } else {
+                format!("{pane_id} is not in voice mode")
+            },
+            &serde_json::json!({ "pane_id": pane_id, "voice": on }),
         ),
         Response::Chat {
             reply: Reply::Started { agent },
