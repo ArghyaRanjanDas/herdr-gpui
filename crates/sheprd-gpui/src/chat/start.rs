@@ -549,14 +549,17 @@ impl SheprdWindow {
         let created = result
             .map_err(|error| super::Error::from(Error::Request(error)).into())
             .and_then(|response| {
-                crate::worktree_scripts::created_tab(&response).map_err(|error| match error {
-                    crate::Error::WorktreeScripts(crate::worktree_scripts::Error::Response) => {
-                        super::Error::from(Error::Response).into()
-                    }
-                    error => error,
-                })
+                let terminal = crate::worktree_scripts::created_tab_terminal(&response);
+                crate::worktree_scripts::created_tab(&response)
+                    .map(|(tab, pane)| (tab, pane, terminal))
+                    .map_err(|error| match error {
+                        crate::Error::WorktreeScripts(crate::worktree_scripts::Error::Response) => {
+                            super::Error::from(Error::Response).into()
+                        }
+                        error => error,
+                    })
             });
-        let (tab, pane) = match created {
+        let (tab, pane, terminal_id) = match created {
             Ok(created) => created,
             Err(error) => {
                 discard_brief(Some(starting), cx);
@@ -602,7 +605,13 @@ impl SheprdWindow {
         // viewed by this client, so Herdr drops `ClientShellPaneInput` for
         // them. Deliver the launch line through Herdr's public API instead
         // without stealing focus.
-        let send = self.send_background_script_line(&starting.boot, &pane, &line, cx);
+        let send = self.send_background_script_line(
+            &starting.boot,
+            &pane,
+            terminal_id.as_deref(),
+            &line,
+            cx,
+        );
         let agent = starting.agent;
         let remote = starting.remote;
         cx.spawn(async move |this, cx| match send.await {

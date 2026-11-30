@@ -177,3 +177,33 @@ fn send_pane_line_verified_aborts_before_writing_when_verify_fails() {
         "no bytes may be written once verify rejects the connected peer"
     );
 }
+
+#[test]
+fn pane_terminal_id_on_reads_terminal_id_and_envelope_parser_extracts_it() {
+    let (mut client, mut server) = Stream::pair().unwrap();
+    let handle = std::thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(&mut server).read_line(&mut line).unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        server
+            .write_all(
+                br#"{"id":"sheprd","result":{"type":"pane_info","pane":{"pane_id":"w1:p9","terminal_id":"term_abc"}}}"#,
+            )
+            .unwrap();
+        server.write_all(b"\n").unwrap();
+        server.flush().unwrap();
+        request
+    });
+    let terminal_id = pane_terminal_id_on(&mut client, "w1:p9").unwrap();
+    let request = handle.join().unwrap();
+    assert_eq!(request["method"], "pane.get");
+    assert_eq!(request["params"]["pane_id"], "w1:p9");
+    assert_eq!(terminal_id.as_deref(), Some("term_abc"));
+
+    // Untrusted pane title mentioning terminal_id never spoofs the JSON field.
+    let parsed = parse_pane_terminal_id_envelope(
+        r#"{"id":"cli","result":{"type":"pane_info","pane":{"pane_id":"w1:p9","terminal_id":"term_real","title":"\"terminal_id\":\"term_fake\""}}}"#,
+    )
+    .unwrap();
+    assert_eq!(parsed.as_deref(), Some("term_real"));
+}

@@ -507,7 +507,7 @@ impl SheprdWindow {
                 .type_script_line(&scope.boot, &record.pane, line)
                 .is_ok();
         }
-        let send = self.send_background_script_line(&scope.boot, &record.pane, line, cx);
+        let send = self.send_background_script_line(&scope.boot, &record.pane, None, line, cx);
         let dir = dir.to_owned();
         let endpoint = record.endpoint.clone();
         let pane = record.pane.clone();

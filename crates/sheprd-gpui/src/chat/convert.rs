@@ -101,8 +101,15 @@ fn committed(stage: &Stage) -> Result<(), Error> {
     }
 }
 
-/// The worker's whole job: the line to type once the agent has stopped.
-fn run(request: &Request, cancelled: &AtomicBool, stage: &Stage) -> Result<String, Error> {
+/// The worker's whole job: the line to type once the agent has stopped, plus
+/// the pane's `terminal_id` when known so background delivery can verify the
+/// daemon did not restart before writing.
+fn run(
+    request: &Request,
+    cancelled: &AtomicBool,
+    stage: &Stage,
+    terminal_id: &std::sync::Mutex<Option<String>>,
+) -> Result<String, Error> {
     let Request {
         agent,
         pane,
@@ -112,6 +119,9 @@ fn run(request: &Request, cancelled: &AtomicBool, stage: &Stage) -> Result<Strin
     let host = teleport::host_for(&scope.target).map_err(existing::Error::from)?;
     let snapshot = existing::snapshot(&host, cancelled)?.snapshot;
     let found = snapshot.pane(pane).ok_or(convert::Error::Moved)?;
+    if let Ok(mut slot) = terminal_id.lock() {
+        *slot = found.terminal_id.clone();
+    }
     convert::settled(found, *agent)?;
     // Without Herdr's integration, Claude's own record names the session.
     // It is read here only for a pane on this machine, where the program is.
@@ -173,6 +183,9 @@ pub(crate) struct Job {
     scope: existing::Scope,
     /// Whether the worker has pressed a key, which typing may still stop.
     pub(in crate::chat) stage: Arc<Stage>,
+    /// The pane's `terminal_id` captured from `snapshot`, for verifying
+    /// background public-API delivery against daemon restarts.
+    terminal_id: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 #[cfg(test)]
@@ -196,6 +209,7 @@ impl Job {
             result,
             scope,
             stage: Arc::default(),
+            terminal_id: Arc::default(),
         };
         (job, sender, cancelled)
     }
@@ -215,10 +229,12 @@ fn spawn(request: Request, claim: claim::Claim<'static>) -> Result<Job, Error> {
     let scope = request.scope.clone();
     let stage = Arc::new(Stage::default());
     let worker_stage = stage.clone();
+    let terminal_id = Arc::new(std::sync::Mutex::new(None));
+    let worker_terminal_id = terminal_id.clone();
     std::thread::Builder::new()
         .name("herdr-chat-convert".into())
         .spawn(move || {
-            let _ = sender.send(run(&request, &flag, &worker_stage));
+            let _ = sender.send(run(&request, &flag, &worker_stage, &worker_terminal_id));
         })
         .map_err(Error::Worker)?;
     Ok(Job {
@@ -229,6 +245,7 @@ fn spawn(request: Request, claim: claim::Claim<'static>) -> Result<Job, Error> {
         result,
         scope,
         stage,
+        terminal_id,
     })
 }
 
@@ -424,7 +441,14 @@ impl SheprdWindow {
         // Herdr drops `ClientShellPaneInput` for any pane this client is not
         // viewing, so a background or auto-converted pane receives its resume
         // line through Herdr's public API instead.
-        let send = self.send_background_script_line(&job.scope.boot, &job.pane, &line, cx);
+        let terminal_id = job.terminal_id.lock().ok().and_then(|slot| slot.clone());
+        let send = self.send_background_script_line(
+            &job.scope.boot,
+            &job.pane,
+            terminal_id.as_deref(),
+            &line,
+            cx,
+        );
         let pane = job.pane.clone();
         let automatic = job.automatic;
         cx.spawn(async move |this, cx| {

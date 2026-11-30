@@ -97,6 +97,52 @@ pub fn send_pane_line_on(stream: &mut Stream, pane_id: &str, line: &str) -> Resu
     send_pane_input_on(stream, pane_id, line, &["Enter"])
 }
 
+/// Reads `pane_id`'s current `terminal_id` through Herdr's public API
+/// (`pane.get`). Herdr allocates a fresh `terminal_id` for every pane after a
+/// daemon restart, so callers on remote or non-PID-verified targets can verify
+/// the pane still belongs to the original daemon boot before sending input.
+/// Blocking: run off the UI thread.
+pub fn pane_terminal_id(target: &ConnectTarget, pane_id: &str) -> Result<Option<String>> {
+    if let ConnectTarget::Wsl { distro, session } = target {
+        let mut bridge = crate::wsl_api_bridge(distro, session)?;
+        return pane_terminal_id_on(bridge.stream_mut(), pane_id);
+    }
+    let client_socket = target.socket_path()?;
+    let api_socket = socket_for_client(&client_socket).ok_or(Error::NoLocalSocket)?;
+    let mut stream = Stream::connect(&api_socket)?;
+    pane_terminal_id_on(&mut stream, pane_id)
+}
+
+/// Reads `pane_id`'s `terminal_id` over an already-connected public API
+/// stream (`pane.get`). Blocking: run off the UI thread.
+pub fn pane_terminal_id_on(stream: &mut Stream, pane_id: &str) -> Result<Option<String>> {
+    let request = json!({
+        "id": "sheprd",
+        "method": "pane.get",
+        "params": {
+            "pane_id": pane_id,
+        },
+    });
+    let result = exchange_json(stream, &request)?;
+    Ok(parse_pane_terminal_id_result(&result))
+}
+
+/// Extracts `pane.terminal_id` from a `pane.get` JSON response envelope (such
+/// as `herdr pane get <pane>` stdout).
+pub fn parse_pane_terminal_id_envelope(json_text: &str) -> Result<Option<String>> {
+    let result = parse_result_envelope(json_text)?;
+    Ok(parse_pane_terminal_id_result(&result))
+}
+
+fn parse_pane_terminal_id_result(result: &serde_json::Value) -> Option<String> {
+    result
+        .get("pane")
+        .and_then(|pane| pane.get("terminal_id"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
 /// Sends `text` and `keys` to `pane_id` over an already-connected public API
 /// stream. Blocking: run off the UI thread.
 pub fn send_pane_input_on(
@@ -105,9 +151,7 @@ pub fn send_pane_input_on(
     text: &str,
     keys: &[&str],
 ) -> Result<()> {
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    let mut request = json!({
+    let request = json!({
         "id": "sheprd",
         "method": "pane.send_input",
         "params": {
@@ -115,11 +159,17 @@ pub fn send_pane_input_on(
             "text": text,
             "keys": keys,
         },
-    })
-    .to_string();
-    request.push('\n');
+    });
+    exchange_json(stream, &request).map(|_| ())
+}
+
+fn exchange_json(stream: &mut Stream, request: &serde_json::Value) -> Result<serde_json::Value> {
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    let mut line = request.to_string();
+    line.push('\n');
     stream
-        .write_all(request.as_bytes())
+        .write_all(line.as_bytes())
         .and_then(|()| stream.flush())
         .map_err(map_io)?;
     let mut answer = String::new();
@@ -132,7 +182,7 @@ pub fn send_pane_input_on(
     if !answer.ends_with('\n') && answer.len() as u64 >= MAX_ANSWER_BYTES {
         return Err(Error::ResponseLimit);
     }
-    parse_ok_response(&answer)
+    parse_result_envelope(&answer)
 }
 
 fn map_io(error: std::io::Error) -> Error {
@@ -156,7 +206,7 @@ struct Envelope {
     error: Option<ErrorBody>,
 }
 
-fn parse_ok_response(line: &str) -> Result<()> {
+fn parse_result_envelope(line: &str) -> Result<serde_json::Value> {
     let envelope: Envelope = serde_json::from_str(line).map_err(Error::ResponseSchema)?;
     if let Some(ErrorBody { code, message }) = envelope.error {
         let message: String = message
@@ -169,10 +219,7 @@ fn parse_ok_response(line: &str) -> Result<()> {
             message,
         });
     }
-    if envelope.result.is_none() {
-        return Err(Error::ResponseMissingResult);
-    }
-    Ok(())
+    envelope.result.ok_or(Error::ResponseMissingResult)
 }
 
 #[cfg(test)]

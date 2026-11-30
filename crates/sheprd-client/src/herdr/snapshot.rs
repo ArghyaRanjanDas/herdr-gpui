@@ -76,6 +76,8 @@ pub struct Tab {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Pane {
     pub pane_id: String,
+    #[serde(default)]
+    pub terminal_id: Option<String>,
     pub tab_id: String,
     pub cwd: Option<String>,
     pub foreground_cwd: Option<String>,

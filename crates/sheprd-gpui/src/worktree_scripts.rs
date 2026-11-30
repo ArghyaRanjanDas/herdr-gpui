@@ -20,6 +20,7 @@
 //! herdr-core terminals; see [`kept`].
 // i18n: migrated
 
+mod background_line;
 mod config;
 mod error;
 mod include;
@@ -32,7 +33,7 @@ pub(crate) use error::Error;
 pub(crate) use kept::Kept;
 #[cfg(feature = "cloud")]
 pub(crate) use launch::SCRIPT_ENV;
-pub(crate) use launch::{Checkout, command_line, created_tab, main_checkout};
+pub(crate) use launch::{Checkout, command_line, created_tab, created_tab_terminal, main_checkout};
 pub(crate) use trust::{Grant, Trust};
 
 use crate::{
@@ -478,80 +479,6 @@ impl SheprdWindow {
         )?)
     }
 
-    /// Whether this client is currently viewing `pane` with no popup blocking
-    /// shell input, matching Herdr's `ClientShellPaneInput` gate.
-    pub(crate) fn pane_viewed(&self, pane: &str) -> bool {
-        if self
-            .live
-            .surface
-            .as_ref()
-            .is_some_and(|surface| surface.popup.is_some())
-        {
-            return false;
-        }
-        let Some(snapshot) = self.live.snapshot.as_deref() else {
-            return false;
-        };
-        if snapshot.focused_pane_id.as_deref() == Some(pane) {
-            return true;
-        }
-        let Some(focused_tab) = snapshot.focused_tab_id.as_deref() else {
-            return false;
-        };
-        let zoomed = snapshot
-            .tabs
-            .iter()
-            .find(|tab| tab.tab_id == focused_tab)
-            .is_some_and(|tab| tab.zoomed);
-        !zoomed
-            && snapshot
-                .panes
-                .iter()
-                .any(|known| known.pane_id == pane && known.tab_id == focused_tab)
-    }
-
-    /// Deliver `line` followed by Enter to a pane that may not be viewed by
-    /// this client, off the UI thread, through Herdr's public API
-    /// (`pane.send_input` over the API socket / WSL bridge, or `herdr pane run`
-    /// on SSH/cloud hosts). Never steals focus or changes the viewed tab.
-    ///
-    /// Fenced to `boot` (and the connected local daemon's peer PID on Unix) so
-    /// a restart between queueing and delivery never sends the launch line to a
-    /// replacement daemon's restored pane.
-    pub(crate) fn send_background_script_line(
-        &self,
-        boot: &str,
-        pane: &str,
-        line: &str,
-        cx: &App,
-    ) -> Task<crate::Result<()>> {
-        let connection = &self.endpoints[self.selected_endpoint].connection;
-        let Some(handle) = connection.handle.clone() else {
-            return Task::ready(Err(crate::Error::NotConnected));
-        };
-        let fence = BootFence {
-            boot: boot.to_owned(),
-            handle,
-            inbox: connection.inbox.clone(),
-            local_daemon_pid: connection.local_daemon_pid.clone(),
-        };
-        let target = connection.target.clone();
-        #[cfg(test)]
-        let api_stream = connection.api_stream.clone();
-        let pane = pane.to_owned();
-        let line = line.to_owned();
-        cx.background_executor().spawn(async move {
-            send_background_line_to(
-                &target,
-                &pane,
-                &line,
-                &fence,
-                #[cfg(test)]
-                api_stream.as_ref(),
-            )
-        })
-    }
-
     /// Whether a script, of a worktree or a new cloud device, a closed
     /// agent's tab, or a new chat's tab is starting. The connection keeps
     /// one script reply slot, so one starts at a time.
@@ -795,92 +722,6 @@ impl SheprdWindow {
 
 /// How long the trust question ignores clicks after it opens by itself.
 const ARMING_DELAY: std::time::Duration = std::time::Duration::from_millis(600);
-/// How long a remote `herdr pane run` may wait without progress.
-const BACKGROUND_LINE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// Verifies that the client-shell connection is still attached to the expected
-/// daemon `boot` (and, on local Unix sockets, the exact same daemon PID) before
-/// a background public-API call writes to a pane.
-struct BootFence {
-    boot: String,
-    handle: sheprd_client::ClientHandle,
-    inbox: Arc<std::sync::Mutex<crate::state::LiveState>>,
-    local_daemon_pid: Arc<std::sync::atomic::AtomicU32>,
-}
-
-impl BootFence {
-    fn verify(&self) -> crate::Result<()> {
-        if self.handle.is_disconnected() {
-            return Err(crate::Error::StaleConnection);
-        }
-        let matches = self.inbox.lock().ok().is_some_and(|live| {
-            live.status.is_connected()
-                && live
-                    .snapshot
-                    .as_deref()
-                    .is_some_and(|snapshot| snapshot.boot_id == self.boot)
-        });
-        if !matches {
-            return Err(crate::Error::StaleConnection);
-        }
-        Ok(())
-    }
-
-    fn verify_stream(&self, stream: &sheprd_client::Stream) -> sheprd_client::Result<()> {
-        self.verify()
-            .map_err(|_| sheprd_client::Error::CommandBoot)?;
-        let expected_pid = self.local_daemon_pid.load(Ordering::Acquire);
-        if expected_pid != 0 && crate::daemon::peer_pid(stream) != Some(expected_pid) {
-            return Err(sheprd_client::Error::CommandBoot);
-        }
-        Ok(())
-    }
-}
-
-/// Delivers `line` followed by Enter to `pane` on `target` through Herdr's
-/// public API (`pane.send_input` over the API socket / WSL bridge, or
-/// `herdr pane run` on SSH/cloud hosts) rather than `ClientShellPaneInput`.
-/// Verifies `fence` before connecting and immediately before writing so a
-/// restarted daemon never receives an old boot's launch line.
-/// Blocking: run off the UI thread.
-fn send_background_line_to(
-    target: &sheprd_client::ConnectTarget,
-    pane: &str,
-    line: &str,
-    fence: &BootFence,
-    #[cfg(test)] api_stream: Option<&crate::connection::ApiStreamFactory>,
-) -> crate::Result<()> {
-    fence.verify()?;
-    #[cfg(test)]
-    if let Some(factory) = api_stream {
-        let mut stream = factory().map_err(sheprd_client::Error::Io)?;
-        fence
-            .verify_stream(&stream)
-            .map_err(|_| crate::Error::StaleConnection)?;
-        return Ok(sheprd_client::herdr::api::send_pane_line_on(
-            &mut stream,
-            pane,
-            line,
-        )?);
-    }
-    match sheprd_client::herdr::api::send_pane_line_verified(target, pane, line, |stream| {
-        fence.verify_stream(stream)
-    }) {
-        Ok(()) => Ok(()),
-        Err(sheprd_client::Error::CommandBoot) => Err(crate::Error::StaleConnection),
-        Err(sheprd_client::Error::NoLocalSocket) if target.is_remote() => {
-            fence.verify()?;
-            let host = crate::teleport::host_for(target)?;
-            let script = format!(
-                "{} >/dev/null\n",
-                crate::teleport::Host::herdr_line(&["pane", "run", pane, line]).trim_end()
-            );
-            host.capture_within(&script, BACKGROUND_LINE_TIMEOUT, &AtomicBool::new(false))?;
-            Ok(())
-        }
-        Err(error) => Err(error.into()),
-    }
-}
 
 /// A script as the trust question shows it: every line, since trusting
 /// covers all of it (the file is bounded by `config::MAX_BYTES`), with

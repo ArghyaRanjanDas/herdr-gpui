@@ -495,3 +495,168 @@ fn late_background_restore_failure_does_not_release_newer_claim(cx: &mut gpui::T
         "an owned failed delivery must return its claim"
     );
 }
+
+/// Installs an in-memory mock Herdr public API server answering requests in
+/// sequence from `replies`, returning every captured JSON request.
+fn mock_api_sequence(
+    view: &mut SheprdWindow,
+    replies: Vec<&'static str>,
+) -> Arc<Mutex<Vec<Value>>> {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let captured = requests.clone();
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
+    view.endpoints[0].connection.api_stream = Some(Arc::new(move || {
+        let (client, mut server) = sheprd_client::Stream::pair()?;
+        let captured = captured.clone();
+        let reply = queue
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(r#"{"id":"sheprd","result":{"type":"ok"}}"#);
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            if BufReader::new(&mut server).read_line(&mut line).is_ok()
+                && let Ok(value) = serde_json::from_str::<Value>(&line)
+            {
+                captured.lock().unwrap().push(value);
+            }
+            let _ = server.write_all(reply.as_bytes());
+            let _ = server.write_all(b"\n");
+            let _ = server.flush();
+        });
+        Ok(client)
+    }));
+    requests
+}
+
+#[gpui::test]
+fn remote_background_chat_verifies_terminal_id_and_aborts_on_restart(
+    cx: &mut gpui::TestAppContext,
+) {
+    let ssh_target = || sheprd_client::ConnectTarget::Ssh {
+        target: "host".into(),
+        session: "default".into(),
+    };
+
+    // Matching terminal_id: `pane.get` succeeds, then `pane.send_input` runs.
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let requests = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            super::start::local_window(view, &peer, cx);
+            view.endpoints[0].connection.target = ssh_target();
+            let requests = mock_api_sequence(
+                view,
+                vec![
+                    r#"{"id":"sheprd","result":{"type":"pane_info","pane":{"pane_id":"w1:p9","terminal_id":"term_1"}}}"#,
+                    r#"{"id":"sheprd","result":{"type":"ok"}}"#,
+                ],
+            );
+            view.start_chat_with_focus(Agent::Claude, None, None, false)
+                .unwrap();
+            requests
+        })
+    });
+    let tab = peer.request();
+    let created = json!({"result":{"type":"tab_created",
+        "tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9","terminal_id":"term_1"}}});
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let id = tab["id"].as_str().unwrap().to_owned();
+            view.live.script_response = Some((id, Some(Ok(created))));
+            view.poll_chat_start(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.read_with(cx, |view, _| {
+            assert!(view.flash.is_none(), "{:?}", view.flash);
+        })
+    });
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["method"], "pane.get");
+        assert_eq!(requests[0]["params"]["pane_id"], "w1:p9");
+        assert_eq!(requests[1]["method"], "pane.send_input");
+        assert_eq!(requests[1]["params"]["pane_id"], "w1:p9");
+    }
+    assert_no_shell_pane_input(&mut peer);
+
+    // Restarted remote daemon: `pane.get` returns a fresh `terminal_id`, so
+    // `pane.send_input` is never sent.
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let requests = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            super::start::local_window(view, &peer, cx);
+            view.endpoints[0].connection.target = ssh_target();
+            let requests = mock_api_sequence(
+                view,
+                vec![
+                    r#"{"id":"sheprd","result":{"type":"pane_info","pane":{"pane_id":"w1:p9","terminal_id":"term_restarted"}}}"#,
+                ],
+            );
+            view.start_chat_with_focus(Agent::Claude, None, None, false)
+                .unwrap();
+            requests
+        })
+    });
+    let tab = peer.request();
+    let created = json!({"result":{"type":"tab_created",
+        "tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9","terminal_id":"term_1"}}});
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let id = tab["id"].as_str().unwrap().to_owned();
+            view.live.script_response = Some((id, Some(Ok(created))));
+            view.poll_chat_start(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.read_with(cx, |view, _| {
+            assert!(
+                view.flash.is_some(),
+                "changed remote terminal_id must fail and flash"
+            );
+        })
+    });
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["method"], "pane.get");
+    }
+    assert_no_shell_pane_input(&mut peer);
+
+    // Remote target without a `terminal_id` refuses immediately without sending.
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let requests = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            super::start::local_window(view, &peer, cx);
+            view.endpoints[0].connection.target = ssh_target();
+            let requests = mock_api_sequence(view, vec![]);
+            view.start_chat_with_focus(Agent::Claude, None, None, false)
+                .unwrap();
+            requests
+        })
+    });
+    let tab = peer.request();
+    let created = json!({"result":{"type":"tab_created",
+        "tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}});
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let id = tab["id"].as_str().unwrap().to_owned();
+            view.live.script_response = Some((id, Some(Ok(created))));
+            view.poll_chat_start(cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.read_with(cx, |view, _| {
+            assert!(view.flash.is_some());
+        })
+    });
+    assert!(requests.lock().unwrap().is_empty());
+    assert_no_shell_pane_input(&mut peer);
+}
