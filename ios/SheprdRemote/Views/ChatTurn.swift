@@ -126,7 +126,10 @@ struct ChatChangesRow: View {
     @State private var expanded = false
 
     var body: some View {
-        let counts = DiffBlock.counts(files.flatMap(\.edits))
+        let counts = files.reduce(into: LineCounts(added: 0, removed: 0)) {
+            $0.added += $1.counts.added
+            $0.removed += $1.counts.removed
+        }
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.snappy) { expanded.toggle() }
@@ -157,7 +160,7 @@ struct ChatChangesRow: View {
 
             if expanded {
                 VStack(spacing: 8) {
-                    ForEach(files) { DiffBlock(path: $0.path, edits: $0.edits) }
+                    ForEach(files) { DiffBlock(file: $0) }
                 }
                 .padding(.top, 6)
                 .transition(.opacity)

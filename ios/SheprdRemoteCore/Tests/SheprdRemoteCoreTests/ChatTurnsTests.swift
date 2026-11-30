@@ -153,6 +153,25 @@ struct ChatTurnsTests {
         }
         #expect(files.map(\.path) == ["a.swift"])
         #expect(files.first?.edits.map(\.new) == ["2", "3", "4"])
+        #expect(files.first?.counts == LineCounts(added: 3, removed: 3))
+    }
+
+    @Test func rowCacheRecountsAnEditWhoseDiffChanged() throws {
+        func entries(new: String) throws -> [Entry] {
+            let json = """
+            {"call_id":"t1","title":"Edit","kind":"edit","status":"completed","locations":["a.swift"],"content":[{"type":"diff","path":"a.swift","old":"a","new":"\(new)"}]}
+            """
+            let tool = try JSONDecoder().decode(Tool.self, from: Data(json.utf8))
+            return [Entry(id: 1, kind: .user(text: "Go", files: 0)), Entry(id: 2, kind: .tool(tool))]
+        }
+        func counts(_ snapshot: ChatRowCache.Snapshot) -> LineCounts? {
+            if case let .changes(files) = snapshot.rows.last?.kind { files.first?.counts } else { nil }
+        }
+        let cache = ChatRowCache()
+        let first = cache.snapshot(entries: try entries(new: "b"), shownTurns: 10, filter: TurnFilterState())
+        #expect(counts(first) == LineCounts(added: 1, removed: 1))
+        let second = cache.snapshot(entries: try entries(new: "a\\nb\\nc"), shownTurns: 10, filter: TurnFilterState())
+        #expect(counts(second) == LineCounts(added: 2, removed: 0))
     }
 
     @Test func rowsCollapseUnpeekedTurnsInPromptsOnlyMode() {
