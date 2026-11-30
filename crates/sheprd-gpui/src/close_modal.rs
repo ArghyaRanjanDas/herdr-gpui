@@ -288,6 +288,7 @@ impl SheprdWindow {
         match result {
             Ok((method, params)) => {
                 let stop_asking = close.do_not_ask_again;
+                let boot = close.boot.clone();
                 let tab = close.pane.is_none().then(|| close.tab.clone());
                 // Closing a tab, or the last pane of one, closes the tab.
                 let closing_tab = self.live.snapshot.as_ref().and_then(|snapshot| {
@@ -313,6 +314,15 @@ impl SheprdWindow {
                     && !deferred
                     && let Some(closed) = closing_tab
                 {
+                    let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                    crate::browser::Store::update(cx, |store| {
+                        store.unmark_archiving_herdr_tab(
+                            &scope,
+                            &boot,
+                            &closed.workspace_id,
+                            &closed.tab_id,
+                        );
+                    });
                     self.record_closed_herdr_tab(closed, cx);
                 }
                 if let Some(tab) = tab {

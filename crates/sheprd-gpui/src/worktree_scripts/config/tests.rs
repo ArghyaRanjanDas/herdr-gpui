@@ -110,3 +110,15 @@ fn a_wsl_distribution_never_reads_from_this_machine_when_cancelled() {
         Err(crate::Error::WorktreeScripts(Error::Remote(_)))
     ));
 }
+
+#[test]
+fn checkout_removed_reports_only_confirmed_absence() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().to_str().unwrap();
+    let missing = dir.path().join("removed");
+    let missing = missing.to_str().unwrap();
+    assert!(!checkout_removed(&ConnectTarget::Local, existing));
+    assert!(checkout_removed(&ConnectTarget::Local, missing));
+    assert!(!checkout_removed(&ConnectTarget::Local, ""));
+    assert!(!checkout_removed(&ConnectTarget::Local, "a\0b"));
+}

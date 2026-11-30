@@ -324,14 +324,14 @@ pub(crate) struct Store {
     ending: Vec<Ending>,
     /// Herdr 1 workspaces explicitly closed or removed by the app, so their
     /// disappearance drops their tabs instead of promoting them to kept ones.
-    pub(super) closing_herdr: Vec<(Scope, String, std::time::Instant)>,
+    closing_herdr: Vec<(Scope, String, std::time::Instant)>,
     /// Herdr 1 workspaces with an active archive-script tab that will run
-    /// `herdr worktree remove` on success: `(scope, boot_id, workspace_id, tab_id)`.
-    /// Lives as long as that archive tab stays open on that daemon boot (no TTL).
-    pub(super) archiving_herdr: Vec<(Scope, String, String, String)>,
+    /// `herdr worktree remove` on success. Lives as long as that archive tab
+    /// stays open on that daemon boot (no TTL).
+    archiving_herdr: Vec<kept::ArchivingHerdr>,
     /// Recent Herdr 1 workspaces promoted or rescued when their last Herdr 1
     /// pane closed while Herdr 2 tabs remained: `(scope, from, to, is_new_kept, at)`.
-    pub(super) promoted_herdr: Vec<(Scope, String, String, bool, std::time::Instant)>,
+    promoted_herdr: Vec<(Scope, String, String, bool, std::time::Instant)>,
 }
 
 impl Global for Store {}
@@ -844,7 +844,7 @@ impl Store {
         self.closing_herdr
             .retain(|(saved, workspace, _)| saved != scope || !closed.contains(workspace));
         self.archiving_herdr
-            .retain(|(saved, _, workspace, _)| saved != scope || !closed.contains(workspace));
+            .retain(|entry| !entry.matches_any(scope, closed));
         self.closed.forget_workspaces(scope, closed);
         let before = self.tabs.len();
         let gone = |tab: &Tab| &tab.scope == scope && closed.contains(&tab.workspace_id);
@@ -903,7 +903,7 @@ impl Store {
             || self
                 .archiving_herdr
                 .iter()
-                .any(|(saved, _, workspace, _)| saved == scope && closed.contains(workspace))
+                .any(|entry| entry.matches_any(scope, closed))
             || self
                 .tabs
                 .iter()

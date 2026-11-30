@@ -477,7 +477,7 @@ pub(super) fn prefix_layout(layout: &mut Layout, name: &str) {
 /// sessions, or the primary and a session, is refused.
 /// A phone-facing workspace id as its session and its own id: `None` for
 /// the primary's or the app's.
-pub(super) fn split_id(id: &str) -> (Option<&str>, &str) {
+pub(crate) fn split_id(id: &str) -> (Option<&str>, &str) {
     id.strip_prefix(PREFIX)
         .and_then(|rest| rest.split_once(':'))
         .filter(|(name, id)| !name.is_empty() && !id.is_empty())

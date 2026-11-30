@@ -90,7 +90,10 @@ impl CoreTerminals {
                 return Some(Change::Renamed(target, name));
             }
             // Not a tab's: the window answers it before asking here.
-            Op::RenameWorkspace { .. } | Op::CloseWorkspace { .. } | Op::RemoveWorktree { .. } => {
+            Op::RenameWorkspace { .. }
+            | Op::CloseWorkspace { .. }
+            | Op::RemoveWorktree { .. }
+            | Op::HerdrWorkspaceClosing { .. } => {
                 return Some(Change::Answered(Answer::Failed(Failure::Refused)));
             }
             Op::Zoom => {

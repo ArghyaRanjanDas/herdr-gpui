@@ -28,7 +28,7 @@ mod kept;
 mod launch;
 mod trust;
 
-pub(crate) use config::{Config, PATH as CONFIG_PATH, read as read_config};
+pub(crate) use config::{Config, PATH as CONFIG_PATH, checkout_removed, read as read_config};
 pub(crate) use error::Error;
 pub(crate) use kept::Kept;
 #[cfg(feature = "cloud")]
@@ -450,11 +450,16 @@ impl SheprdWindow {
             Err(error) => return self.fail_worktree_script(error, cx),
         };
         let line = command_line(job.launch.kind, job.launch.force);
-        let (boot, endpoint, workspace, kind) = (
+        let (boot, endpoint, workspace, kind, checkout) = (
             job.launch.boot.clone(),
             job.launch.endpoint_id.clone(),
             job.launch.workspace.clone(),
             job.launch.kind,
+            job.launch
+                .checkout
+                .as_ref()
+                .map(|checkout| checkout.path.clone())
+                .unwrap_or_default(),
         );
         if let Err(error) = self.type_script_line(&boot, &pane, line) {
             return self.fail_worktree_script(error, cx);
@@ -462,7 +467,7 @@ impl SheprdWindow {
         if kind == ScriptKind::Archive {
             let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
             crate::browser::Store::update(cx, |store| {
-                store.mark_archiving_herdr_workspace(&scope, &boot, &workspace, &tab)
+                store.mark_archiving_herdr_workspace(&scope, &boot, &workspace, &tab, &checkout)
             });
         }
         self.worktree_script = None;

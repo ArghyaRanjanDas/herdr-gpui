@@ -239,7 +239,19 @@ impl SheprdWindow {
         };
         match handle.request(&entry.boot, Method::TabClose, json!({ "tab_id": tab })) {
             Ok(_) => {
-                let (scope, closed) = (entry.scope.clone(), entry.closed.clone());
+                let (scope, boot, closed) = (
+                    entry.scope.clone(),
+                    entry.boot.clone(),
+                    entry.closed.clone(),
+                );
+                Store::update(cx, |store| {
+                    store.unmark_archiving_herdr_tab(
+                        &scope,
+                        &boot,
+                        &closed.workspace_id,
+                        &closed.tab_id,
+                    );
+                });
                 if index == self.selected_endpoint {
                     self.record_closed_herdr_tab(closed, cx);
                 } else {
