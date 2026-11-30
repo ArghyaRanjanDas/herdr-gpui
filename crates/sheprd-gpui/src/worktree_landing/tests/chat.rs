@@ -149,3 +149,17 @@ fn every_chat_agent_has_a_non_fetcher_binary_for_host_lookup() {
     assert!(chat_binaries(Agent::Antigravity).any(|bin| bin == "agy"));
     assert!(chat_binaries(Agent::Gemini).any(|bin| bin == "gemini"));
 }
+
+#[test]
+fn only_allowed_chats_are_offered_and_a_remembered_one_left_out_falls_back() {
+    let allowed = ChatAgents::only(&[Agent::Pi, Agent::Codex]);
+    let mut picker = picker_with(Landing::Chat(Agent::Claude), true).allowing(allowed);
+    picker.offer_chats(vec![Agent::Claude, Agent::Codex, Agent::Pi]);
+    assert_eq!(
+        picker.offered_chats(),
+        [Landing::Chat(Agent::Codex), Landing::Chat(Agent::Pi)]
+    );
+    assert_eq!(picker.chosen, Landing::Terminal);
+    assert!(!picker.choose(Landing::Chat(Agent::Claude)));
+    assert!(picker.choose(Landing::Chat(Agent::Pi)));
+}

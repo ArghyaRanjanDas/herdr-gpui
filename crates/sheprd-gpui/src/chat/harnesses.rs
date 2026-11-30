@@ -245,7 +245,8 @@ impl SheprdWindow {
     }
 
     /// The installed chat agents reported by `herdr-acp agents` for the
-    /// selected host, or `None` until that probe answers.
+    /// selected host that `[chat] agents` offers, or `None` until that
+    /// probe answers.
     pub(crate) fn probed_chat_agents(&self) -> Option<Vec<Agent>> {
         self.endpoints
             .get(self.selected_endpoint)
@@ -254,11 +255,11 @@ impl SheprdWindow {
                     .agents
                     .agents_for(&endpoint.id, &endpoint.connection.target)
             })
-            .map(<[Agent]>::to_vec)
+            .map(|agents| self.config.chat.agents.filter(agents))
     }
 
     /// The agents a new chat may run on the selected host: the installed
-    /// ones once known, none before.
+    /// ones `[chat] agents` offers once known, none before.
     pub(crate) fn chat_agents(&self) -> Vec<Agent> {
         if !self.can_start_chat() {
             return Vec::new();

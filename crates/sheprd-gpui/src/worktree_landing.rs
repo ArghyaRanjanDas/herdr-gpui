@@ -8,6 +8,7 @@ mod backend;
 
 use crate::{
     SheprdWindow,
+    config::ChatAgents,
     i18n::{Localize, fl},
     state::Answer,
     state_file,
@@ -243,6 +244,8 @@ pub(crate) struct Picker {
     /// Chat agents found by the dialog's host lookup, in [`Agent::ALL`]
     /// order, used until `probed_chats` answers.
     installed_chats: Option<Vec<Agent>>,
+    /// `[chat] agents`: the chats offered among those the host has.
+    allowed: ChatAgents,
     host: Host,
     /// Set when the dialog closes, ending a lookup still running.
     cancelled: Arc<AtomicBool>,
@@ -264,6 +267,7 @@ impl Picker {
             installed: None,
             probed_chats: None,
             installed_chats: None,
+            allowed: ChatAgents::default(),
             host,
             cancelled: Arc::new(AtomicBool::new(false)),
         };
@@ -271,10 +275,18 @@ impl Picker {
         picker
     }
 
-    fn available_chats(&self) -> Option<&[Agent]> {
+    /// Offer only the chats `allowed` names, as `[chat] agents` says.
+    pub(crate) fn allowing(mut self, allowed: ChatAgents) -> Self {
+        self.allowed = allowed;
+        self.reconcile_chosen();
+        self
+    }
+
+    fn available_chats(&self) -> Option<Vec<Agent>> {
         self.probed_chats
             .as_deref()
             .or(self.installed_chats.as_deref())
+            .map(|agents| self.allowed.filter(agents))
     }
 
     fn reconcile_chosen(&mut self) {
@@ -386,7 +398,7 @@ impl Picker {
             return Vec::new();
         }
         match self.available_chats() {
-            Some(agents) => agents.iter().copied().map(Landing::Chat).collect(),
+            Some(agents) => agents.into_iter().map(Landing::Chat).collect(),
             None => match self.chosen {
                 Landing::Chat(_) => vec![self.chosen],
                 _ => Vec::new(),
@@ -527,7 +539,8 @@ impl SheprdWindow {
             return None;
         }
         let host = crate::teleport::host_for(&selected.connection.target).ok()?;
-        let mut picker = Picker::new(host.clone(), Remembered::landing(cx), self.may_start_chat());
+        let mut picker = Picker::new(host.clone(), Remembered::landing(cx), self.may_start_chat())
+            .allowing(self.config.chat.agents.clone());
         if let Some(agents) = self.probed_chat_agents() {
             picker.offer_chats(agents);
         }

@@ -113,6 +113,7 @@ impl SettingsWindow {
             "tabs-pane-history" => shared.is_some_and(|s| s.pane_history),
             "chat-layout" => c.chat.layout != d.chat.layout,
             "chat-full-width" | "chat-width" => c.chat.max_width != d.chat.max_width,
+            "chat-agents" => c.chat.agents != d.chat.agents,
             "chat-launcher" => c.chat.launcher != d.chat.launcher,
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
             "chat-glide" => c.chat.glide != d.chat.glide,
