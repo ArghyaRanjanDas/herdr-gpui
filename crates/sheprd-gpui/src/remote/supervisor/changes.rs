@@ -189,6 +189,15 @@ fn change_layout(cx: &mut App, ask: &layout::Ask) -> Option<layout::Answer> {
     if !ask.valid() {
         return Some(layout::Answer::Failed(layout::Failure::Refused));
     }
+    if let layout::Op::HerdrWorkspaceClosing {
+        workspace,
+        scope,
+        cancel,
+    } = &ask.op
+    {
+        mark_phone_herdr_close(cx, workspace, scope.as_deref(), *cancel);
+        return Some(layout::Answer::Done);
+    }
     for window in MainWindow::all(cx) {
         let made = window.update(cx, |this, window, cx| this.phone_layout(ask, window, cx));
         if let Ok(Some(answer)) = made {
@@ -196,6 +205,41 @@ fn change_layout(cx: &mut App, ask: &layout::Ask) -> Option<layout::Answer> {
         }
     }
     Some(layout::Answer::Failed(layout::Failure::Gone))
+}
+
+/// Records or clears a phone-initiated Herdr 1 workspace close or worktree
+/// removal on the global tab store so its disappearance tears down Herdr 2
+/// tabs instead of promoting them.
+fn mark_phone_herdr_close(cx: &mut App, workspace: &str, scope: Option<&str>, cancel: bool) {
+    let mut targets = Vec::new();
+    if let Some(path) = scope
+        .and_then(|saved| saved.strip_prefix("local:"))
+        .filter(|path| !path.is_empty())
+    {
+        targets.push(crate::browser::Scope::local(Path::new(path)));
+    } else {
+        for window in MainWindow::all(cx) {
+            if let Ok(found) = window.read_with(cx, |this, _| this.herdr_scopes_with(workspace)) {
+                for found in found {
+                    if !targets.contains(&found) {
+                        targets.push(found);
+                    }
+                }
+            }
+        }
+    }
+    if targets.is_empty() {
+        return;
+    }
+    crate::browser::Store::update(cx, |store| {
+        for target in &targets {
+            if cancel {
+                store.unmark_closing_herdr_workspace(target, workspace);
+            } else {
+                store.mark_closing_herdr_workspaces(target, &[workspace.to_owned()]);
+            }
+        }
+    });
 }
 
 /// Works out one answer and hands it to the daemon. Blocking.

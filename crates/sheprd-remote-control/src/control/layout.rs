@@ -36,6 +36,14 @@ impl Ask {
             Op::CloseWorkspace { workspace } | Op::RemoveWorktree { workspace, .. } => {
                 names_workspace(workspace)
             }
+            Op::HerdrWorkspaceClosing {
+                workspace, scope, ..
+            } => {
+                names_workspace(workspace)
+                    && scope
+                        .as_ref()
+                        .is_none_or(|scope| !scope.is_empty() && scope.len() <= MAX_NAME)
+            }
             Op::RenameWorkspace { workspace, name } => {
                 names_workspace(workspace) && !name.trim().is_empty() && name.len() <= MAX_NAME
             }
@@ -76,6 +84,16 @@ pub enum Op {
         workspace: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         discard: bool,
+    },
+    /// Records (or clears, when `cancel` is set after Herdr refused) that a
+    /// phone explicitly closed or deleted a Herdr 1 workspace, so Sheprd tears
+    /// down its Herdr 2 tabs instead of promoting them when it disappears.
+    HerdrWorkspaceClosing {
+        workspace: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cancel: bool,
     },
 }
 

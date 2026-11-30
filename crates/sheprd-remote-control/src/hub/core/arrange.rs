@@ -145,7 +145,8 @@ impl Source {
                 | Op::SplitRight
                 | Op::RenameWorkspace { .. }
                 | Op::CloseWorkspace { .. }
-                | Op::RemoveWorktree { .. } => {
+                | Op::RemoveWorktree { .. }
+                | Op::HerdrWorkspaceClosing { .. } => {
                     return Err(super::Error::Unsupported.into());
                 }
             }
@@ -274,7 +275,8 @@ impl Source {
             | Op::SplitRight
             | Op::RenameWorkspace { .. }
             | Op::CloseWorkspace { .. }
-            | Op::RemoveWorktree { .. } => {
+            | Op::RemoveWorktree { .. }
+            | Op::HerdrWorkspaceClosing { .. } => {
                 return Err(super::Error::Unsupported.into());
             }
         };

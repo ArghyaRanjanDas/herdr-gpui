@@ -154,5 +154,48 @@ fn remote_bytes(mut output: Vec<u8>) -> Option<Vec<u8>> {
     })
 }
 
+/// Whether `checkout` on `target`'s host is confirmed absent (removed by
+/// `herdr worktree remove`). Returns `false` if the checkout still exists or
+/// if the host cannot be reached to confirm removal, failing safe toward
+/// keeping surviving Herdr 2 terminals alive. Blocking: call off the UI thread.
+pub(crate) fn checkout_removed(target: &ConnectTarget, checkout: &str) -> bool {
+    if checkout.is_empty() || checkout.contains('\0') {
+        return false;
+    }
+    match target {
+        ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => {
+            matches!(
+                std::fs::metadata(checkout),
+                Err(error) if error.kind() == io::ErrorKind::NotFound
+            )
+        }
+        _ => {
+            let body = format!(
+                "if [ ! -e {} ]; then printf 'absent\\n'; fi\n", // i18n: data
+                shell_quote(checkout)
+            );
+            let mut output = Vec::new();
+            let cancelled = AtomicBool::new(false);
+            sheprd_remote::teleport::Host::new(target)
+                .ok()
+                .and_then(|host| {
+                    host.stream(
+                        &body,
+                        io::empty(),
+                        &mut output,
+                        ScriptLimits {
+                            output: 32,
+                            idle: Duration::from_secs(10),
+                        },
+                        &cancelled,
+                    )
+                    .ok()
+                })
+                .is_some()
+                && output == b"absent\n"
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

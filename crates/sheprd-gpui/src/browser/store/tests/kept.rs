@@ -321,30 +321,49 @@ fn promoting_a_herdr_workspace_moves_tabs_without_ending_terminals() {
     // Explicit close marks round-trip and clear on unmark or forget.
     let now = std::time::Instant::now();
     store.mark_closing_herdr_workspaces(&scope, &["w_close".into(), "w_keep".into()]);
-    assert!(store.is_closing_herdr_workspace(&scope, "boot-1", "w_close", now));
-    assert!(store.is_closing_herdr_workspace(&scope, "boot-1", "w_keep", now));
+    assert!(store.is_explicitly_closing_herdr_workspace(&scope, "w_close", now));
+    assert!(store.is_explicitly_closing_herdr_workspace(&scope, "w_keep", now));
     store.unmark_closing_herdr_workspace(&scope, "w_keep");
-    assert!(!store.is_closing_herdr_workspace(&scope, "boot-1", "w_keep", now));
+    assert!(!store.is_explicitly_closing_herdr_workspace(&scope, "w_keep", now));
     store.forget_workspaces(&scope, &["w_close".into()]);
-    assert!(!store.is_closing_herdr_workspace(&scope, "boot-1", "w_close", now));
+    assert!(!store.is_explicitly_closing_herdr_workspace(&scope, "w_close", now));
 
-    // Archive-script marks survive past any TTL while the archive tab stays
-    // open on the same boot, clear when that tab closes while the workspace
+    // Archive-script marks track their checkout path on the same boot, clear
+    // when explicitly closed from the UI or when closed while the workspace
     // stays open, and clear on boot change.
-    store.mark_archiving_herdr_workspace(&scope, "boot-1", "w_arch", "w_arch:t_arch");
-    let long_after = now + std::time::Duration::from_secs(3600);
-    assert!(store.is_closing_herdr_workspace(&scope, "boot-1", "w_arch", long_after));
-    assert!(!store.is_closing_herdr_workspace(&scope, "boot-2", "w_arch", long_after));
+    store.mark_archiving_herdr_workspace(&scope, "boot-1", "w_arch", "w_arch:t_arch", "/work/arch");
+    assert_eq!(
+        store.archiving_herdr_checkout(&scope, "boot-1", "w_arch"),
+        Some("/work/arch")
+    );
+    assert_eq!(
+        store.archiving_herdr_checkout(&scope, "boot-2", "w_arch"),
+        None
+    );
     // Before the archive tab appears in a snapshot, reconciliation keeps the mark.
     let prev_empty = std::collections::HashSet::new();
     let cur_ws = std::collections::HashSet::from(["w_arch"]);
     let cur_tabs = std::collections::HashSet::from(["w_arch:t1"]);
     store.reconcile_archiving_herdr(&scope, "boot-1", &prev_empty, &cur_ws, &cur_tabs);
-    assert!(store.is_closing_herdr_workspace(&scope, "boot-1", "w_arch", long_after));
+    assert_eq!(
+        store.archiving_herdr_checkout(&scope, "boot-1", "w_arch"),
+        Some("/work/arch")
+    );
     // Once seen open and later closed while the workspace remains open, it clears.
     let prev_seen = std::collections::HashSet::from(["w_arch:t_arch"]);
     store.reconcile_archiving_herdr(&scope, "boot-1", &prev_seen, &cur_ws, &cur_tabs);
-    assert!(!store.is_closing_herdr_workspace(&scope, "boot-1", "w_arch", long_after));
+    assert_eq!(
+        store.archiving_herdr_checkout(&scope, "boot-1", "w_arch"),
+        None
+    );
+
+    // Explicit UI close of the archive tab clears the mark immediately.
+    store.mark_archiving_herdr_workspace(&scope, "boot-1", "w_arch", "w_arch:t_arch", "/work/arch");
+    store.unmark_archiving_herdr_tab(&scope, "boot-1", "w_arch", "w_arch:t_arch");
+    assert_eq!(
+        store.archiving_herdr_checkout(&scope, "boot-1", "w_arch"),
+        None
+    );
 }
 
 #[test]

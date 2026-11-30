@@ -228,6 +228,9 @@ fn explicitly_closed_herdr_1_workspace_still_ends_its_herdr_2_tabs(cx: &mut gpui
 fn archive_script_removal_tears_down_herdr_2_tabs_instead_of_promoting(
     cx: &mut gpui::TestAppContext,
 ) {
+    let dir = tempfile::tempdir().unwrap();
+    let removed_checkout = dir.path().join("removed-worktree");
+    let checkout_str = removed_checkout.to_string_lossy().into_owned();
     let (view, cx) = window(cx);
     let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
     let core_tab = cx.update(|_, cx| {
@@ -246,12 +249,19 @@ fn archive_script_removal_tears_down_herdr_2_tabs_instead_of_promoting(
             view.live.snapshot = Some(Arc::new(next));
             view.poll_browser(window, cx);
             Store::update(cx, |store| {
-                store.mark_archiving_herdr_workspace(&tab_scope, "boot-1", "w2", "t2")
+                store.mark_archiving_herdr_workspace(
+                    &tab_scope,
+                    "boot-1",
+                    "w2",
+                    "t2",
+                    &checkout_str,
+                )
             });
         });
     });
 
-    // Archive script succeeds and runs `herdr worktree remove`, dropping w2.
+    // Archive script succeeds and `herdr worktree remove` deletes the checkout
+    // before dropping w2.
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let mut next = snapshot(2);
@@ -261,6 +271,7 @@ fn archive_script_removal_tears_down_herdr_2_tabs_instead_of_promoting(
             view.poll_browser(window, cx);
         });
     });
+    cx.run_until_parked();
 
     cx.update(|_, cx| {
         Store::update(cx, |store| {
@@ -270,6 +281,88 @@ fn archive_script_removal_tears_down_herdr_2_tabs_instead_of_promoting(
             assert_eq!(ending.len(), 1);
             assert_eq!(ending[0].1.as_str(), "t_arch");
         });
+    });
+}
+
+#[gpui::test]
+fn failed_archive_script_exit_of_last_herdr_1_tab_promotes_and_keeps_herdr_2_tabs(
+    cx: &mut gpui::TestAppContext,
+) {
+    // Checkout stays on disk because the archive script failed or was cancelled.
+    let checkout = tempfile::tempdir().unwrap();
+    let checkout_str = checkout.path().to_string_lossy().into_owned();
+    let (view, cx) = window(cx);
+    let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
+    let core_tab = cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store
+                .open(
+                    tab_scope.clone(),
+                    "w2",
+                    Some(core_terminal("t_survive")),
+                    None,
+                )
+                .unwrap()
+        })
+    });
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(3);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w2".into());
+            next.focused_tab_id = Some("t2".into());
+            let w2 = next
+                .workspaces
+                .iter_mut()
+                .find(|w| w.workspace_id == "w2")
+                .unwrap();
+            w2.label = "failed-archive".into();
+            w2.custom_label = true;
+            w2.new_workspace_cwd = checkout_str.clone();
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+            Store::update(cx, |store| {
+                store.mark_archiving_herdr_workspace(
+                    &tab_scope,
+                    "boot-1",
+                    "w2",
+                    "t2",
+                    &checkout_str,
+                )
+            });
+        });
+    });
+
+    // User exits the failed archive shell, closing the last Herdr 1 tab and
+    // dropping w2 while the checkout still exists on disk.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(2);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w0".into());
+            next.focused_tab_id = Some("t0".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    view.read_with(cx, |view, cx| {
+        let kept_id = view.kept_in_front().unwrap().to_owned();
+        let store = cx.global::<Store>();
+        let saved = store.kept_workspace(&tab_scope, &kept_id).unwrap();
+        assert_eq!(saved.label, "failed-archive");
+        assert_eq!(saved.cwd, checkout_str);
+        assert_eq!(store.get(core_tab).unwrap().workspace_id, kept_id);
+        assert!(
+            !store.has_ending(),
+            "closing a failed archive tab must never terminate surviving Herdr 2 terminals"
+        );
+        assert_eq!(
+            store.archiving_herdr_checkout(&tab_scope, "boot-1", "w2"),
+            None
+        );
     });
 }
 

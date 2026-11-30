@@ -22,6 +22,9 @@ use std::{io::Read as _, path::Path as FsPath, sync::atomic::AtomicBool, time::D
 const SCRIPTS: &str = ".herdr/worktree.toml";
 /// Larger script files are not read, as Sheprd refuses them.
 const MAX_SCRIPTS: u64 = 64 * 1024;
+/// How long a phone waits for a running desktop Sheprd to record (or clear)
+/// a Herdr 1 workspace close mark before proceeding directly to Herdr 1.
+const HERDR_CLOSE_NOTIFY_WAIT: Duration = Duration::from_secs(2);
 
 /// What a phone does to a workspace.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -191,7 +194,8 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
                 "this workspace has no checkout to delete",
             ));
         }
-        let archive = tokio::task::spawn_blocking(move || needs_archive_for(&target, &cwd))
+        let check_target = target.clone();
+        let archive = tokio::task::spawn_blocking(move || needs_archive_for(&check_target, &cwd))
             .await
             .unwrap_or(true);
         if archive {
@@ -208,7 +212,49 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
         crate::native::changes::arrange(state, keeper, action.op(workspace)).await?;
         return Ok(Json(json!({})));
     }
+    let (_, raw_workspace) = crate::hub::split_workspace_id(&workspace);
+    let raw_workspace = raw_workspace.to_owned();
+    let scope = target
+        .socket_path()
+        .ok()
+        .map(|path| format!("local:{}", path.display()));
+    let notified = notify_desktop_herdr_close(state, &raw_workspace, scope.as_deref(), false).await;
     let (method, params) = herdr_call(action, &workspace);
-    state.hub.call(method, params).await?;
+    let result = state.hub.call(method, params).await;
+    if result.is_err() && notified {
+        let _ = notify_desktop_herdr_close(state, &raw_workspace, scope.as_deref(), true).await;
+    }
+    result?;
     Ok(Json(json!({})))
+}
+
+/// Tells a running desktop Sheprd that the phone is explicitly closing or
+/// deleting Herdr 1 `workspace` (or clears that mark when `cancel` is true
+/// after Herdr refused), so desktop tears down its Herdr 2 tabs instead of
+/// promoting them when the workspace disappears.
+async fn notify_desktop_herdr_close(
+    state: &Shared,
+    workspace: &str,
+    scope: Option<&str>,
+    cancel: bool,
+) -> bool {
+    let op = Op::HerdrWorkspaceClosing {
+        workspace: workspace.to_owned(),
+        scope: scope.map(str::to_owned),
+        cancel,
+    };
+    let Ok(mut pending) = state
+        .changes
+        .ask_layout(0, String::new(), op, std::time::Instant::now())
+    else {
+        return false;
+    };
+    match tokio::time::timeout(HERDR_CLOSE_NOTIFY_WAIT, pending.answer()).await {
+        Ok(Some(crate::control::layout::Answer::Done)) => true,
+        Ok(Some(other)) => {
+            tracing::debug!(?other, "Sheprd did not acknowledge a Herdr 1 close mark");
+            false
+        }
+        Ok(None) | Err(_) => !pending.withdraw_layout(),
+    }
 }

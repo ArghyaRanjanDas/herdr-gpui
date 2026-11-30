@@ -2,7 +2,7 @@
 
 use crate::control::{
     changes::AskId,
-    layout::{Ask, Failure, MAX_TERMINAL, Op},
+    layout::{Ask, Failure, MAX_NAME, MAX_TERMINAL, Op},
 };
 
 fn ask(op: Op) -> Ask {
@@ -81,4 +81,55 @@ fn a_deletion_refusal_reads_as_itself_and_an_unknown_one_as_refused() {
     assert_eq!(gone, Failure::NotWorktree);
     let newer: Failure = serde_json::from_value(serde_json::json!("from_the_future")).unwrap();
     assert_eq!(newer, Failure::Refused);
+}
+
+#[test]
+fn herdr_workspace_closing_validates_bounds_and_serializes_cleanly() {
+    let op = Op::HerdrWorkspaceClosing {
+        workspace: "w2".into(),
+        scope: Some("local:/tmp/herdr-client.sock".into()),
+        cancel: false,
+    };
+    assert!(ask(op.clone()).valid());
+    assert_eq!(
+        serde_json::to_value(&op).unwrap(),
+        serde_json::json!({
+            "herdr_workspace_closing": {
+                "workspace": "w2",
+                "scope": "local:/tmp/herdr-client.sock"
+            }
+        })
+    );
+    assert!(
+        ask(Op::HerdrWorkspaceClosing {
+            workspace: "w2".into(),
+            scope: None,
+            cancel: true,
+        })
+        .valid()
+    );
+    assert!(
+        !ask(Op::HerdrWorkspaceClosing {
+            workspace: String::new(),
+            scope: None,
+            cancel: false,
+        })
+        .valid()
+    );
+    assert!(
+        !ask(Op::HerdrWorkspaceClosing {
+            workspace: "w2".into(),
+            scope: Some(String::new()),
+            cancel: false,
+        })
+        .valid()
+    );
+    assert!(
+        !ask(Op::HerdrWorkspaceClosing {
+            workspace: "w2".into(),
+            scope: Some("s".repeat(MAX_NAME + 1)),
+            cancel: false,
+        })
+        .valid()
+    );
 }

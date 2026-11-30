@@ -28,11 +28,29 @@ pub(crate) enum WorkspacePromotion {
     PreservedAtLimit,
 }
 
+/// Active Herdr 1 archive-script tab that will run `herdr worktree remove`
+/// when its script succeeds.
+pub(super) struct ArchivingHerdr {
+    scope: Scope,
+    boot: String,
+    workspace: String,
+    tab: String,
+    checkout: String,
+}
+
+impl ArchivingHerdr {
+    pub(super) fn matches_any(&self, scope: &Scope, workspaces: &[String]) -> bool {
+        &self.scope == scope && workspaces.contains(&self.workspace)
+    }
+}
+
 /// The most workspaces the app keeps, across every host.
 pub(crate) const MAX_WORKSPACES: usize = 64;
 /// How long an explicit Herdr 1 workspace close or a promotion stays remembered
 /// in memory so other windows reconcile the same snapshot consistently.
-const HERDR_TRANSITION_TTL: Duration = Duration::from_secs(60);
+/// Exceeds remote-control's worktree-removal wait (70s) so slow phone removals
+/// still tear down cleanly.
+const HERDR_TRANSITION_TTL: Duration = Duration::from_secs(120);
 /// Cap on in-memory Herdr 1 close/promotion markers.
 const MAX_TRANSITION_MARKS: usize = 256;
 /// How the app's workspace IDs start, apart from Herdr 1's and the one a
@@ -278,29 +296,62 @@ impl Store {
 
     /// Records an active Herdr 1 archive-script tab that will run
     /// `herdr worktree remove` when the script succeeds. Unlike `closing_herdr`,
-    /// this has no TTL so long-running archive scripts still tear down cleanly.
+    /// this has no TTL so long-running archive scripts still tear down cleanly;
+    /// `checkout` is verified absent before tearing down surviving Herdr 2 tabs.
     pub(crate) fn mark_archiving_herdr_workspace(
         &mut self,
         scope: &Scope,
         boot: &str,
         workspace: &str,
         tab: &str,
+        checkout: &str,
     ) {
         if boot.is_empty() || workspace.is_empty() || tab.is_empty() {
             return;
         }
         self.archiving_herdr
-            .retain(|(saved, _, id, _)| saved != scope || id != workspace);
-        self.archiving_herdr.push((
-            scope.clone(),
-            boot.to_owned(),
-            workspace.to_owned(),
-            tab.to_owned(),
-        ));
+            .retain(|entry| &entry.scope != scope || entry.workspace != workspace);
+        self.archiving_herdr.push(ArchivingHerdr {
+            scope: scope.clone(),
+            boot: boot.to_owned(),
+            workspace: workspace.to_owned(),
+            tab: tab.to_owned(),
+            checkout: checkout.to_owned(),
+        });
         if self.archiving_herdr.len() > MAX_TRANSITION_MARKS {
             let excess = self.archiving_herdr.len() - MAX_TRANSITION_MARKS;
             self.archiving_herdr.drain(..excess);
         }
+    }
+
+    /// Clears an archive-script mark when its tab is explicitly closed from
+    /// the UI (e.g. closing a failed or cancelled archive tab).
+    pub(crate) fn unmark_archiving_herdr_tab(
+        &mut self,
+        scope: &Scope,
+        boot: &str,
+        workspace: &str,
+        tab: &str,
+    ) {
+        self.archiving_herdr.retain(|entry| {
+            &entry.scope != scope
+                || entry.boot != boot
+                || entry.workspace != workspace
+                || entry.tab != tab
+        });
+    }
+
+    /// Clears any archive-script mark for `(scope, boot, workspace)` once the
+    /// workspace has settled.
+    pub(crate) fn unmark_archiving_herdr_workspace(
+        &mut self,
+        scope: &Scope,
+        boot: &str,
+        workspace: &str,
+    ) {
+        self.archiving_herdr.retain(|entry| {
+            &entry.scope != scope || entry.boot != boot || entry.workspace != workspace
+        });
     }
 
     /// Whether `scope` has any active Herdr 1 archive-script marks, so ticks
@@ -308,7 +359,23 @@ impl Store {
     pub(crate) fn has_archiving_herdr(&self, scope: &Scope) -> bool {
         self.archiving_herdr
             .iter()
-            .any(|(saved, _, _, _)| saved == scope)
+            .any(|entry| &entry.scope == scope)
+    }
+
+    /// The checkout path of an active Herdr 1 archive-script removal for
+    /// `(scope, boot, workspace)`, if one is tracked.
+    pub(crate) fn archiving_herdr_checkout(
+        &self,
+        scope: &Scope,
+        boot: &str,
+        workspace: &str,
+    ) -> Option<&str> {
+        self.archiving_herdr
+            .iter()
+            .find(|entry| {
+                &entry.scope == scope && entry.boot == boot && entry.workspace == workspace
+            })
+            .map(|entry| entry.checkout.as_str())
     }
 
     /// Reconciles active Herdr 1 archive-script marks on `scope` against the
@@ -323,22 +390,21 @@ impl Store {
         current_workspaces: &HashSet<&str>,
         current_tabs: &HashSet<&str>,
     ) {
-        self.archiving_herdr
-            .retain(|(saved, entry_boot, workspace, tab)| {
-                if saved != scope {
-                    return true;
-                }
-                if entry_boot != boot {
-                    return false;
-                }
-                if current_workspaces.contains(workspace.as_str())
-                    && previous_tabs.contains(tab.as_str())
-                    && !current_tabs.contains(tab.as_str())
-                {
-                    return false;
-                }
-                true
-            });
+        self.archiving_herdr.retain(|entry| {
+            if &entry.scope != scope {
+                return true;
+            }
+            if entry.boot != boot {
+                return false;
+            }
+            if current_workspaces.contains(entry.workspace.as_str())
+                && previous_tabs.contains(entry.tab.as_str())
+                && !current_tabs.contains(entry.tab.as_str())
+            {
+                return false;
+            }
+            true
+        });
     }
 
     /// Clears a pending explicit-close mark when a worktree removal is refused.
@@ -347,12 +413,11 @@ impl Store {
             .retain(|(saved, id, _)| saved != scope || id != workspace);
     }
 
-    /// Whether `workspace` on `(scope, boot)` was explicitly closed, removed,
-    /// or has an active archive-script removal in flight.
-    pub(crate) fn is_closing_herdr_workspace(
+    /// Whether `workspace` on `scope` was explicitly closed or removed by the
+    /// desktop app or a paired phone.
+    pub(crate) fn is_explicitly_closing_herdr_workspace(
         &self,
         scope: &Scope,
-        boot: &str,
         workspace: &str,
         now: Instant,
     ) -> bool {
@@ -360,12 +425,7 @@ impl Store {
             saved == scope
                 && id == workspace
                 && now.saturating_duration_since(*at) < HERDR_TRANSITION_TTL
-        }) || self
-            .archiving_herdr
-            .iter()
-            .any(|(saved, entry_boot, id, _)| {
-                saved == scope && entry_boot == boot && id == workspace
-            })
+        })
     }
 
     /// The workspace ID that Herdr 1 `old_workspace` on `scope` was recently

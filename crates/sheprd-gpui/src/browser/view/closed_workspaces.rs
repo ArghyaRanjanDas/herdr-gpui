@@ -14,7 +14,7 @@ use crate::{
     window::Flash,
 };
 use gpui::{App, Context};
-use sheprd_client::protocol::ClientShellSnapshot;
+use sheprd_client::{ConnectTarget, protocol::ClientShellSnapshot};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
 
 /// The last snapshot and Herdr 1 session observed for an endpoint.
@@ -28,6 +28,7 @@ pub(super) struct SeenEndpoint {
 struct DisappearedEndpoint {
     scope: Scope,
     boot: String,
+    target: ConnectTarget,
     is_selected: bool,
     seen_front: Option<String>,
     seen_snapshot: Arc<ClientShellSnapshot>,
@@ -36,7 +37,46 @@ struct DisappearedEndpoint {
     retain_projects: bool,
 }
 
+struct ArchivedHerdrCheck {
+    scope: Scope,
+    boot: String,
+    target: ConnectTarget,
+    workspace: sheprd_session::Workspace,
+    cwd: String,
+    label: String,
+    custom: bool,
+    seen_front: Option<String>,
+    fallback_herdr: Option<String>,
+    retain_projects: bool,
+    checkout: String,
+}
+
 impl SheprdWindow {
+    /// Every endpoint scope in this window whose latest Herdr 1 snapshot lists
+    /// `workspace`, used as a fallback when a phone close has no local socket
+    /// scope (e.g. a WSL session).
+    pub(crate) fn herdr_scopes_with(&self, workspace: &str) -> Vec<Scope> {
+        self.endpoints
+            .iter()
+            .enumerate()
+            .filter_map(|(index, endpoint)| {
+                let live = if index == self.selected_endpoint {
+                    &self.live
+                } else {
+                    &endpoint.live
+                };
+                live.snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| {
+                        snapshot
+                            .workspaces
+                            .iter()
+                            .any(|row| row.workspace_id == workspace)
+                    })
+                    .then(|| scope(endpoint))
+            })
+            .collect()
+    }
     pub(super) fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
         let mut disappeared_endpoints = Vec::new();
         let mut archiving_reconciles = Vec::new();
@@ -121,6 +161,7 @@ impl SheprdWindow {
                 disappeared_endpoints.push(DisappearedEndpoint {
                     scope,
                     boot: snapshot.boot_id.clone(),
+                    target: endpoint.connection.target.clone(),
                     is_selected,
                     seen_front,
                     seen_snapshot,
@@ -207,39 +248,66 @@ impl SheprdWindow {
                 }
                 continue;
             }
-            let should_promote = store(cx).is_some_and(|store| {
-                !store.is_closing_herdr_workspace(&scope, &boot, id, now)
-                    && store.has_driven_core_tabs(&scope, id)
-            });
-            if should_promote {
-                let cwd = self.seen_workspace_cwd(&batch.seen_snapshot, &scope, &workspace, cx);
-                let (label, custom) = promoted_label(&workspace, &cwd);
-                let outcome = Store::update(cx, |store| {
-                    store.promote_or_rescue_workspace(
-                        &scope,
-                        id,
-                        &label,
-                        &cwd,
-                        custom,
-                        batch.fallback_herdr.as_deref(),
-                    )
+            let has_core_tabs =
+                store(cx).is_some_and(|store| store.has_driven_core_tabs(&scope, id));
+            if has_core_tabs {
+                let explicitly_closing = store(cx).is_some_and(|store| {
+                    store.is_explicitly_closing_herdr_workspace(&scope, id, now)
                 });
-                match outcome {
-                    Some(WorkspacePromotion::Promoted(kept_id)) => {
-                        promoted.push((id.clone(), kept_id));
+                if !explicitly_closing {
+                    let archive_checkout = store(cx).and_then(|store| {
+                        store
+                            .archiving_herdr_checkout(&scope, &boot, id)
+                            .map(str::to_owned)
+                    });
+                    let cwd = self.seen_workspace_cwd(&batch.seen_snapshot, &scope, &workspace, cx);
+                    let (label, custom) = promoted_label(&workspace, &cwd);
+                    if let Some(checkout) = archive_checkout {
+                        self.verify_archived_herdr_workspace(
+                            ArchivedHerdrCheck {
+                                scope: scope.clone(),
+                                boot: boot.clone(),
+                                target: batch.target.clone(),
+                                workspace,
+                                cwd,
+                                label,
+                                custom,
+                                seen_front: batch.seen_front.clone(),
+                                fallback_herdr: batch.fallback_herdr.clone(),
+                                retain_projects: batch.retain_projects,
+                                checkout,
+                            },
+                            cx,
+                        );
                         continue;
                     }
-                    Some(WorkspacePromotion::Rescued { target, kept }) => {
-                        promotion_full = true;
-                        rescued.push((id.clone(), target, kept));
-                        continue;
+                    let outcome = Store::update(cx, |store| {
+                        store.promote_or_rescue_workspace(
+                            &scope,
+                            id,
+                            &label,
+                            &cwd,
+                            custom,
+                            batch.fallback_herdr.as_deref(),
+                        )
+                    });
+                    match outcome {
+                        Some(WorkspacePromotion::Promoted(kept_id)) => {
+                            promoted.push((id.clone(), kept_id));
+                            continue;
+                        }
+                        Some(WorkspacePromotion::Rescued { target, kept }) => {
+                            promotion_full = true;
+                            rescued.push((id.clone(), target, kept));
+                            continue;
+                        }
+                        Some(WorkspacePromotion::PreservedAtLimit) => {
+                            promotion_full = true;
+                            changed = true;
+                            continue;
+                        }
+                        None => {}
                     }
-                    Some(WorkspacePromotion::PreservedAtLimit) => {
-                        promotion_full = true;
-                        changed = true;
-                        continue;
-                    }
-                    None => {}
                 }
             }
             closed.push(workspace);
@@ -259,28 +327,171 @@ impl SheprdWindow {
         if closed.is_empty() {
             return (changed, promotion_full);
         }
+        changed |=
+            self.teardown_closed_workspaces(&scope, &boot, batch.retain_projects, &closed, cx);
+        (changed, promotion_full)
+    }
+
+    /// Verifies off the UI thread whether an archive-script removal actually
+    /// removed its checkout before tearing down surviving Herdr 2 tabs. A
+    /// failed or cancelled archive leaves its checkout on disk, so exiting its
+    /// last Herdr 1 shell promotes the workspace instead of killing terminals.
+    fn verify_archived_herdr_workspace(
+        &mut self,
+        check: ArchivedHerdrCheck,
+        cx: &mut Context<Self>,
+    ) {
+        let target = check.target.clone();
+        let checkout = check.checkout.clone();
+        let removed = cx
+            .background_executor()
+            .spawn(async move { crate::worktree_scripts::checkout_removed(&target, &checkout) });
+        cx.spawn(async move |this, cx| {
+            let removed = removed.await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_archived_herdr_workspace(check, removed, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_archived_herdr_workspace(
+        &mut self,
+        check: ArchivedHerdrCheck,
+        removed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        let id = check.workspace.id.clone();
+        Store::update(cx, |store| {
+            store.unmark_archiving_herdr_workspace(&check.scope, &check.boot, &id);
+        });
+        let is_selected = self
+            .endpoints
+            .get(self.selected_endpoint)
+            .is_some_and(|endpoint| scope(endpoint) == check.scope);
+        let already = store(cx)
+            .and_then(|store| store.promoted_workspace(&check.scope, &id, now))
+            .map(|(target, is_new_kept)| (target.to_owned(), is_new_kept));
+        if let Some((target, is_new_kept)) = already {
+            let (promoted, rescued) = if is_new_kept {
+                (vec![(id, target)], Vec::new())
+            } else {
+                let kept = store(cx)
+                    .is_some_and(|store| store.kept_workspace(&check.scope, &target).is_some());
+                (Vec::new(), vec![(id, target, kept)])
+            };
+            self.migrate_promoted_workspaces(
+                &check.scope,
+                is_selected,
+                check.seen_front.as_deref(),
+                &promoted,
+                &rescued,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        if !removed && store(cx).is_some_and(|store| store.has_driven_core_tabs(&check.scope, &id))
+        {
+            let outcome = Store::update(cx, |store| {
+                store.promote_or_rescue_workspace(
+                    &check.scope,
+                    &id,
+                    &check.label,
+                    &check.cwd,
+                    check.custom,
+                    check.fallback_herdr.as_deref(),
+                )
+            });
+            match outcome {
+                Some(WorkspacePromotion::Promoted(kept_id)) => {
+                    self.migrate_promoted_workspaces(
+                        &check.scope,
+                        is_selected,
+                        check.seen_front.as_deref(),
+                        &[(id, kept_id)],
+                        &[],
+                        cx,
+                    );
+                    cx.notify();
+                    return;
+                }
+                Some(WorkspacePromotion::Rescued { target, kept }) => {
+                    self.migrate_promoted_workspaces(
+                        &check.scope,
+                        is_selected,
+                        check.seen_front.as_deref(),
+                        &[],
+                        &[(id, target, kept)],
+                        cx,
+                    );
+                    self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
+                    cx.notify();
+                    return;
+                }
+                Some(WorkspacePromotion::PreservedAtLimit) => {
+                    self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
+                    cx.notify();
+                    return;
+                }
+                None => {}
+            }
+        }
+        if removed {
+            Store::update(cx, |store| {
+                store.mark_closing_herdr_workspaces(&check.scope, std::slice::from_ref(&id));
+            });
+        }
+        if self.teardown_closed_workspaces(
+            &check.scope,
+            &check.boot,
+            check.retain_projects,
+            std::slice::from_ref(&check.workspace),
+            cx,
+        ) {
+            cx.notify();
+        }
+    }
+
+    fn teardown_closed_workspaces(
+        &mut self,
+        scope: &Scope,
+        boot: &str,
+        retain_projects: bool,
+        closed: &[sheprd_session::Workspace],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut changed = false;
         let closed_ids: Vec<String> = closed
             .iter()
             .map(|workspace| workspace.id.clone())
             .collect();
         self.browser
             .layouts
-            .retain(|(saved, workspace), _| saved != &scope || !closed_ids.contains(workspace));
-        self.browser.hidden.forget_workspaces(&scope, &closed_ids);
-        Layouts::forget_workspaces(cx, &scope, &closed_ids);
-        if batch.retain_projects && closed.iter().any(|workspace| !workspace.tabs.is_empty()) {
+            .retain(|(saved, workspace), _| saved != scope || !closed_ids.contains(workspace));
+        self.browser.hidden.forget_workspaces(scope, &closed_ids);
+        Layouts::forget_workspaces(cx, scope, &closed_ids);
+        if store(cx).is_some_and(|store| store.has_archiving_herdr(scope)) {
+            Store::update(cx, |store| {
+                for id in &closed_ids {
+                    store.unmark_archiving_herdr_workspace(scope, boot, id);
+                }
+            });
+        }
+        if retain_projects && closed.iter().any(|workspace| !workspace.tabs.is_empty()) {
             Store::update(cx, |store| {
                 for workspace in closed.iter().filter(|workspace| !workspace.tabs.is_empty()) {
-                    store.remember_closed_project(&scope, &boot, workspace);
+                    store.remember_closed_project(scope, boot, workspace);
                 }
             });
             changed = true;
         }
-        if store(cx).is_some_and(|store| store.has_workspaces(&scope, &closed_ids)) {
-            Store::update(cx, |store| store.forget_workspaces(&scope, &closed_ids));
+        if store(cx).is_some_and(|store| store.has_workspaces(scope, &closed_ids)) {
+            Store::update(cx, |store| store.forget_workspaces(scope, &closed_ids));
             changed = true;
         }
-        (changed, promotion_full)
+        changed
     }
 
     fn migrate_promoted_workspaces(

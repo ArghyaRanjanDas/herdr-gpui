@@ -237,3 +237,77 @@ fn taking_stops_once_the_queue_is_full(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(FULL_WAITS.load(Ordering::SeqCst), waits);
 }
+
+#[gpui::test]
+fn phone_herdr_workspace_closing_marks_and_cancels_in_store(cx: &mut TestAppContext) {
+    LAYOUT_ANSWERS.lock().unwrap().clear();
+    cx.update(|cx| {
+        cx.set_global(crate::browser::Store::default());
+        Supervisor::fixture(cx, on(), daemon_with_a_layout_change);
+    });
+    cx.update(Supervisor::tick);
+    cx.run_until_parked();
+    let scope = crate::browser::Scope::local(Path::new("/tmp/herdr-client.sock"));
+    let mark = layout::Ask {
+        id: AskId(21),
+        tab: 0,
+        terminal: String::new(),
+        op: layout::Op::HerdrWorkspaceClosing {
+            workspace: "w2".into(),
+            scope: Some(scope.as_str().to_owned()),
+            cancel: false,
+        },
+    };
+    cx.update(|cx| {
+        Supervisor::take_asks(
+            cx,
+            Ok(Response::ChangeAsks {
+                asks: Vec::new(),
+                layout: vec![mark],
+            }),
+        )
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            cx.global::<crate::browser::Store>()
+                .is_explicitly_closing_herdr_workspace(&scope, "w2", Instant::now())
+        );
+    });
+
+    let cancel = layout::Ask {
+        id: AskId(22),
+        tab: 0,
+        terminal: String::new(),
+        op: layout::Op::HerdrWorkspaceClosing {
+            workspace: "w2".into(),
+            scope: Some(scope.as_str().to_owned()),
+            cancel: true,
+        },
+    };
+    cx.update(|cx| {
+        Supervisor::take_asks(
+            cx,
+            Ok(Response::ChangeAsks {
+                asks: Vec::new(),
+                layout: vec![cancel],
+            }),
+        )
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            !cx.global::<crate::browser::Store>()
+                .is_explicitly_closing_herdr_workspace(&scope, "w2", Instant::now())
+        );
+    });
+    let mut answers = LAYOUT_ANSWERS.lock().unwrap().clone();
+    answers.sort_by_key(|(id, _)| id.0);
+    assert_eq!(
+        answers,
+        [
+            (AskId(21), layout::Answer::Done),
+            (AskId(22), layout::Answer::Done)
+        ]
+    );
+}
