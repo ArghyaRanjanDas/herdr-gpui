@@ -300,3 +300,85 @@ async fn shutdown_does_not_stall_when_external_reader_holds_snapshot() {
         );
     }
 }
+
+#[test]
+fn writer_connection_uses_wal_full_durability_and_manual_checkpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pragmas.sqlite");
+    let connection = crate::store::open_writer_connection(&path).unwrap();
+
+    let journal_mode: String = connection
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert!(journal_mode.eq_ignore_ascii_case("wal"));
+
+    // SQLite reports `PRAGMA synchronous = FULL` as 2.
+    let synchronous: i64 = connection
+        .pragma_query_value(None, "synchronous", |row| row.get(0))
+        .unwrap();
+    assert_eq!(synchronous, 2);
+
+    let autocheckpoint: i64 = connection
+        .pragma_query_value(None, "wal_autocheckpoint", |row| row.get(0))
+        .unwrap();
+    assert_eq!(autocheckpoint, 0);
+}
+
+#[test]
+fn checkpoint_tracker_resets_after_completed_checkpoint_and_retries_partial() {
+    let mut tracker = crate::store::CheckpointTracker::default();
+    assert!(!tracker.has_dirty_writes());
+    assert!(!tracker.should_checkpoint());
+
+    for _ in 0..511 {
+        tracker.record_commit(1);
+        assert!(!tracker.should_checkpoint());
+    }
+    tracker.record_commit(1);
+    assert!(tracker.has_dirty_writes());
+    assert!(tracker.should_checkpoint());
+
+    // After a completed PASSIVE checkpoint, small bursts must not keep
+    // re-checkpointing even though PASSIVE does not shrink the WAL file.
+    tracker.record_checkpoint(Some(crate::store::WalCheckpoint {
+        busy: 0,
+        log_frames: 120,
+        checkpointed_frames: 120,
+    }));
+    assert!(!tracker.has_dirty_writes());
+    assert!(!tracker.should_checkpoint());
+
+    for _ in 0..100 {
+        tracker.record_commit(1);
+        assert!(!tracker.should_checkpoint());
+    }
+
+    // A large purge counts its deleted rows toward the threshold.
+    tracker.record_commit(500);
+    assert!(tracker.should_checkpoint());
+
+    // A partial PASSIVE checkpoint (blocked by an active reader snapshot)
+    // retries after 32 subsequent commits and resets once wrap completes.
+    tracker.record_checkpoint(Some(crate::store::WalCheckpoint {
+        busy: 0,
+        log_frames: 200,
+        checkpointed_frames: 150,
+    }));
+    assert!(!tracker.has_dirty_writes());
+    for _ in 0..31 {
+        tracker.record_commit(1);
+        assert!(!tracker.should_checkpoint());
+    }
+    tracker.record_commit(1);
+    assert!(tracker.should_checkpoint());
+
+    tracker.record_checkpoint(Some(crate::store::WalCheckpoint {
+        busy: 0,
+        log_frames: 232,
+        checkpointed_frames: 232,
+    }));
+    for _ in 0..32 {
+        tracker.record_commit(1);
+        assert!(!tracker.should_checkpoint());
+    }
+}

@@ -14,8 +14,7 @@ use crate::credential::DeviceId;
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, params};
 use std::{
     collections::VecDeque,
-    num::NonZeroUsize,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
@@ -37,23 +36,61 @@ const WAL_OPEN_RETRY_TIMEOUT: Duration = Duration::from_secs(10);
 const WAL_OPEN_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 const IDLE_CHECKPOINT_DELAY: Duration = Duration::from_millis(100);
-const WAL_STAT_INTERVAL_COMMITS: u64 = 16;
-const PENDING_WRAP_RETRY_COMMITS: u64 = 16;
-const WAL_CHECKPOINT_BYTES: u64 = 3 * 1024 * 1024;
-const CHECKPOINT_EVERY_COMMITS: u64 = 256;
+const CHECKPOINT_EVERY_ROWS: u64 = 512;
+const PENDING_WRAP_RETRY_COMMITS: u64 = 32;
 
-const MIN_READERS: usize = 2;
 /// Small bounded reader pool: more concurrent connections on a single WAL
 /// `-shm` file contend on SQLite's `unixShmLock` mutex for microsecond point
 /// lookups, hurting both throughput and tail latency.
-const MAX_READERS: usize = 2;
+const DEFAULT_READERS: usize = 2;
+const MAX_READERS: usize = 8;
 const MAX_READ_BATCH: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct WalCheckpoint {
-    busy: i64,
-    log_frames: i64,
-    checkpointed_frames: i64,
+pub(crate) struct WalCheckpoint {
+    pub(crate) busy: i64,
+    pub(crate) log_frames: i64,
+    pub(crate) checkpointed_frames: i64,
+}
+
+/// Tracks write activity since the last completed WAL checkpoint so passive
+/// checkpoints run on newly written rows instead of the retained physical size
+/// of the `-wal` file (which `PASSIVE` checkpoints do not shrink).
+#[derive(Debug, Default)]
+pub(crate) struct CheckpointTracker {
+    dirty_rows: u64,
+    commits_since_partial: u64,
+    pending_wrap: bool,
+}
+
+impl CheckpointTracker {
+    pub(crate) fn has_dirty_writes(&self) -> bool {
+        self.dirty_rows > 0
+    }
+
+    pub(crate) fn record_commit(&mut self, rows: u64) {
+        self.dirty_rows = self.dirty_rows.saturating_add(rows.max(1));
+        if self.pending_wrap {
+            self.commits_since_partial = self.commits_since_partial.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn should_checkpoint(&self) -> bool {
+        if self.pending_wrap {
+            self.commits_since_partial >= PENDING_WRAP_RETRY_COMMITS
+        } else {
+            self.dirty_rows >= CHECKPOINT_EVERY_ROWS
+        }
+    }
+
+    pub(crate) fn record_checkpoint(&mut self, checkpoint: Option<WalCheckpoint>) {
+        self.dirty_rows = 0;
+        self.commits_since_partial = 0;
+        self.pending_wrap = !matches!(
+            checkpoint,
+            Some(cp) if cp.busy == 0 && cp.checkpointed_frames >= cp.log_frames
+        );
+    }
 }
 
 #[derive(Clone)]
@@ -78,12 +115,12 @@ impl Drop for SqliteInner {
 impl Sqlite {
     /// Opens or creates the database at `path`. Blocking file I/O.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with_readers(path, default_reader_count())
+        Self::open_with_readers(path, DEFAULT_READERS)
     }
 
     pub(crate) fn open_with_readers(path: impl AsRef<Path>, reader_count: usize) -> Result<Self> {
         let path = path.as_ref();
-        let reader_count = reader_count.clamp(1, 8);
+        let reader_count = reader_count.clamp(1, MAX_READERS);
 
         let writer_connection = open_writer_connection(path)?;
         let mut reader_connections = Vec::with_capacity(reader_count);
@@ -139,13 +176,6 @@ impl Store for Sqlite {
     }
 }
 
-fn default_reader_count() -> usize {
-    thread::available_parallelism()
-        .map(NonZeroUsize::get)
-        .unwrap_or(4)
-        .clamp(MIN_READERS, MAX_READERS)
-}
-
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -181,7 +211,7 @@ fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
     }
 }
 
-fn open_writer_connection(path: &Path) -> Result<Connection> {
+pub(crate) fn open_writer_connection(path: &Path) -> Result<Connection> {
     let mut connection = Connection::open(path)?;
     // Acquire the write reservation up front so concurrent openers/writers
     // wait on `busy_timeout` instead of hitting un-retryable WAL snapshot
@@ -189,7 +219,9 @@ fn open_writer_connection(path: &Path) -> Result<Connection> {
     connection.set_transaction_behavior(TransactionBehavior::Immediate);
     connection.busy_timeout(BUSY_TIMEOUT)?;
     enable_wal(&connection)?;
-    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    // Keep FULL durability in WAL mode so acknowledged revocations survive
+    // sudden power loss; reads stay isolated on the read-only pool.
+    connection.pragma_update(None, "synchronous", "FULL")?;
     // The dedicated writer thread owns WAL checkpointing so commits never
     // stall unexpectedly on an automatic checkpoint fsync.
     connection.pragma_update(None, "wal_autocheckpoint", 0i64)?;
@@ -326,13 +358,7 @@ impl Drop for Writer {
 }
 
 fn run_writer(mut connection: Connection, state: &WriterState) {
-    let wal_path = connection
-        .path()
-        .filter(|path| !path.is_empty())
-        .map(|path| PathBuf::from(format!("{path}-wal")));
-    let mut dirty_commits = 0u64;
-    let mut commits_since_stat = 0u64;
-    let mut pending_wrap = false;
+    let mut checkpoints = CheckpointTracker::default();
 
     loop {
         let next = {
@@ -347,7 +373,7 @@ fn run_writer(mut connection: Connection, state: &WriterState) {
                     break None;
                 }
                 queue.idle = true;
-                if dirty_commits > 0 {
+                if checkpoints.has_dirty_writes() {
                     let (guard, timeout) = state
                         .wake
                         .wait_timeout(queue, IDLE_CHECKPOINT_DELAY)
@@ -356,18 +382,7 @@ fn run_writer(mut connection: Connection, state: &WriterState) {
                     if timeout.timed_out() && queue.pending.is_empty() && !queue.stopped {
                         queue.idle = false;
                         drop(queue);
-                        if let Some(cp) = run_passive_checkpoint(&connection) {
-                            if cp.checkpointed_frames >= cp.log_frames && cp.busy == 0 {
-                                dirty_commits = 0;
-                                commits_since_stat = 0;
-                                pending_wrap = false;
-                            } else {
-                                dirty_commits = 0;
-                                pending_wrap = true;
-                            }
-                        } else {
-                            dirty_commits = 0;
-                        }
+                        checkpoints.record_checkpoint(run_passive_checkpoint(&connection));
                         queue = lock_unpoisoned(&state.queue);
                     }
                 } else {
@@ -383,32 +398,10 @@ fn run_writer(mut connection: Connection, state: &WriterState) {
             break;
         };
 
-        let committed = execute_write(&mut connection, op);
-        if committed {
-            dirty_commits += 1;
-            commits_since_stat += 1;
-        }
-
-        let should_checkpoint = if let Some(path) = &wal_path {
-            if pending_wrap && commits_since_stat >= PENDING_WRAP_RETRY_COMMITS {
-                commits_since_stat = 0;
-                true
-            } else if commits_since_stat >= WAL_STAT_INTERVAL_COMMITS {
-                commits_since_stat = 0;
-                std::fs::metadata(path).is_ok_and(|meta| meta.len() >= WAL_CHECKPOINT_BYTES)
-            } else {
-                false
-            }
-        } else {
-            dirty_commits >= CHECKPOINT_EVERY_COMMITS
-        };
-
-        if should_checkpoint && let Some(cp) = run_passive_checkpoint(&connection) {
-            if cp.checkpointed_frames >= cp.log_frames && cp.busy == 0 {
-                dirty_commits = 0;
-                pending_wrap = false;
-            } else {
-                pending_wrap = true;
+        if let Some(rows) = execute_write(&mut connection, op) {
+            checkpoints.record_commit(rows);
+            if checkpoints.should_checkpoint() {
+                checkpoints.record_checkpoint(run_passive_checkpoint(&connection));
             }
         }
     }
@@ -418,7 +411,7 @@ fn run_writer(mut connection: Connection, state: &WriterState) {
     }
 }
 
-fn execute_write(connection: &mut Connection, op: WriteOp) -> bool {
+fn execute_write(connection: &mut Connection, op: WriteOp) -> Option<u64> {
     match op {
         WriteOp::Revoke {
             key,
@@ -426,15 +419,15 @@ fn execute_write(connection: &mut Connection, op: WriteOp) -> bool {
             reply,
         } => {
             let result = execute_revoke(connection, &key, until_s);
-            let committed = result.is_ok();
+            let rows = result.is_ok().then_some(1);
             let _ = reply.send(result);
-            committed
+            rows
         }
         WriteOp::Purge { now_s, reply } => {
             let result = execute_purge(connection, now_s);
-            let committed = result.is_ok();
+            let rows = result.as_ref().ok().map(|&removed| removed.max(1) as u64);
             let _ = reply.send(result);
-            committed
+            rows
         }
     }
 }

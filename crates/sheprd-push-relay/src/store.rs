@@ -27,6 +27,8 @@ pub use error::{Error, Result};
 #[cfg(feature = "postgres")]
 pub use postgres::Postgres;
 pub use sqlite::Sqlite;
+#[cfg(test)]
+pub(crate) use sqlite::{CheckpointTracker, WalCheckpoint, open_writer_connection};
 
 /// The most revocations [`Memory`] holds. Past this it refuses a new one, so
 /// the caller hears it failed rather than the relay running out of memory.
