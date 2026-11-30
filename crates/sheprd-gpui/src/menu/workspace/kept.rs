@@ -97,7 +97,7 @@ impl WorkspaceTarget {
                 is_linked_worktree: tree.linked,
             }),
             close_members: vec![workspace.id.clone()],
-            heads_group: false,
+            fold_key: None,
             branch: workspace.branch.clone(),
             base: None,
             // Git reads and branches the repository through its folder.
@@ -108,6 +108,7 @@ impl WorkspaceTarget {
             },
             keeper: Keeper::App,
             muted: false,
+            retained: false,
         }
     }
 }
@@ -134,6 +135,7 @@ impl SheprdWindow {
         let muted = self.muted_on_selected(crate::notification_mutes::Scope::Workspace, id, cx);
         self.menu.target = Some(WorkspaceTarget {
             muted,
+            fold_key: self.sidebar_fold_key(id, cx),
             ..WorkspaceTarget::kept(workspace)
         });
         self.menu.anchor = anchor;

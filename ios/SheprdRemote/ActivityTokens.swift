@@ -301,7 +301,7 @@ final class ActivityTokens {
 
     /// Draws every running activity again: ActivityKit redraws one only
     /// when it is updated, so each is updated with what it already shows.
-    private nonisolated static func redraw() async {
+    nonisolated static func redraw() async {
         for activity in Activity<ChatActivityAttributes>.activities {
             await activity.update(activity.content)
         }

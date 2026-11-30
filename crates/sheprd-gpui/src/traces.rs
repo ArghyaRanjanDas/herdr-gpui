@@ -238,7 +238,7 @@ impl SheprdWindow {
         let wanted = session.clone();
         let read = cx.background_executor().spawn(async move {
             let path = sheprd_traces::path().ok_or(sheprd_traces::Error::NoStateDirectory)?;
-            sheprd_traces::Store::open(&path)?.events(&session, 0, DETAIL_EVENTS)
+            sheprd_traces::Store::open_for_read(&path)?.events(&session, 0, DETAIL_EVENTS)
         });
         page.load = Some(cx.spawn(async move |this, cx| {
             let events = read.await;

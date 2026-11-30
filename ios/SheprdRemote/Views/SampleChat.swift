@@ -26,6 +26,7 @@ extension Transcript {
             when the app gets new data in the background, and add a test that covers \
             the stale case. Keep the refresh budget under the system's daily limit.
             """, files: 0)),
+        ] + sampleEdits(from: 10) + [
             Entry(id: 4, kind: .agent(text: """
             ## Why it was stale
 
@@ -58,6 +59,38 @@ extension Transcript {
             against a budget of 40 to 70.
             """)),
         ]
+        if let data = #"{"duration_ms":262000,"end":"done"}"#.data(using: .utf8),
+           let summary = try? JSONDecoder().decode(TurnSummary.self, from: data) {
+            transcript.entries.append(Entry(id: 30, kind: .turn(summary)))
+        }
         return transcript
+    }
+
+    /// The fix's edits, several to one file, so the turn's changes fold
+    /// into one row per file.
+    private static func sampleEdits(from id: UInt64) -> [Entry] {
+        let edits: [(file: String, old: String, new: String)] = [
+            ("RefreshTask.swift", "try store.save(forecast)",
+             "try store.save(forecast)\nif forecast.revision != saved {\n    WidgetCenter.shared.reloadTimelines(ofKind: kind)\n}"),
+            ("ForecastProvider.swift", "Timeline(entries: entries, policy: .never)",
+             "Timeline(entries: entries, policy: .after(nextHour))"),
+            ("RefreshTask.swift", "let saved = 0", "let saved = store.forecast?.revision"),
+            ("Forecast.swift", "struct Forecast: Codable {", "struct Forecast: Codable {\n    var revision: Int"),
+            ("ForecastWidgetTests.swift", "",
+             "func testReloadsAfterBackgroundFetch() async throws {\n    let fetcher = StubFetcher(newer: true)\n    try await RefreshTask(fetcher).run()\n    XCTAssertEqual(center.reloads, 1)\n}"),
+            ("RefreshTask.swift", "func run() async throws {",
+             "func run() async throws {\n    guard budget.allowsReload else { return }"),
+        ]
+        return edits.enumerated().compactMap { offset, edit -> Entry? in
+            let path = "Widget/\(edit.file)"
+            let tool: [String: Any] = [
+                "call_id": "edit-\(offset)", "title": "Edit \(edit.file)", "kind": "edit",
+                "status": "completed", "locations": [path],
+                "content": [["type": "diff", "path": path, "old": edit.old, "new": edit.new]],
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: tool),
+                  let decoded = try? JSONDecoder().decode(Tool.self, from: data) else { return nil }
+            return Entry(id: EntryId(id + UInt64(offset)), kind: .tool(decoded))
+        }
     }
 }

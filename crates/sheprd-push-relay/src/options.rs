@@ -9,14 +9,18 @@ use std::{
 };
 
 pub const USAGE: &str = "\
-sheprd-push-relay: forwards sealed pushes to APNs for the iOS app.
+sheprd-push-relay: forwards sealed pushes to APNs and FCM for the iOS and Android apps.
 
 Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--behind-proxy]
        sheprd-push-relay --secrets DIR --check
 
-  --secrets DIR      Holds apns/config.json, apns/AuthKey.p8, relay-key.pem,
-                     optionally relay-key-previous.pem, and credential-secret
-                     (32 or more bytes as hex). All private to this user.
+  --secrets DIR      Holds relay-key.pem, optionally relay-key-previous.pem,
+                     credential-secret (32 or more bytes as hex), and at least
+                     one push provider:
+                       - APNs (iOS): apns/config.json and apns/AuthKey.p8
+                       - FCM (Android): fcm/config.json, fcm/service-account.json,
+                         and fcm/attestation-roots.pem
+                     All files must be private to this user.
                      With dashboard-token there too (24 or more characters),
                      /dashboard and /metrics are served behind that token.
   --store STORE      Where revocations live: memory (default), sqlite:FILE, or

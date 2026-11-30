@@ -8,13 +8,24 @@ use super::harnesses::{requests, set_agent};
 use super::kept::work;
 use super::threads::{respond_as, sent_prompt};
 use super::*;
-use crate::thread_mcp::{Given, Server};
+use crate::mcp::{Given, Server};
 
 fn server() -> Server {
     Server {
         args: crate::thread_mcp::args(ThreadId::random()),
+        env: Vec::new(),
+        name: crate::thread_mcp::NAME.to_owned(),
         program: "/bin/sheprd-acp".to_owned(),
     }
+}
+
+/// A server the program that started the chat added.
+fn extra() -> Server {
+    Server::parse(
+        r#"{"name": "moonframe-diagrams", "command": "/bin/moonframe",
+            "args": ["mcp", "diagrams"], "env": [{"name": "A", "value": "1"}]}"#,
+    )
+    .unwrap()
 }
 
 /// The `mcpServers` a session request carried.
@@ -31,7 +42,7 @@ fn reading(dir: &std::path::Path) -> Harness {
     let mut harness = harness_with(Config {
         choices: Some(vec![Agent::Claude, Agent::Codex]),
         cwd: work(),
-        given: Given::InSession(server()),
+        given: Given::InSession(vec![server()]),
         thread: Some(ThreadStart::read(dir.to_owned(), ThreadId::random()).unwrap()),
         ..config()
     });
@@ -79,7 +90,7 @@ fn a_long_conversation_handed_over_names_what_thread_read_can_read() {
     let (sender, codex) = bounded(64);
     harness
         .session
-        .launched(Outbox(sender), 7, Given::InSession(server()));
+        .launched(Outbox(sender), 7, Given::InSession(vec![server()]));
     let initialize = requests(&codex)[0]["id"].as_i64().unwrap();
     respond_as(
         &mut harness,
@@ -104,4 +115,67 @@ fn a_long_conversation_handed_over_names_what_thread_read_can_read() {
         "{handoff}"
     );
     assert!(handoff.contains(" left out: #"), "{handoff}");
+}
+
+/// Opens the session of a chat whose ACP agent takes the thread's server
+/// and `extra()`, answering `initialize`; the request that opens it.
+fn opened_with_extra(load: Option<&str>) -> Value {
+    let mut harness = harness_with(Config {
+        given: Given::InSession(vec![server(), extra()]),
+        load: load.map(str::to_owned),
+        ..config()
+    });
+    harness.session.start();
+    let initialize = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(
+        initialize,
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+    );
+    let method = if load.is_some() {
+        "session/load"
+    } else {
+        "session/new"
+    };
+    harness.last_request(method)
+}
+
+fn assert_given_both(request: &Value) {
+    let given = servers(request);
+    assert_eq!(given.len(), 2, "{request}");
+    assert_eq!(given[0]["name"], "sheprd-thread");
+    assert_eq!(
+        given[1],
+        json!({
+            "name": "moonframe-diagrams",
+            "command": "/bin/moonframe",
+            "args": ["mcp", "diagrams"],
+            "env": [{"name": "A", "value": "1"}],
+        })
+    );
+}
+
+#[test]
+fn servers_the_chat_was_started_with_reach_new_and_loaded_sessions() {
+    assert_given_both(&opened_with_extra(None));
+    assert_given_both(&opened_with_extra(Some("s0")));
+}
+
+#[test]
+fn an_agent_switched_to_gets_the_servers_the_chat_was_started_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = reading(dir.path());
+    let (flow, _) = set_agent(&mut harness, Agent::Codex);
+    assert!(matches!(flow, Flow::Launch { .. }));
+    let (sender, codex) = bounded(64);
+    harness
+        .session
+        .launched(Outbox(sender), 7, Given::InSession(vec![server(), extra()]));
+    let initialize = requests(&codex)[0]["id"].as_i64().unwrap();
+    respond_as(
+        &mut harness,
+        1,
+        initialize,
+        json!({"protocolVersion": 1, "agentCapabilities": {}}),
+    );
+    assert_given_both(&requests(&codex).remove(0));
 }

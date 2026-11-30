@@ -41,10 +41,21 @@ struct Unended {
 impl Global for Unended {}
 
 impl super::CoreTerminals {
-    /// A window's herdr-core state, sharing the app's unended kills.
+    /// A window's herdr-core state, sharing the app's unended kills and
+    /// seeded with cached local checkout identities for instant startup.
     pub(crate) fn shared(cx: &mut App) -> Self {
         let shared = cx.default_global::<Unended>().clone();
+        let checkouts = cx
+            .try_global::<super::CachedCheckouts>()
+            .map(|cached| {
+                super::checkouts::Checkouts::from_cached(
+                    cached,
+                    &sheprd_client::ConnectTarget::Local,
+                )
+            })
+            .unwrap_or_default();
         Self {
+            checkouts,
             unended: shared.list,
             #[cfg(feature = "tmux")]
             tmux_kill_retry: shared.tmux_retry,

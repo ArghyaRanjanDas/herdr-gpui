@@ -5,13 +5,49 @@ use gpui::ClipboardEntry;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
 use objc2_foundation::{NSArray, NSData, NSString, NSURL};
-use std::path::{Path, PathBuf};
+use std::{
+    ops::Deref,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 mod timing;
 
+/// AppKit's `+[NSPasteboard pasteboardWithUniqueName]` is not thread-safe and
+/// can hand two concurrent test threads the same underlying pasteboard.
+static PASTEBOARD_LOCK: Mutex<()> = Mutex::new(());
+
+struct TestPasteboard {
+    // Dropped before `_guard` so cleanup finishes while holding the lock.
+    board: Retained<NSPasteboard>,
+    _guard: MutexGuard<'static, ()>,
+}
+
+impl Deref for TestPasteboard {
+    type Target = NSPasteboard;
+
+    fn deref(&self) -> &Self::Target {
+        &self.board
+    }
+}
+
+impl Drop for TestPasteboard {
+    fn drop(&mut self) {
+        objc2::rc::autoreleasepool(|_| {
+            self.board.clearContents();
+        });
+    }
+}
+
 /// One pasteboard item per entry, each holding `(type, string or bytes)` pairs.
-fn pasteboard(items: &[&[(&str, Vec<u8>)]]) -> Retained<NSPasteboard> {
-    let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+fn pasteboard(items: &[&[(&str, Vec<u8>)]]) -> TestPasteboard {
+    let guard = PASTEBOARD_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let pasteboard = TestPasteboard {
+        board: NSPasteboard::pasteboardWithUniqueName(),
+        _guard: guard,
+    };
     pasteboard.clearContents();
     let items: Vec<_> = items
         .iter()
@@ -66,7 +102,6 @@ fn a_finder_file_copy_reads_its_full_path_not_its_name() {
         let image = read_pasteboard(&pasteboard, true).unwrap();
         assert!(matches!(image.as_ref().map(ClipboardItem::entries),
             Some([ClipboardEntry::Image(image)]) if image.bytes == [9, 8, 7]));
-        pasteboard.clearContents();
     });
 }
 
@@ -97,7 +132,6 @@ fn several_files_keep_their_order_and_reference_urls_resolve() {
             paths(read_pasteboard(&pasteboard, false).unwrap()),
             [first, second]
         );
-        pasteboard.clearContents();
     });
 }
 
@@ -111,7 +145,6 @@ fn text_copies_without_file_urls_still_paste_their_text() {
         let item = read_pasteboard(&pasteboard, false).unwrap();
         assert!(matches!(item.as_ref().map(ClipboardItem::entries),
             Some([ClipboardEntry::String(text)]) if text.text() == "plain text"));
-        pasteboard.clearContents();
     });
 }
 
@@ -156,6 +189,29 @@ fn unresolved_urls_never_hide_files_past_the_bound() {
             quote_paths(&read),
             Err(crate::Error::FileDrop(super::super::file_drop::Error::Size))
         ));
-        pasteboard.clearContents();
+    });
+}
+
+#[test]
+fn concurrent_test_pasteboards_stay_isolated() {
+    std::thread::scope(|scope| {
+        for worker in 0..4 {
+            scope.spawn(move || {
+                for iteration in 0..8 {
+                    let expected = format!("worker-{worker}-iteration-{iteration}");
+                    objc2::rc::autoreleasepool(|_| {
+                        let board = pasteboard(&[&[(
+                            "public.utf8-plain-text",
+                            expected.as_bytes().to_vec(),
+                        )]]);
+                        let item = read_pasteboard(&board, false).unwrap();
+                        assert_eq!(
+                            item.and_then(|item| item.text()).as_deref(),
+                            Some(expected.as_str())
+                        );
+                    });
+                }
+            });
+        }
     });
 }

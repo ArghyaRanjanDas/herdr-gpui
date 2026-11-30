@@ -3,12 +3,16 @@
 
 use gpui::App;
 
+#[cfg(feature = "moonframe")]
+use crate::sidebar::hosted::project_groups::Groups;
+
 /// Each store the main view reads. Fixtures and native tests start on the
 /// defaults, so they never read, overwrite, or ask about the user's data.
 pub(crate) struct Stores {
     agent_skill: crate::agent_skill::AgentSkill,
     app_rename: crate::app_rename::AppRename,
     browser_tabs: crate::browser::Store,
+    cached_checkouts: crate::core_terminals::CachedCheckouts,
     chat_drafts: crate::chat::drafts::Drafts,
     chat_modes: crate::chat::modes::Remembered,
     dispatch_history: crate::dispatch::History,
@@ -20,6 +24,8 @@ pub(crate) struct Stores {
     notification_mutes: crate::notification_mutes::Mutes,
     overview_marks: crate::overview::Marks,
     palette_frecency: crate::palette::Frecency,
+    #[cfg(feature = "moonframe")]
+    project_groups: Groups,
     review_viewed: crate::review::Viewed,
     taskbar: crate::taskbar::Taskbar,
     window_state: Option<crate::window_state::WindowState>,
@@ -52,6 +58,7 @@ impl Stores {
             agent_skill: read(personal, crate::agent_skill::AgentSkill::load),
             app_rename: read(personal, crate::app_rename::AppRename::load),
             browser_tabs,
+            cached_checkouts: read(personal, crate::core_terminals::CachedCheckouts::load),
             chat_drafts: read(personal, crate::chat::drafts::Drafts::load),
             chat_modes: read(personal, crate::chat::modes::Remembered::load),
             dispatch_history: read(personal, crate::dispatch::History::load),
@@ -63,6 +70,8 @@ impl Stores {
             notification_mutes,
             overview_marks: read(personal, crate::overview::Marks::load),
             palette_frecency: read(personal, crate::palette::Frecency::load),
+            #[cfg(feature = "moonframe")]
+            project_groups: read(personal, Groups::load),
             review_viewed: read(personal, crate::review::Viewed::load),
             // Whether the launcher is installed is read once here, never
             // while a window opens.
@@ -83,12 +92,15 @@ impl Stores {
             state.install(cx);
         }
         self.browser_tabs.install(cx);
+        self.cached_checkouts.install(cx);
         self.group_layouts.install(cx);
         self.worktree_notes.install(cx);
         self.review_viewed.install(cx);
         self.overview_marks.install(cx);
         self.notification_mutes.install(cx);
         self.palette_frecency.install(cx);
+        #[cfg(feature = "moonframe")]
+        self.project_groups.install(cx);
         self.dispatch_history.install(cx);
         self.worktree_landing.install(cx);
         self.chat_modes.install(cx);

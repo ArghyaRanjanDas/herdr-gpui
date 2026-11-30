@@ -35,7 +35,8 @@ impl SettingsWindow {
             .child(
                 self.gate_shared(
                     ui::row(theme, "notif-delivery", fl!("settings-notif-delivery"))
-                        .description(fl!("settings-notif-delivery-description")),
+                        .description(fl!("settings-notif-delivery-description"))
+                        .stacked(),
                 )
                 .control(ui::segmented(
                     theme,

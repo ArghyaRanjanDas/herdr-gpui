@@ -1,0 +1,238 @@
+name: Android
+
+# The native Android app in android/ (android/README.md). Pull requests run
+# all Kotlin/JVM tests against the daemon's fixtures and relay vectors, build
+# debug/release APKs and the Play Store AAB, and upload an installable debug
+# APK artifact. Pushes to main (and manual dispatches) publish an installable
+# GitHub prerelease (signed release APK + AAB once the `android` environment
+# holds the signing keystore secrets; preview debug APK until then).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '!android/**/*.md'
+      # Shared daemon wire fixtures and relay test vectors verified by Kotlin tests.
+      - 'crates/sheprd-remote-control/src/native.rs'
+      - 'crates/sheprd-remote-control/src/native/**'
+      - 'crates/sheprd-remote-control/src/control/fleet.rs'
+      - 'crates/sheprd-remote-control/src/control/fleet/**'
+      - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-relay/vectors/**'
+      - 'ios/SheprdRemoteCore/Tests/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'android/**'
+      - '!android/**/*.md'
+      - 'crates/sheprd-remote-control/src/native.rs'
+      - 'crates/sheprd-remote-control/src/native/**'
+      - 'crates/sheprd-remote-control/src/control/fleet.rs'
+      - 'crates/sheprd-remote-control/src/control/fleet/**'
+      - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-relay/vectors/**'
+      - 'ios/SheprdRemoteCore/Tests/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event.pull_request.draft != true
+    name: Android tests and APK build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Run Kotlin unit tests (fixtures and vectors shared with Rust)
+        working-directory: android
+        run: ./gradlew test --console=plain
+      - name: Build debug APK, R8 release APK, and Play Store AAB
+        working-directory: android
+        run: ./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease --console=plain
+      - name: Stage installable preview APK
+        run: |
+          set -euo pipefail
+          mkdir -p android-artifacts
+          cp android/app/build/outputs/apk/debug/app-debug.apk android-artifacts/Sheprd-android-debug.apk
+          (cd android-artifacts && sha256sum Sheprd-android-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-debug-apk
+          path: |
+            android-artifacts/Sheprd-android-debug.apk
+            android-artifacts/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Android installable release
+    needs: check
+    if: >-
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: android
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build installable Android release artifacts
+        id: build
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+
+          version="$(date -u +%Y%m%d).${RUN_NUMBER}"
+          version_code="$(( $(date -u +%s) / 10 ))"
+          short_sha="${SHORT_SHA:0:9}"
+
+          work="$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")"
+          gs_injected=false
+          cleanup() {
+            rm -rf "$work"
+            if [[ "$gs_injected" == true ]]; then
+              rm -f android/app/google-services.json
+            fi
+          }
+          trap cleanup EXIT
+
+          if [[ -n "${ANDROID_GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            gs_injected=true
+          fi
+
+          mkdir -p dist
+          export ANDROID_VERSION_CODE="$version_code"
+          export ANDROID_VERSION_NAME="$version"
+
+          signed=false
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" && -n "${ANDROID_KEYSTORE_PASSWORD:-}" && -n "${ANDROID_KEY_ALIAS:-}" && -n "${ANDROID_KEY_PASSWORD:-}" ]]; then
+            keystore="$work/release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            export ANDROID_KEYSTORE_PATH="$keystore"
+
+            (cd android && ./gradlew :app:assembleRelease :app:bundleRelease --console=plain)
+
+            apk_out="dist/Sheprd-android-${version}.apk"
+            aab_out="dist/Sheprd-android-${version}.aab"
+            cp android/app/build/outputs/apk/release/app-release.apk "$apk_out"
+            cp android/app/build/outputs/bundle/release/app-release.aab "$aab_out"
+
+            apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+            if [[ -n "$apksigner" ]]; then
+              "$apksigner" verify --verbose --print-certs "$apk_out"
+            fi
+            signed=true
+          else
+            echo "::notice::ANDROID_KEYSTORE_* secrets are not set in the android environment; publishing an installable preview debug APK."
+            (cd android && ./gradlew :app:assembleDebug --console=plain)
+            apk_out="dist/Sheprd-android-${version}-debug.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$apk_out"
+          fi
+
+          (cd dist && sha256sum Sheprd-android-* > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+          {
+            echo "version=$version"
+            echo "version_code=$version_code"
+            echo "short_sha=$short_sha"
+            echo "signed=$signed"
+            echo "fcm_configured=$gs_injected"
+            echo "apk_name=$(basename "$apk_out")"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Sheprd-android-*
+            dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish GitHub prerelease for direct Android installation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.build.outputs.version }}
+          VERSION_CODE: ${{ steps.build.outputs.version_code }}
+          SHORT_SHA: ${{ steps.build.outputs.short_sha }}
+          SIGNED: ${{ steps.build.outputs.signed }}
+          FCM_CONFIGURED: ${{ steps.build.outputs.fcm_configured }}
+          APK_NAME: ${{ steps.build.outputs.apk_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="android-v${VERSION}"
+          notes="$RUNNER_TEMP/android-release-notes.md"
+
+          if [[ "$SIGNED" == true ]]; then
+            build_kind="Signed release APK and Google Play App Bundle (\`.aab\`)"
+          else
+            build_kind="Installable preview debug APK (set \`ANDROID_KEYSTORE_*\` secrets in the \`android\` environment for signed release builds)"
+          fi
+
+          if [[ "$FCM_CONFIGURED" == true ]]; then
+            push_note="Firebase Cloud Messaging (\`google-services.json\`) included."
+          else
+            push_note="Built without \`google-services.json\`; live FCM push delivery activates once configured."
+          fi
+
+          # shellcheck disable=SC2016
+          {
+            printf 'Sheprd for Android %s (versionCode %s, commit `%s`).\n\n' "$VERSION" "$VERSION_CODE" "$SHORT_SHA"
+            printf -- '- **Build:** %s\n' "$build_kind"
+            printf -- '- **Push:** %s\n' "$push_note"
+            printf -- '- **Install on Android:** Download `%s` on your phone and open it (allow "Install unknown apps" for your browser if prompted).\n' "$APK_NAME"
+            printf -- '- **Verify:** Compare SHA-256 against `SHA256SUMS` or verify with `gh attestation verify`.\n'
+          } > "$notes"
+
+          gh release create "$tag" \
+            --target "$TARGET_SHA" \
+            --draft \
+            --prerelease \
+            --latest=false \
+            --title "Sheprd Android ${VERSION}" \
+            --notes-file "$notes" \
+            dist/*
+          gh release edit "$tag" --draft=false

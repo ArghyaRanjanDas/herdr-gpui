@@ -3,6 +3,16 @@ import SheprdRemoteCore
 /// What the phone asks a computer to do to its chats, tabs, and
 /// workspaces, each one call to the daemon at the address its link uses.
 extension Fleet {
+    /// Waits briefly while `device`'s link is still connecting, so an answer
+    /// tapped right after opening from a notification lands once the link is up.
+    func waitWhileConnecting(_ device: String, timeout: Duration = .seconds(10)) async {
+        let deadline = ContinuousClock.now + timeout
+        while status(of: device) == .connecting, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+            if Task.isCancelled { return }
+        }
+    }
+
     /// Closes the pane a chat runs in, which stops its agent in Sheprd.
     func closeChatPane(_ key: PaneKey) async throws {
         let pane = key.pane

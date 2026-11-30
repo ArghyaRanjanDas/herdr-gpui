@@ -104,10 +104,7 @@ fn closing_last_herdr_1_pane_promotes_workspace_with_herdr_2_tabs_and_keeps_focu
     });
 
     let kept_id = view.read_with(cx, |view, cx| {
-        let kept_id = view
-            .kept_in_front()
-            .expect("promoted workspace stays in front")
-            .to_owned();
+        let kept_id = view.kept_in_front().unwrap().to_owned();
         assert_eq!(
             view.browser_key(),
             Some((tab_scope.clone(), kept_id.clone())),
@@ -224,5 +221,104 @@ fn explicitly_closed_herdr_1_workspace_still_ends_its_herdr_2_tabs(cx: &mut gpui
             assert_eq!(ending.len(), 1);
             assert_eq!(ending[0].1.as_str(), "t_end");
         });
+    });
+}
+
+#[gpui::test]
+fn archive_script_removal_tears_down_herdr_2_tabs_instead_of_promoting(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = window(cx);
+    let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
+    let core_tab = cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store
+                .open(tab_scope.clone(), "w2", Some(core_terminal("t_arch")), None)
+                .unwrap()
+        })
+    });
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(3);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w2".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+            Store::update(cx, |store| {
+                store.mark_archiving_herdr_workspace(&tab_scope, "boot-1", "w2", "t2")
+            });
+        });
+    });
+
+    // Archive script succeeds and runs `herdr worktree remove`, dropping w2.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(2);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w0".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+        });
+    });
+
+    cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            assert!(store.get(core_tab).is_none());
+            assert!(store.kept_workspaces(&tab_scope).next().is_none());
+            let ending = store.take_ending();
+            assert_eq!(ending.len(), 1);
+            assert_eq!(ending[0].1.as_str(), "t_arch");
+        });
+    });
+}
+
+#[gpui::test]
+fn full_workspace_limit_rescues_herdr_2_tabs_without_killing_them(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(cx);
+    let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
+    let other_scope = crate::browser::Scope::endpoint("ssh:other");
+    let core_tab = cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            for _ in 0..64 {
+                store
+                    .keep_workspace(&other_scope, "other", "", false)
+                    .unwrap();
+            }
+            store
+                .open(tab_scope.clone(), "w2", Some(core_terminal("t_cap")), None)
+                .unwrap()
+        })
+    });
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(3);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w2".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+        });
+    });
+
+    // w2 closes while all 64 kept-workspace slots are full on another host.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut next = snapshot(2);
+            next.boot_id = "boot-1".into();
+            next.focused_workspace_id = Some("w0".into());
+            view.live.snapshot = Some(Arc::new(next));
+            view.poll_browser(window, cx);
+        });
+    });
+
+    cx.update(|_, cx| {
+        let store = cx.global::<Store>();
+        let rescued = store.get(core_tab).unwrap();
+        assert_eq!(rescued.workspace_id, "w0");
+        assert!(
+            !store.has_ending(),
+            "full-capacity fallback must never terminate live Herdr 2 terminals"
+        );
     });
 }

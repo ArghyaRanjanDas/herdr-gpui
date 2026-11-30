@@ -81,3 +81,102 @@ pub struct Ask {
     pub id: AskId,
     pub offer: Offer,
 }
+
+/// Cloud services that turn speech into text, the ones Moltis offers. The
+/// names match the phone's, which keeps its own choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranscriptionProvider {
+    OpenAI,
+    Groq,
+    Deepgram,
+    ElevenLabs,
+    Mistral,
+    Google,
+    /// Any service with OpenAI's transcription API at its own address.
+    Compatible,
+}
+
+impl TranscriptionProvider {
+    pub const ALL: [Self; 7] = [
+        Self::OpenAI,
+        Self::Groq,
+        Self::Deepgram,
+        Self::ElevenLabs,
+        Self::Mistral,
+        Self::Google,
+        Self::Compatible,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OpenAI => "OpenAI",
+            Self::Groq => "Groq",
+            Self::Deepgram => "Deepgram",
+            Self::ElevenLabs => "ElevenLabs",
+            Self::Mistral => "Mistral",
+            Self::Google => "Google Cloud",
+            Self::Compatible => "OpenAI-compatible",
+        }
+    }
+
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::OpenAI => "gpt-4o-mini-transcribe",
+            Self::Groq => "whisper-large-v3-turbo",
+            Self::Deepgram => "nova-3",
+            Self::ElevenLabs => "scribe_v2",
+            Self::Mistral => "voxtral-mini-latest",
+            Self::Google => "latest_long",
+            Self::Compatible => "whisper-1",
+        }
+    }
+
+    /// Whether the account names the service's address.
+    pub fn needs_address(self) -> bool {
+        self == Self::Compatible
+    }
+
+    /// The speaking voice's provider that also transcribes, so its key
+    /// serves both.
+    pub fn speaking(provider: Provider) -> Option<Self> {
+        match provider {
+            Provider::OpenAI => Some(Self::OpenAI),
+            Provider::ElevenLabs => Some(Self::ElevenLabs),
+            Provider::Deepgram => Some(Self::Deepgram),
+            Provider::OpenRouter => None,
+        }
+    }
+}
+
+/// A transcription service and the key to it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptionAccount {
+    pub provider: TranscriptionProvider,
+    pub model: String,
+    pub key: Token,
+    /// The API's base, such as `https://example.com/v1`, for
+    /// [`TranscriptionProvider::Compatible`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+impl TranscriptionAccount {
+    pub fn valid(&self) -> bool {
+        self.key.valid()
+            && (1..=128).contains(&self.model.len())
+            && self
+                .model
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !matches!(b, b'&' | b'?'))
+            && (!self.provider.needs_address() || self.base().is_some())
+    }
+
+    /// The compatible service's base, only over HTTPS, as the key goes with
+    /// every request.
+    pub fn base(&self) -> Option<url::Url> {
+        let url = url::Url::parse(self.address.as_deref()?.trim()).ok()?;
+        (url.scheme() == "https" && url.host_str().is_some_and(|host| !host.is_empty()))
+            .then_some(url)
+    }
+}

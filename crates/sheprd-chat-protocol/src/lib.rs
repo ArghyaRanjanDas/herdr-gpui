@@ -41,7 +41,7 @@ pub use guest::{
 pub use harnesses::Harnesses;
 pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
 pub use model::*;
-pub use origin::{Device, Origin, Via};
+pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use wire::*;
 

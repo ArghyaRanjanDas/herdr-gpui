@@ -18,9 +18,11 @@ use crate::{
     worktree_scripts::ScriptKind,
 };
 use gpui::{Context, Window};
+#[cfg(test)]
+use sheprd_client::protocol::ClientShellWorkspace;
 use sheprd_client::{
     ConnectTarget,
-    protocol::{AgentStatus, ClientShellSnapshot, ClientShellWorkspace},
+    protocol::{AgentStatus, ClientShellSnapshot},
 };
 use std::{
     sync::{

@@ -23,3 +23,21 @@ settings-voice-in-use = In use
 settings-voice-sign-in-or-key = Sign-in or API key
 settings-voice-stop = Stop preview
 settings-voice-stop-reading = Stop reading
+settings-voice-transcription = Transcription
+settings-voice-transcription-provider = Transcription provider
+settings-voice-transcription-lead = Voice mode sends what you say to a cloud provider, which writes it down as the message.
+# $provider is the speaking voice's provider, whose key also transcribes.
+settings-voice-transcription-derived = Speaking voice's provider ({ $provider })
+settings-voice-transcription-active = Using { $provider }
+settings-voice-transcription-none = None — choose one to use voice mode
+settings-voice-transcription-providers = Choose a transcription provider
+settings-voice-transcription-key-and-address = API key and address
+settings-voice-transcription-model = Model
+settings-voice-transcription-address = Address
+settings-voice-transcription-address-hint = Such as https://example.com/v1
+# $provider is the chosen transcription provider's name.
+settings-voice-transcription-footer = What you say in voice mode goes to { $provider } as audio and uses your credits. The key stays on this computer.
+settings-voice-transcription-save = Use This Provider
+settings-voice-elevenlabs-not-id = This looks like the key's ID. Paste the key itself, which starts with sk_: ElevenLabs shows it only once, when the key is created.
+settings-voice-elevenlabs-permissions = If you restrict the key on ElevenLabs, allow Text to Speech, and Voices: Read for Load My Voices. Voice mode transcribing with ElevenLabs also needs Speech to Text.
+settings-voice-transcription-elevenlabs-permissions = If you restrict the key on ElevenLabs, allow Speech to Text.

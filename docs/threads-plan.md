@@ -106,6 +106,14 @@ The server reads only its own thread, cannot send commands, and ends with
 the chat. Agents whose harness takes no MCP servers get the handoff without
 the tool, and the handoff says so instead of naming it.
 
+The program that starts a chat can add its own stdio servers with
+`--mcp-server JSON` (ACP's `McpServerStdio`, repeatable). They travel
+beside `sheprd-thread` every way it does: in each new or loaded ACP
+session, on native Claude's `--mcp-config` and native Codex's `-c
+mcp_servers.*`, and to every agent a `--choose` switch starts. Restore
+records do not keep them, so a chat Sheprd restores in a pane starts
+without them.
+
 ## Protocol
 
 Revision 5 of the attach wire (4 went to briefs):

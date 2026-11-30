@@ -124,7 +124,7 @@ pub(super) fn list(repo: Option<&Path>, which: Items) -> crate::Result<Output> {
         )?
         .nothing());
     }
-    let items = orchestrator::Store::open(&path)
+    let items = orchestrator::Store::open_for_read(&path)
         .and_then(|store| store.items())
         .map_err(crate::Error::OrchestratorItems)?;
     let items = select(items, which);

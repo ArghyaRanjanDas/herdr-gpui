@@ -63,10 +63,13 @@ impl SettingsWindow {
                 Some(name) => fl!("settings-machines-create-named", name = name.as_str()),
                 None => fl!("settings-machines-create"),
             };
-            return ui::row(&self.theme, "machine-create-row", title)
-                .description(fl!("settings-machines-create-description"))
-                .control(start(fl!("settings-machines-create-start")))
-                .into_div();
+            return ui::card(&self.theme).mt(px(8.)).child(
+                ui::row(&self.theme, "machine-create-row", title)
+                    .description(fl!("settings-machines-create-description"))
+                    .last()
+                    .control(start(fl!("settings-machines-create-start")))
+                    .into_div(),
+            );
         };
         let title = fl!("settings-machines-create-making", name = name.as_str());
         let (description, fraction) = match &progress {
@@ -121,12 +124,11 @@ impl SettingsWindow {
                 ),
             _ => row.control(cancel),
         };
-        div()
-            .flex()
-            .flex_col()
-            .child(row.into_div())
-            .when_some(fraction, |page, fraction| {
-                page.child(self.render_create_bar(fraction))
+        ui::card(&self.theme)
+            .mt(px(8.))
+            .child(row.last().into_div())
+            .when_some(fraction, |card, fraction| {
+                card.child(self.render_create_bar(fraction))
             })
     }
 

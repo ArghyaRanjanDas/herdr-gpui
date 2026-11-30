@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sheprd</string>
+    <string name="share_label">Send to Sheprd Chat</string>
+    <string name="widget_name">Sheprd — Needs You</string>
+    <string name="widget_description">Shows AI agents waiting for your answer or running across your computers.</string>
+    <string name="tile_talk_label">Talk to Sheprd</string>
+    <string name="shortcut_talk_short">Talk to Sheprd</string>
+    <string name="shortcut_talk_long">Speak a command to Sheprd</string>
+    <string name="shortcut_new_ws_short">New Workspace</string>
+    <string name="shortcut_new_ws_long">Start a new workspace or worktree</string>
+</resources>

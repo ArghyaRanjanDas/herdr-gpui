@@ -10,7 +10,7 @@
       "sound": "default",
       "thread-id": "da3e621ffd4d063c/w1:p2"
     },
-    "sealed": "BHE1-k_ZOgnc6Yu_aBtL_PUOfA1jVOYq-wv_KjQpYXhl7UwfAt25Aj7lalV-UV1qncZsEfIglg3llDNN9Yh3ZyQBAQEBAQEBAQEBAQFrMxOYQgmgCh1XkUmKZaf8eE-ybpHa3Tf17Vz31hdmFNDGQSIAbbbZtAC809ZaRJTXzfwyb75Q96sEpDPq-nkvEvrZr5UpUXMH1J5phdKy6ID9gFeF1ayRvsNithgQblPtflIhfG92Lr_gKyZfaTavgV2dUuaTyc2b5BWWdToe7GYNVHkVUQWD2Pa9hP8paOi0tqocPWQUjziCt-94FVnYc4zO8s5WqTnUJZcbgtBCCXtdkMwXiHJ9ENPOqleTN131IyCQSfPWV7DZrVKX6FcgO0zawMp--RwkHSbM3laeV1rhDlWkPCW0LrczVFZhprbZrmTa5XeIdEMhYCO_iSUsFmGmxWUVGB7QpES9CBSahX7SCQiMCHOe0gKE53pVKql3UOSnHviMU0rQvwuJsppg0wN1-kGuRpB4bZxhBfn1YRV2SPeRdLO1Et3i8XzCHW9dVvlnjw5kWhXSwVqLEHpSKiwoTwVnqa37Fym5uwcy6AXEyez2j5cOUBob8zUga2i5Zq9vLZFeBsPQMUdDg00Ag4BuDnOQEapq40Bv3GpZ-m-0_H9_0KT58poF54zWs631-Zgn58CLhi2HWdXqbyE2qwcsMkrIIzJYDOsM37ZTf4GqmkNduShNg7I9V4BgrGKYnH8yWG1FckH8RyVNt5Cs5UYrzN-VL-y9ZiJQ0e80P8CNzlygKlvvw6_8CIVIAfc919aLdeoRKWgqism32YVs6W01lHaGD0_zjpFW023B-GgtvG88fD58RPCV4GFE"
+    "sealed": "BHE1-k_ZOgnc6Yu_aBtL_PUOfA1jVOYq-wv_KjQpYXhl7UwfAt25Aj7lalV-UV1qncZsEfIglg3llDNN9Yh3ZyQBAQEBAQEBAQEBAQFrMxOYQgmgCh1XkUmKZaf8eE-ybpHa3Tf17Vz31hdmFNDGQSIAbbbZtAC809ZaRJTXzfwyb75Q96sEpDPq-nkvEvrZr5UpUXMH1J5phdKy6ID9gFeF1ayRvsNithgQblPtflIhfG92Lr_gKyZfaTavgV2dUuaTyc2b5BWWdToe7GYNVHkVUQWD2Pa9hP8paOi0tqocPWQUjziCt-94FVnYc4zO8s5WqTnUJZcbgtBCCXtdkMwXiHJ9ENPOqleTN131IyCQSfPWV7DZrVKX6FcgO0zawMp--RwkHSbM3laeV1rhDlWkPCW0LrczVFZhprbZrmTa5XeIdEMhYCO_iSUsFmGmxWUVGB7QpES9CBSahX7SCQiMCHOe0gKE53pVKql3UOSnHviMU0rQvwuJsppg0wN1-kGuRpB4bZxhBfn1YRV2SPeRdLO1Et3i8XzCHW9dVvlnjw5kWhXSwVqLEHpSKiwoTwVnqa37Fym5uwcy6AXEyez2j5cOUBob8zUga2i5Zq9vLZFeBsPQMUdDg00Ag4BuDnOQEapq40Bv3GpZ-m-0_H9_0KT58poF54zWs631-Zgn58CLhi2HWdXqbyE2qwcsMkrIIzJYDOsM37ZTf4Gq60VT8ikZ3P4vHNw28SSE3Sc-B29eKVTxBy4aoYrl8U57wIrVLK3Da3NBj6trTs7cz1egL0qhnK-UX4MNE_QmjpGLdfBZy7B4pceml8hj83A6nXaGCUC6yZ4D03W7j8flMoUw5exY88Ld4ZN1ys_DO6GEJ_15BseBkNe4Nc0hwEdf3eSPikz3NbTxjIrXz2IpnHYDKCWUGCaQw8bd0soRQIa0QV59wKEsOHPjlL_naiKq4HM2xya8LcgcADpYim8-9YvI"
   },
   "device_private_key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
   "plaintext": {
@@ -43,8 +43,14 @@
           "id": "never",
           "kind": "reject_always",
           "name": "Never"
+        },
+        {
+          "id": "fifth",
+          "kind": "other",
+          "name": "Fifth"
         }
-      ]
+      ],
+      "title": "Run `git push origin fix/mise`?"
     },
     "subtitle": "herdr-gpui · Fix mise discovery",
     "title": "Claude needs an answer",

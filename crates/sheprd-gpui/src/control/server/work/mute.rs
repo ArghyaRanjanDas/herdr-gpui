@@ -33,6 +33,9 @@ pub(super) fn status<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>, cx:
     Response::Work {
         reply: Reply::Mute {
             mute: MuteInfo {
+                backend: view
+                    .workspace_backend(found.index, found.workspace.keeper, &found.workspace.id, cx)
+                    .map(|backend| backend.name().to_owned()),
                 host: endpoint.label.clone(),
                 workspace: found.workspace.label.clone(),
                 muted,

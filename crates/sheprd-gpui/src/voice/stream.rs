@@ -19,6 +19,8 @@ pub(crate) enum Kind {
         entry: u64,
     },
     Preview,
+    /// Voice mode reading an agent's answer aloud.
+    Conversation,
 }
 
 struct Playback {
@@ -62,6 +64,11 @@ impl Session {
         if let Some(playing) = active.as_ref().filter(|p| p.kind == Kind::Preview) {
             playing.stop();
         }
+    }
+
+    /// Stops this playback and its downloads at once.
+    pub(crate) fn stop(&self) {
+        self.0.stop();
     }
 
     pub(super) fn agent(&self) -> &ureq::Agent {
@@ -137,13 +144,40 @@ fn decode<R: Read + Send + Sync + 'static>(
 }
 
 pub(super) fn play(body: ureq::Body, session: &Session) -> Result<(), Error> {
-    let output = rodio::DeviceSinkBuilder::open_default_sink()?;
-    let player = Player::connect_new(output.mixer());
+    let (_output, player) = output()?;
     play_to(body, session, &player)
 }
 
+/// The default output and a player on it; the output plays only while kept.
+pub(super) fn output() -> Result<(rodio::MixerDeviceSink, Player), Error> {
+    let output = rodio::DeviceSinkBuilder::open_default_sink()?;
+    let player = Player::connect_new(output.mixer());
+    Ok((output, player))
+}
+
+/// The most a speech response may hold.
+pub(super) const LIMIT: u64 = 8 * 1024 * 1024;
+
 fn play_to(body: ureq::Body, session: &Session, player: &Player) -> Result<(), Error> {
-    let reader = body.into_with_config().limit(8 * 1024 * 1024).reader();
+    enqueue(
+        body.into_with_config().limit(LIMIT).reader(),
+        session,
+        player,
+    )?;
+    while !player.empty() && !session.cancelled() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+/// Decodes MP3 from `reader` into `player` as it arrives, a little ahead of
+/// what plays, and returns once all of it is queued: what follows can be
+/// queued behind it without a gap.
+pub(super) fn enqueue<R: Read + Send + Sync + 'static>(
+    reader: R,
+    session: &Session,
+    player: &Player,
+) -> Result<(), Error> {
     decode(reader, |samples| {
         while player.len() >= 6 && !session.cancelled() {
             std::thread::sleep(Duration::from_millis(5));
@@ -153,11 +187,7 @@ fn play_to(body: ureq::Body, session: &Session, player: &Player) -> Result<(), E
         }
         player.append(samples);
         true
-    })?;
-    while !player.empty() && !session.cancelled() {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Ok(())
+    })
 }
 
 #[cfg(test)]

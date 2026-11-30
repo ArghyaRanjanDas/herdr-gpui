@@ -44,6 +44,40 @@ pub(super) fn serve(
     }
     let response = match op {
         WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
+        WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
+            let found = match find(view, &caller) {
+                Ok(found) => found,
+                Err(error) => return error,
+            };
+            let endpoint = &view.endpoints[found.index];
+            #[cfg(feature = "moonframe")]
+            if endpoint.id == crate::endpoint::LOCAL
+                && !endpoint.connection.target.is_remote()
+                && let Some(groups) =
+                    cx.try_global::<crate::sidebar::hosted::project_groups::Groups>()
+            {
+                use crate::control::protocol::work::{ProjectGroupInfo, Reply};
+                return Response::Work {
+                    reply: Reply::ProjectGroups {
+                        groups: groups
+                            .entries()
+                            .iter()
+                            .map(|group| ProjectGroupInfo {
+                                id: group.id.to_string(),
+                                name: group.name.clone(),
+                                folded: group.folded,
+                            })
+                            .collect(),
+                    },
+                };
+            }
+            #[cfg(not(feature = "moonframe"))]
+            let _ = (endpoint, cx);
+            Response::error(
+                ErrorCode::Unsupported,
+                "Project groups belong to the local Moonframe desktop",
+            )
+        }),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
         WorkOp::KeptCreate { branch } => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(view, &caller, worktrees::Dialog::Create(branch), window, cx)

@@ -42,6 +42,7 @@ struct VoiceSettingsView: View {
     var body: some View {
         List {
             SpeakingVoiceSettings()
+            TranscriptionSettings()
             Section {
                 Toggle("Speak Results", isOn: $voiceSpeaks).agentHighlight(.speakResults)
             }

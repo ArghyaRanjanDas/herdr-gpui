@@ -14,6 +14,20 @@ pub enum Action {
     ChatTurn { pane: String, entry: u64 },
     /// Runs a command by its name in the catalog, as a shortcut does.
     Command(String),
+    #[cfg(feature = "moonframe")]
+    CreateProjectGroup(String),
+    #[cfg(feature = "moonframe")]
+    RemoveProjectGroup(uuid::Uuid),
+    #[cfg(feature = "moonframe")]
+    ToggleProjectGroup(uuid::Uuid),
+    #[cfg(feature = "moonframe")]
+    OpenProjectGroup(uuid::Uuid),
+    #[cfg(feature = "moonframe")]
+    AssignProjectGroup {
+        workspace: String,
+        group: Option<uuid::Uuid>,
+    },
+
     /// Acts on a line of the device picker: its place among the lines the
     /// keys reach, and the key that says it is still the same line.
     DeviceLine {
@@ -155,6 +169,18 @@ impl SheprdWindow {
             Action::DevicePickerDismiss => self.hosted_picker_dismiss(window, cx),
             Action::DevicePickerKey(key) => self.hosted_picker_key(&key, window, cx),
             Action::DevicesOverview => self.open_devices_overview(window, cx),
+            #[cfg(feature = "moonframe")]
+            Action::CreateProjectGroup(name) => self.create_project_group(&name, cx),
+            #[cfg(feature = "moonframe")]
+            Action::RemoveProjectGroup(id) => self.remove_project_group(id, cx),
+            #[cfg(feature = "moonframe")]
+            Action::ToggleProjectGroup(id) => self.toggle_project_group(id, cx),
+            #[cfg(feature = "moonframe")]
+            Action::OpenProjectGroup(id) => self.open_project_group(id, window, cx),
+            #[cfg(feature = "moonframe")]
+            Action::AssignProjectGroup { workspace, group } => {
+                self.assign_project_group(&workspace, group, cx);
+            }
             Action::EditNote {
                 endpoint,
                 workspace,
@@ -174,7 +200,7 @@ impl SheprdWindow {
                 workspace,
             } => {
                 if let Some(endpoint) = self.hosted_endpoint(endpoint) {
-                    self.navigate_endpoint(&endpoint, NavigationTarget::Workspace(&workspace), cx);
+                    self.activate_sidebar_workspace(&endpoint, &workspace, window, cx);
                 }
                 // As a click on the window's own row does: typing goes to the
                 // terminals shown, not to the layout's row that was clicked.
@@ -185,7 +211,13 @@ impl SheprdWindow {
                 workspace,
                 target,
                 after,
-            } => self.move_workspace_to(&workspace, &target, after, cx),
+            } => {
+                if !self.is_closed_project_row(crate::endpoint::LOCAL, &workspace, cx)
+                    && !self.is_closed_project_row(crate::endpoint::LOCAL, &target, cx)
+                {
+                    self.move_workspace_to(&workspace, &target, after, cx);
+                }
+            }
             Action::OpenBuildPullRequest => {
                 let pr = env!("HERDR_BUILD_PR");
                 if !pr.is_empty() {
@@ -276,6 +308,10 @@ impl SheprdWindow {
                 let Some(endpoint) = self.hosted_endpoint(endpoint) else {
                     return;
                 };
+                if self.is_closed_project_row(&endpoint, &workspace, cx) {
+                    self.open_closed_project_menu(&endpoint, &workspace, anchor, window, cx);
+                    return;
+                }
                 // The sheet opens over the row without selecting it; a row on
                 // another device only switches the device first, as the sheet
                 // acts on the selected one.
@@ -338,14 +374,18 @@ impl SheprdWindow {
     fn fold_all_repositories(&mut self, fold: bool, cx: &mut Context<Self>) {
         let groups: Vec<(usize, Vec<String>)> = (0..self.endpoints.len())
             .map(|index| {
-                let sessions = self.sessions(index);
+                let sessions = self.sidebar_sessions(index, cx);
                 let keys = sessions
                     .each()
                     .flat_map(|session| {
-                        super::super::workspaces::grouped_keys(&session.workspaces)
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>()
+                        super::super::visible_workspace_entries(
+                            &session.workspaces,
+                            &Default::default(),
+                            &self.config.sidebar_style.workspace_groups,
+                        )
+                        .into_iter()
+                        .filter_map(|(_, _, group)| group)
+                        .collect::<Vec<_>>()
                     })
                     .collect();
                 (index, keys)
@@ -362,6 +402,11 @@ impl SheprdWindow {
             } else {
                 collapsed.clear();
             }
+        }
+        #[cfg(feature = "moonframe")]
+        if cx.try_global::<super::project_groups::Groups>().is_some() {
+            cx.global_mut::<super::project_groups::Groups>()
+                .fold_all(fold);
         }
         cx.notify();
     }

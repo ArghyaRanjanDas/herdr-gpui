@@ -59,6 +59,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-layout", fl!("settings-chat-layout"))
                     .description(fl!("settings-chat-layout-description"))
+                    .stacked()
                     .control(ui::segmented(
                         theme,
                         "chat-layout-control",
@@ -74,6 +75,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-launcher", fl!("settings-chat-launcher"))
                     .description(fl!("settings-chat-launcher-description"))
+                    .stacked()
                     .control(ui::segmented(
                         theme,
                         "chat-launcher-control",
