@@ -36,6 +36,8 @@ use std::{
 
 const TICK: Duration = Duration::from_secs(2);
 const SCAN_EVERY: i64 = 30;
+/// Run a non-blocking passive WAL checkpoint once the WAL reaches 2 MiB.
+const WAL_CHECKPOINT_BYTES: u64 = 2 * 1024 * 1024;
 /// Failed runs in a row after which a script is paused.
 const FAILURES_TO_PAUSE: u32 = 3;
 /// How long shutdown waits for runs to stop.
@@ -161,6 +163,11 @@ pub fn serve(paths: &Paths) -> Result<()> {
     stop_sampler.store(true, Ordering::Relaxed);
     let _ = sampler.join();
     daemon.store.clear_beat()?;
+    if let Err(error) = daemon.store.wal_checkpoint_truncate_nowait() {
+        daemon
+            .log
+            .warn(format!("WAL checkpoint on exit failed: {error}"));
+    }
     served
 }
 
@@ -175,6 +182,7 @@ impl Daemon<'_> {
             let now = runner::now();
             self.store
                 .beat(std::process::id(), version(), started, now)?;
+            let mut checkpoint_due = false;
             if now >= next_scan {
                 match Settings::read(&self.paths.settings()) {
                     Ok(read) => self.settings = read,
@@ -184,6 +192,7 @@ impl Daemon<'_> {
                 }
                 self.refresh(now)?;
                 next_scan = now + SCAN_EVERY;
+                checkpoint_due = true;
             }
             if self.handle_requests(now)? {
                 return Ok(());
@@ -197,7 +206,17 @@ impl Daemon<'_> {
                 self.live.remove(&path);
                 self.finish(&path, run, ended)?;
             }
+            if checkpoint_due || self.store.wal_size() >= WAL_CHECKPOINT_BYTES {
+                self.checkpoint_wal();
+            }
             thread::sleep(TICK);
+        }
+    }
+
+    fn checkpoint_wal(&self) {
+        if let Err(error) = self.store.wal_checkpoint_passive() {
+            self.log
+                .warn(format!("passive WAL checkpoint failed: {error}"));
         }
     }
 

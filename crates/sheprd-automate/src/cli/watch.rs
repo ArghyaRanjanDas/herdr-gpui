@@ -17,7 +17,7 @@ const REDRAW: Duration = Duration::from_secs(2);
 
 pub fn run(paths: &Paths, out: &mut impl Write) -> Result<()> {
     loop {
-        let store = Store::open(&paths.database())?;
+        let store = Store::open_for_read(&paths.database())?;
         let settings = Settings::read(&paths.settings())?;
         let status = report::status(paths, &store, &settings, now())?;
         // Clear the screen and draw from the top.

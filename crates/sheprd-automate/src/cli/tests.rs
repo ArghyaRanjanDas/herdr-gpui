@@ -233,6 +233,10 @@ fn status_works_with_no_daemon_and_no_scripts() {
     assert!(!status.daemon.running);
     assert!(status.scripts.is_empty());
     assert_eq!(status.protocol, sheprd_automation::report::PROTOCOL);
+    assert!(
+        !paths.database().exists(),
+        "read-only status should not create a database file on disk"
+    );
 }
 
 #[test]
