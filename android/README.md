@@ -61,3 +61,17 @@ just android-fleet-ffi
 - `relay-key.pem`, optional `relay-key-previous.pem`, and `credential-secret`
 
 To enable live FCM delivery in a release APK, place your Firebase `google-services.json` in `android/app/` (debug and CI builds compile cleanly without it).
+
+## Installing & CI Releases
+
+`.github/workflows/android.yml` builds and tests Android on pull requests and publishes installable GitHub prereleases (`android-v<YYYYMMDD>.<run>`) from `main`:
+
+- **Direct install:** Open the latest `Sheprd Android` prerelease on GitHub Releases from your Android device, tap the `.apk` asset, and install it (or track the repo in Obtainium).
+- **Signed release builds & Play Store `.aab`:** Configure these secrets in the repository's `android` GitHub Environment:
+  - `ANDROID_KEYSTORE_BASE64` — base64-encoded PKCS12/JKS upload/release keystore (`base64 -i release.keystore | tr -d '\n'`)
+  - `ANDROID_KEYSTORE_PASSWORD` — keystore password
+  - `ANDROID_KEY_ALIAS` — signing key alias
+  - `ANDROID_KEY_PASSWORD` — signing key password
+  - `ANDROID_GOOGLE_SERVICES_JSON_BASE64` (optional) — base64-encoded `android/app/google-services.json` for FCM push notifications
+
+Once the keystore secrets are configured, CI signs both `Sheprd-android-<version>.apk` (sideloading) and `Sheprd-android-<version>.aab` (Google Play Console), verifies the APK signature with `apksigner`, prints the signing certificate's SHA-256 digest (for `sheprd-push-relay`'s `fcm/config.json` `signature_digests`), and attaches GitHub build provenance attestations.

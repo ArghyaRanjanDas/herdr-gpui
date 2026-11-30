@@ -590,7 +590,7 @@ jobs:
           # A plain assignment, so `set -e` stops on a failed request instead
           # of silently dropping the betas and shortening the notes.
           prereleases=$(gh api --paginate repos/sheprd-labs/sheprd/releases \
-            --jq '.[] | select(.prerelease and (.draft | not)) | .tag_name')
+            --jq '.[] | select(.prerelease and (.draft | not)) | .tag_name | select(test("^v[1-9][0-9]{7}\\.[1-9][0-9]*$"))')
           betas=()
           while IFS= read -r tag; do
             if [[ -n "$tag" ]]; then betas+=("$tag"); fi

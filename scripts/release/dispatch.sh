@@ -99,7 +99,7 @@ conclusion=$(gh run view "$run_id" --repo "$repo" --json conclusion --jq .conclu
 [[ "$conclusion" == success ]] || fail "Release run concluded: $conclusion"
 if [[ $channel == beta ]]; then
     published=$(gh api "repos/$repo/releases?per_page=10" \
-        --jq '[.[] | select(.prerelease and (.draft | not))][0].tag_name' 2>/dev/null || printf 'unknown')
+        --jq '[.[] | select(.prerelease and (.draft | not)) | .tag_name | select(test("^v[1-9][0-9]{7}\\.[1-9][0-9]*$"))][0] // "unknown"' 2>/dev/null || printf 'unknown')
     printf 'Beta %s completed successfully. Promote it with: just release-promote %s\n' \
         "$published" "${published#v}"
 else
