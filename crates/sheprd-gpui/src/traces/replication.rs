@@ -3,7 +3,7 @@
 use super::service::{self, Mailbox, Snapshot, Status};
 use crate::{SheprdWindow, teleport::Host, window::main_window::MainWindow};
 use sheprd_client::ScriptLimits;
-use sheprd_traces::{Store, sync};
+use sheprd_traces::{StoreReadPool, StoreWriterHandle, sync};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -112,7 +112,13 @@ impl Replication {
             .collect()
     }
 
-    pub(super) fn poll(&mut self, wanted: BTreeMap<String, Wanted>, mailbox: &Mailbox) {
+    pub(super) fn poll(
+        &mut self,
+        wanted: BTreeMap<String, Wanted>,
+        mailbox: &Mailbox,
+        writer: Option<&StoreWriterHandle>,
+        readers: Option<&StoreReadPool>,
+    ) {
         let now = Instant::now();
         let previous = self.peers.len();
         self.peers.retain(|key, _| wanted.contains_key(key)); // Drop cancels detached hosts.
@@ -162,6 +168,9 @@ impl Replication {
                 }
             }
         }
+        let (Some(writer), Some(readers)) = (writer, readers) else {
+            return;
+        };
         let running = self
             .peers
             .values()
@@ -179,10 +188,12 @@ impl Replication {
             let (sender, result) = mpsc::sync_channel(1);
             let host = peer.wanted.host.clone();
             let route = key.clone();
+            let writer = writer.clone();
+            let readers = readers.clone();
             match std::thread::Builder::new()
                 .name("traces-replication".into())
                 .spawn(move || {
-                    let _ = sender.send(run(&host, &route, &flag));
+                    let _ = sender.send(run(&host, &route, &flag, &writer, &readers));
                 }) {
                 Ok(_) => {
                     peer.job = Some(Job { cancelled, result });
@@ -200,44 +211,50 @@ impl Replication {
     }
 }
 
-fn run(host: &Host, route: &str, cancelled: &AtomicBool) -> sheprd_traces::Result<Outcome> {
-    let path = sheprd_traces::path().ok_or(sheprd_traces::Error::NoStateDirectory)?;
-    let mut store = Store::open(&path)?;
+fn run(
+    host: &Host,
+    route: &str,
+    cancelled: &AtomicBool,
+    writer: &StoreWriterHandle,
+    readers: &StoreReadPool,
+) -> sheprd_traces::Result<Outcome> {
     let mut more = true;
     for _ in 0..ROUNDS {
         if cancelled.load(Ordering::Acquire) {
             break;
         }
-        more = sync::exchange(
-            &mut store,
-            route,
-            chrono::Utc::now().timestamp_millis(),
-            |input| {
-                let mut output = Vec::new();
-                host.stream(
-                // i18n: data
-                "if command -v sheprd-acp >/dev/null 2>&1; then exec sheprd-acp traces exchange; else exec herdr-acp traces exchange; fi\n",
-                input,
-                &mut output,
-                ScriptLimits { output: sync::MAX_BYTES as u64, idle: Duration::from_secs(30) },
-                cancelled,
-            )?;
-                if cancelled.load(Ordering::Acquire) {
-                    return Err(sync::Error::Io(std::io::Error::from(
-                        std::io::ErrorKind::Interrupted,
-                    )));
-                }
-                Ok(output)
-            },
-        )?;
+        let request = readers
+            .with_read_only(|store| store.sync_request(route))?
+            .ok_or(sheprd_traces::Error::NoStateDirectory)?;
+        let input = sync::encode(&request)?;
+        let mut output = Vec::new();
+        host.stream(
+            // i18n: data
+            "if command -v sheprd-acp >/dev/null 2>&1; then exec sheprd-acp traces exchange; else exec herdr-acp traces exchange; fi\n",
+            input.as_slice(),
+            &mut output,
+            ScriptLimits { output: sync::MAX_BYTES as u64, idle: Duration::from_secs(30) },
+            cancelled,
+        )
+        .map_err(|error| sheprd_traces::Error::Sync(error.into()))?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(
+                sync::Error::Io(std::io::Error::from(std::io::ErrorKind::Interrupted)).into(),
+            );
+        }
+        let reply: sync::Response = sync::decode(&output)?;
+        let route_owned = route.to_owned();
+        let now = chrono::Utc::now().timestamp_millis();
+        more = writer
+            .write_low(move |store| store.sync_complete(&route_owned, &request, reply, now))?;
         if !more {
             break;
         }
     }
-    Ok(Outcome {
-        more,
-        snapshot: service::snapshot(&store)?,
-    })
+    let snapshot = readers
+        .with_read_only(service::snapshot)?
+        .ok_or(sheprd_traces::Error::NoStateDirectory)?;
+    Ok(Outcome { more, snapshot })
 }
 
 #[cfg(test)]

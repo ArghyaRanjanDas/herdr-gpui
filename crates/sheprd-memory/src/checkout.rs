@@ -56,6 +56,31 @@ impl Checkout {
         let head = std::fs::read_to_string(self.git_dir.join("HEAD")).ok()?;
         branch_of(&head)
     }
+
+    /// Local branch names currently present under `refs/heads`.
+    pub fn local_branches(&self) -> Result<Vec<String>> {
+        let output = sheprd_client::new_command("git")
+            .arg("--git-dir")
+            .arg(&self.common_dir)
+            .args(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|source| Error::Git {
+                dir: self.common_dir.clone(),
+                source,
+            })?;
+        if !output.status.success() {
+            return Ok(Vec::new());
+        }
+        let text = String::from_utf8(output.stdout).unwrap_or_default();
+        Ok(text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
 }
 
 /// The branch a `HEAD` file names.

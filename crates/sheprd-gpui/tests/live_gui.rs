@@ -72,6 +72,14 @@ fn native_traces() {
     assert!(log.contains("TRACES native PASS"), "{log}");
 }
 
+#[test]
+#[ignore = "requires active native desktop; synthetic Memory entries, no daemon"]
+fn native_memory() {
+    let (status, log) = run_fixture(&Fixture::Memory).expect("native Memory timed out");
+    assert!(status.success(), "native Memory failed: {status}");
+    assert!(log.contains("MEMORY native PASS"), "{log}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires active Linux desktop; GUI-only menu fixtures, no daemon"]
@@ -174,6 +182,7 @@ enum Fixture {
     WindowClose,
     GitHubQuota,
     Traces,
+    Memory,
     Sidebar,
     #[cfg(target_os = "linux")]
     ApplicationMenus,
@@ -265,6 +274,9 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
     if let Some(path) = std::env::var_os("HERDR_TEST_TRACES_CAPTURE") {
         command.env("HERDR_TEST_TRACES_CAPTURE", path);
     }
+    if let Some(path) = std::env::var_os("HERDR_TEST_MEMORY_CAPTURE") {
+        command.env("HERDR_TEST_MEMORY_CAPTURE", path);
+    }
     match fixture {
         #[cfg(target_os = "macos")]
         Fixture::WindowClose => {
@@ -275,6 +287,9 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
         }
         Fixture::Traces => {
             command.env("HERDR_TEST_TRACES_ONLY", "1");
+        }
+        Fixture::Memory => {
+            command.env("HERDR_TEST_MEMORY_ONLY", "1");
         }
         Fixture::Sidebar => {}
         #[cfg(target_os = "linux")]

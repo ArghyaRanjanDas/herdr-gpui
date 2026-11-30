@@ -14,6 +14,10 @@ const PROGRAMS: [&str; 2] = ["claude", "codex"];
 /// the `PATH` it was given.
 const LOGIN_SHELL: &str = "login-shell";
 
+/// A login shell whose `PATH` is the test's own, so the agents a host's
+/// `/etc/paths` or profile adds (as on CI's macOS VMs) are never found.
+const LOGIN_SHELL: &str = "login-shell";
+
 /// Runs the opening script for `checkout` with `bin` first on `PATH`.
 fn open(dir: &Path, checkout: &Path, bin: &Path) -> Result<(repo::RepoInfo, Extras)> {
     open_within(dir, checkout, bin, Duration::from_secs(10))

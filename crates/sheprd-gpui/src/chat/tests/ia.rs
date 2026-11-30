@@ -15,6 +15,7 @@ fn prompts_steps_and_prose_share_one_column(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     view.update(cx, |view, cx| {
         view.set_chat_layout_with(ChatLayoutMode::IA, |_| Ok(()), cx)
     });

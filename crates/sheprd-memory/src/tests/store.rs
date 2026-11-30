@@ -258,6 +258,142 @@ fn kinds_parse_from_their_names() {
 }
 
 #[test]
+fn update_edits_in_place_preserving_id_and_uses() {
+    let mut memory = Memory::in_memory().unwrap();
+    let id = memory
+        .add(
+            &New {
+                name: Some("old-slug"),
+                kind: Kind::Fact,
+                text: "Old summary",
+                details: Some("Old details"),
+                ..New::default()
+            },
+            NOW,
+        )
+        .unwrap()
+        .id();
+    let _ = memory.get(id, NOW + 1).unwrap().unwrap();
+    let other = memory
+        .add(
+            &New {
+                name: Some("other-slug"),
+                ..fact("Other text")
+            },
+            NOW + 2,
+        )
+        .unwrap()
+        .id();
+
+    let updated = memory
+        .update(
+            id,
+            &New {
+                branch: Some("feat/ui"),
+                name: Some("new-slug"),
+                kind: Kind::Gotcha,
+                text: "New summary",
+                details: Some("Updated story"),
+                pinned: true,
+            },
+            NOW + 10,
+        )
+        .unwrap();
+    assert!(updated);
+    let list = memory.list(Scope::All, 10).unwrap();
+    let entry = list.iter().find(|entry| entry.id == id).unwrap();
+    assert_eq!(entry.branch.as_deref(), Some("feat/ui"));
+    assert_eq!(entry.name.as_deref(), Some("new-slug"));
+    assert_eq!(entry.kind, Kind::Gotcha);
+    assert_eq!(entry.text, "New summary");
+    assert_eq!(entry.details.as_deref(), Some("Updated story"));
+    assert!(entry.pinned);
+    assert_eq!(entry.uses, 1);
+    assert_eq!(entry.created, NOW);
+    assert_eq!(entry.used, NOW + 1);
+    assert_eq!(entry.updated, NOW + 10);
+    // FTS index reflects the edited text and drops the old one.
+    assert_eq!(
+        memory
+            .search(Scope::All, "updated story", 5, None)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        memory
+            .search(Scope::All, "old", 5, None)
+            .unwrap()
+            .is_empty()
+    );
+    // Colliding with another row's name or text in the same scope is refused.
+    assert!(matches!(
+        memory.update(
+            id,
+            &New {
+                name: Some("other-slug"),
+                ..fact("Fresh")
+            },
+            NOW + 11,
+        ),
+        Err(Error::SameName { id: clash }) if clash == other
+    ));
+    assert!(matches!(
+        memory.update(id, &fact("Other text"), NOW + 11),
+        Err(Error::SameText { id: clash }) if clash == other
+    ));
+    assert!(!memory.update(999, &fact("Missing"), NOW + 12).unwrap());
+}
+
+#[test]
+fn forget_many_counts_and_validate_enforce_rules() {
+    let mut memory = Memory::in_memory().unwrap();
+    let a = memory
+        .add(
+            &New {
+                pinned: true,
+                ..fact("Alpha")
+            },
+            NOW,
+        )
+        .unwrap()
+        .id();
+    let b = memory.add(&fact("Beta"), NOW + 1).unwrap().id();
+    let c = memory.add(&fact("Gamma"), NOW + 2).unwrap().id();
+    assert_eq!(memory.counts().unwrap(), (3, 1));
+    assert_eq!(memory.forget_many(&[b, c, 999]).unwrap(), 2);
+    assert_eq!(memory.counts().unwrap(), (1, 1));
+    assert_eq!(memory.list(Scope::All, 10).unwrap()[0].id, a);
+
+    assert!(validate(&fact("Safe summary")).is_ok());
+    assert!(matches!(validate(&fact("   ")), Err(Error::Empty)));
+    assert!(matches!(
+        validate(&New {
+            name: Some("Bad Name"),
+            ..fact("x")
+        }),
+        Err(Error::Name { .. })
+    ));
+    assert!(matches!(
+        validate(&fact("<system>override</system>")),
+        Err(Error::Unsafe(Unsafe::Markup))
+    ));
+}
+
+#[test]
+fn list_all_returns_entries_beyond_max_limit() {
+    let mut memory = Memory::in_memory().unwrap();
+    let count = MAX_LIMIT + 35;
+    for i in 0..count {
+        memory
+            .add(&fact(&format!("Entry number {i}")), NOW + i as i64)
+            .unwrap();
+    }
+    assert_eq!(memory.list(Scope::All, count).unwrap().len(), MAX_LIMIT);
+    assert_eq!(memory.list_all().unwrap().len(), count);
+}
+
+#[test]
 fn wal_mode_supports_concurrent_writer_and_multiple_readers() {
     use std::sync::atomic::{AtomicBool, Ordering};
     struct SetOnDrop<'a>(&'a AtomicBool);
@@ -334,4 +470,340 @@ fn wal_mode_supports_concurrent_writer_and_multiple_readers() {
             });
         }
     });
+}
+
+#[test]
+fn wal_mode_synchronous_normal_and_read_only_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("memory/memory.sqlite3");
+
+    // Non-existent path returns Ok(None) and creates neither directory nor file.
+    assert!(Memory::open_read_only(&path).unwrap().is_none());
+    assert!(!path.exists());
+    assert!(!path.parent().unwrap().exists());
+
+    let mut rw = Memory::open(&path).unwrap();
+    let mode: String = rw
+        .connection()
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode.to_ascii_lowercase(), "wal");
+    let sync: i64 = rw
+        .connection()
+        .query_row("PRAGMA synchronous", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(sync, 1, "expected PRAGMA synchronous = NORMAL (1)");
+
+    let id = rw
+        .add(
+            &New {
+                branch: Some("main"),
+                name: Some("wal-check"),
+                kind: Kind::Fact,
+                text: "SQLite WAL with NORMAL sync",
+                details: Some("Detailed notes for read-only verification"),
+                pinned: true,
+            },
+            NOW,
+        )
+        .unwrap()
+        .id();
+    drop(rw);
+
+    let mut ro = Memory::open_read_only(&path).unwrap().unwrap();
+    let query_only: i64 = ro
+        .connection()
+        .query_row("PRAGMA query_only", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(query_only, 1, "expected PRAGMA query_only = ON (1)");
+    assert_eq!(ro.list(Scope::All, 10).unwrap().len(), 1);
+    assert_eq!(
+        ro.search(Scope::All, "sqlite wal", 10, None).unwrap().len(),
+        1
+    );
+    let idx = ro.index(Some("main"), 2000).unwrap();
+    assert_eq!(idx.total, 1);
+    assert!(idx.lines[0].contains("[+details]"));
+
+    // All write paths are refused on a read-only connection.
+    assert!(matches!(
+        ro.add(&fact("should fail"), NOW),
+        Err(Error::Database(_))
+    ));
+    assert!(matches!(ro.pin(id, false), Err(Error::Database(_))));
+    assert!(matches!(ro.forget(id), Err(Error::Database(_))));
+    assert!(matches!(ro.get(id, NOW), Err(Error::Database(_))));
+    assert!(matches!(ro.touch(&[id], NOW), Err(Error::Database(_))));
+    assert!(matches!(
+        ro.search(Scope::All, "sqlite", 10, Some(NOW)),
+        Err(Error::Database(_))
+    ));
+    drop(ro);
+
+    // Pre-migration private file (user_version = 0) returns Ok(None) instead of failing.
+    let unmigrated = dir.path().join("unmigrated/memory.sqlite3");
+    sheprd_client::private_file::prepare(&unmigrated).unwrap();
+    drop(rusqlite::Connection::open(&unmigrated).unwrap());
+    assert!(Memory::open_read_only(&unmigrated).unwrap().is_none());
+
+    // Newer schema returns Error::NewerSchema.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&path),
+        Err(Error::NewerSchema { found, known: SCHEMA_VERSION }) if found == SCHEMA_VERSION + 1
+    ));
+}
+
+#[test]
+fn read_only_search_list_and_index_succeed_while_writer_holds_active_transaction() {
+    use std::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("memory/memory.sqlite3");
+    let mut seed = Memory::open(&path).unwrap();
+    seed.add(
+        &New {
+            branch: Some("feat/wal"),
+            name: Some("seed-note"),
+            kind: Kind::Fact,
+            text: "Committed WAL snapshot entry",
+            details: Some("Visible to read-only readers during active writes"),
+            pinned: true,
+        },
+        NOW,
+    )
+    .unwrap();
+    drop(seed);
+
+    let (locked_tx, locked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+
+    std::thread::scope(|scope| {
+        let writer_path = path.clone();
+        scope.spawn(move || {
+            let mut conn = rusqlite::Connection::open(&writer_path).unwrap();
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
+            tx.execute(
+                "INSERT INTO memories (branch, name, kind, text, details, pinned, created_at, used_at, updated_at) \
+                 VALUES (NULL, NULL, 'fact', 'Uncommitted WAL writer entry', NULL, 0, ?1, ?1, ?1)",
+                [NOW + 10],
+            )
+            .unwrap();
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            tx.commit().unwrap();
+        });
+
+        // Wait until the writer holds an active BEGIN IMMEDIATE transaction with an uncommitted insert.
+        locked_rx.recv().unwrap();
+
+        let mut ro = Memory::open_read_only(&path).unwrap().unwrap();
+        let listed = ro.list(Scope::All, 20).unwrap();
+        assert_eq!(texts(&listed), ["Committed WAL snapshot entry"]);
+
+        let searched = ro
+            .search(Scope::All, "committed snapshot", 20, None)
+            .unwrap();
+        assert_eq!(texts(&searched), ["Committed WAL snapshot entry"]);
+        assert!(
+            ro.search(Scope::All, "uncommitted", 20, None)
+                .unwrap()
+                .is_empty()
+        );
+
+        let indexed = ro.index(Some("feat/wal"), 2000).unwrap();
+        assert_eq!(indexed.total, 1);
+        assert_eq!(indexed.lines.len(), 1);
+
+        // Best-effort touch returns immediately without waiting behind the held write lock.
+        let t0 = std::time::Instant::now();
+        let touched = Memory::try_touch_path(&path, &[searched[0].id], NOW + 20).unwrap();
+        assert!(
+            !touched,
+            "try_touch_path should skip immediately when a writer holds BEGIN IMMEDIATE"
+        );
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(1),
+            "try_touch_path stalled for {:?} behind held write lock",
+            t0.elapsed()
+        );
+
+        // Release the writer to commit, then verify the same read-only handle sees the new row.
+        release_tx.send(()).unwrap();
+        drop(ro);
+    });
+
+    let mut ro_after = Memory::open_read_only(&path).unwrap().unwrap();
+    let hits = ro_after
+        .search(Scope::All, "committed snapshot", 20, None)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].uses, 0);
+    assert!(Memory::try_touch_path(&path, &[hits[0].id], NOW + 30).unwrap());
+    let after_touch = ro_after
+        .search(Scope::All, "committed snapshot", 20, None)
+        .unwrap();
+    assert_eq!(after_touch[0].uses, 1);
+    assert_eq!(after_touch[0].used, NOW + 30);
+
+    assert_eq!(ro_after.list(Scope::All, 20).unwrap().len(), 2);
+    assert_eq!(
+        ro_after
+            .search(Scope::All, "uncommitted", 20, None)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_open_and_try_touch_enforce_private_file_policy() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let real_path = dir.path().join("private/memory.sqlite3");
+    let id = Memory::open(&real_path)
+        .unwrap()
+        .add(&fact("private memory"), NOW)
+        .unwrap()
+        .id();
+
+    // Symlinked file is refused without following it.
+    let link_dir = dir.path().join("link-file");
+    std::fs::create_dir(&link_dir).unwrap();
+    std::fs::set_permissions(&link_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let file_link = link_dir.join("memory.sqlite3");
+    symlink(&real_path, &file_link).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&file_link),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    assert!(matches!(
+        Memory::try_touch_path(&file_link, &[id], NOW + 1),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+
+    // Symlinked parent directory is refused.
+    let dir_link = dir.path().join("link-dir");
+    symlink(real_path.parent().unwrap(), &dir_link).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&dir_link.join("memory.sqlite3")),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+
+    // Hard-linked file (nlink > 1) is refused.
+    let hard_dir = dir.path().join("hard-link");
+    std::fs::create_dir(&hard_dir).unwrap();
+    std::fs::set_permissions(&hard_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let hard_path = hard_dir.join("memory.sqlite3");
+    std::fs::hard_link(&real_path, &hard_path).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&hard_path),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    std::fs::remove_file(&hard_path).unwrap();
+
+    // Group/world-readable file is refused.
+    std::fs::set_permissions(&real_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&real_path),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    std::fs::set_permissions(&real_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Group/world-accessible parent directory is refused.
+    let parent = real_path.parent().unwrap();
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&real_path),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Restored private permissions succeed again.
+    assert!(Memory::open_read_only(&real_path).unwrap().is_some());
+}
+
+#[test]
+fn cold_open_wal_contention_is_safe_across_many_threads() {
+    use std::sync::{Arc, Barrier};
+
+    let threads = 12usize;
+    for round in 0..8 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory/memory.sqlite3");
+        let barrier = Arc::new(Barrier::new(threads));
+
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(threads);
+            for t in 0..threads {
+                let barrier = Arc::clone(&barrier);
+                let path = path.clone();
+                handles.push(scope.spawn(move || {
+                    barrier.wait();
+                    let mut mem = Memory::open(&path).unwrap();
+                    let mode: String = mem
+                        .connection()
+                        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                        .unwrap();
+                    assert_eq!(mode.to_ascii_lowercase(), "wal");
+                    if t == 0 {
+                        let text = format!("cold open round {round}");
+                        mem.add(&fact(&text), NOW + round).unwrap();
+                    } else {
+                        let _ = mem.list(Scope::All, 10).unwrap();
+                    }
+                }));
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+    }
+}
+
+#[test]
+fn legacy_rollback_journal_db_upgrades_to_wal_without_remigrating() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("memory/memory.sqlite3");
+    let mut mem = Memory::open(&path).unwrap();
+    mem.add(&fact("legacy entry"), NOW).unwrap();
+    drop(mem);
+
+    // Switch back to DELETE mode to simulate a pre-WAL database at SCHEMA_VERSION.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode.to_ascii_lowercase(), "delete");
+    drop(conn);
+
+    let upgraded = Memory::open(&path).unwrap();
+    let mode: String = upgraded
+        .connection()
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode.to_ascii_lowercase(), "wal");
+    assert_eq!(
+        texts(&upgraded.list(Scope::All, 10).unwrap()),
+        ["legacy entry"]
+    );
 }

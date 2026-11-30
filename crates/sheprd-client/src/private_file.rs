@@ -80,6 +80,21 @@ fn create_file(path: &Path) -> io::Result<()> {
         .map(drop)
 }
 
+/// Checks that an existing `path` and its parent directory are private without
+/// creating either. Returns `Ok(false)` when either does not exist yet,
+/// `Ok(true)` when both exist and satisfy the private-file policy, or
+/// `Err(Error::NotPrivate)` when an existing directory or file is a symlink,
+/// hard-linked, or accessible to other users.
+pub fn check_existing(path: &Path) -> Result<bool> {
+    let directory = path.parent().ok_or_else(|| Error::NotPrivate {
+        path: path.to_owned(),
+    })?;
+    if !check_if_exists(directory, true)? {
+        return Ok(false);
+    }
+    check_if_exists(path, false)
+}
+
 /// The directory or file must be ours, not a link, and the file must have
 /// one name. Neither may grant the group or others anything: issue
 /// bodies, run messages, and paths go in. Permissions are not repaired;
@@ -89,12 +104,31 @@ fn check(path: &Path, directory: bool) -> Result<()> {
         path: path.to_owned(),
         source,
     })?;
+    verify(path, &metadata, directory)
+}
+
+fn check_if_exists(path: &Path, directory: bool) -> Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => {
+            return Err(Error::Prepare {
+                path: path.to_owned(),
+                source,
+            });
+        }
+    };
+    verify(path, &metadata, directory)?;
+    Ok(true)
+}
+
+fn verify(path: &Path, metadata: &fs::Metadata, directory: bool) -> Result<()> {
     let kind = if directory {
         metadata.is_dir()
     } else {
         metadata.is_file()
     };
-    if !kind || metadata.file_type().is_symlink() || !owned(&metadata, directory) {
+    if !kind || metadata.file_type().is_symlink() || !owned(metadata, directory) {
         return Err(Error::NotPrivate {
             path: path.to_owned(),
         });

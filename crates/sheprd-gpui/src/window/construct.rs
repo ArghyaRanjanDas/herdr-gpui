@@ -269,6 +269,7 @@ impl SheprdWindow {
             mark_layer,
             marked: String::new(),
             marked_selection: None,
+            memory: Default::default(),
             menu,
             menu_bar_visible,
             merged_cleanup: Default::default(),
@@ -378,15 +379,23 @@ impl SheprdWindow {
         // Quitting need not drop this window, so its SSH children (port
         // forwards and listening-port tunnels) are killed here rather than
         // left forwarding after the app is gone.
-        cx.on_app_quit(|this, _| {
+        cx.on_app_quit(|this, cx| {
             this.port_forwards.stop_all();
             this.tunnels.close_all();
             this.flush_undo_close();
-            async {}
+            let memory_flush = this.flush_memory_on_quit(cx);
+            async move {
+                memory_flush.await;
+            }
         })
         .detach();
-        // Closing the window, the tabs it hid for undo still close.
-        cx.on_release(|this, _| this.flush_undo_close()).detach();
+        // Closing the window, the tabs it hid for undo still close, and any
+        // staged memory deletions commit before app exit.
+        cx.on_release(|this, cx| {
+            this.flush_undo_close();
+            this.flush_memory_on_release(cx);
+        })
+        .detach();
         #[cfg(feature = "integration-test")]
         if sidebar_test {
             this._poll = Task::ready(());

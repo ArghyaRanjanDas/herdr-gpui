@@ -118,6 +118,10 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
         crate::traces::native::start(handle, cx);
         return;
     }
+    if std::env::var_os("HERDR_TEST_MEMORY_ONLY").is_some() {
+        crate::memory::native::start(handle, cx);
+        return;
+    }
     if std::env::var_os("HERDR_TEST_GITHUB_QUOTA_ONLY").is_some() {
         cx.spawn(async move |cx| match quota::run(handle, cx).await {
             Ok(()) => {

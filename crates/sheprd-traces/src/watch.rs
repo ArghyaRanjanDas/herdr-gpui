@@ -4,7 +4,8 @@
 //! anything a watcher missed (an overflowed queue, a root created later);
 //! with nothing new it only compares file sizes.
 use crate::{
-    Host, Report, Result, Root, Store, index, index_paths, redact::Redactor, scan::session_file,
+    Host, Report, Result, Root, Store, StoreWriterHandle, index, index_paths,
+    index_paths_with_writer, index_with_writer, redact::Redactor, scan::session_file,
 };
 use notify::{RecursiveMode, Watcher};
 use std::{
@@ -55,7 +56,7 @@ pub fn watch(
     };
     watch_loop(
         Scan {
-            store,
+            backend: Backend::Direct(store),
             host,
             roots,
             redactor,
@@ -69,8 +70,92 @@ pub fn watch(
     )
 }
 
+/// Indexes everything and follows changes using a read-only `reader` for file
+/// cursor lookups and snapshots while committing changed files through
+/// `writer`'s low-priority lane.
+#[allow(clippy::too_many_arguments)]
+pub fn watch_with_writer(
+    reader: &Store,
+    writer: &StoreWriterHandle,
+    host: &Host,
+    roots: &[Root],
+    redactor: &Redactor,
+    stop: &AtomicBool,
+    now: impl Fn() -> i64,
+    changed: impl FnMut(&Store, Tick<'_>) -> ControlFlow<()>,
+) -> Result<()> {
+    let (sender, events) = mpsc::channel();
+    let follower = Follower {
+        watcher: notify::recommended_watcher(sender)?,
+        watched: vec![false; roots.len()],
+        parents: BTreeSet::new(),
+        aliases: Vec::new(),
+    };
+    watch_loop(
+        Scan {
+            backend: Backend::Writer { reader, writer },
+            host,
+            roots,
+            redactor,
+            stop,
+        },
+        follower,
+        events,
+        now,
+        changed,
+        Instant::now,
+    )
+}
+
+enum Backend<'a> {
+    Direct(&'a mut Store),
+    Writer {
+        reader: &'a Store,
+        writer: &'a StoreWriterHandle,
+    },
+}
+
+impl Backend<'_> {
+    fn store(&self) -> &Store {
+        match self {
+            Self::Direct(store) => store,
+            Self::Writer { reader, .. } => reader,
+        }
+    }
+
+    fn index(
+        &mut self,
+        host: &Host,
+        roots: &[Root],
+        redactor: &Redactor,
+        now: i64,
+    ) -> Result<Report> {
+        match self {
+            Self::Direct(store) => index(store, host, roots, redactor, now),
+            Self::Writer { reader, writer } => {
+                index_with_writer(reader, writer, host, roots, redactor, now)
+            }
+        }
+    }
+
+    fn index_paths(
+        &mut self,
+        host: &Host,
+        roots: &[Root],
+        paths: &[PathBuf],
+        redactor: &Redactor,
+    ) -> Result<Report> {
+        match self {
+            Self::Direct(store) => index_paths(store, host, roots, paths, redactor),
+            Self::Writer { reader, writer } => {
+                index_paths_with_writer(reader, writer, host, roots, paths, redactor)
+            }
+        }
+    }
+}
+
 struct Scan<'a> {
-    store: &'a mut Store,
+    backend: Backend<'a>,
     host: &'a Host,
     roots: &'a [Root],
     redactor: &'a Redactor,
@@ -86,15 +171,15 @@ fn watch_loop(
     clock: impl Fn() -> Instant,
 ) -> Result<()> {
     let Scan {
-        store,
+        mut backend,
         host,
         roots,
         redactor,
         stop,
     } = scan;
     follower.follow(roots);
-    let report = index(store, host, roots, redactor, now())?;
-    if tick(store, &report, &mut changed).is_break() {
+    let report = backend.index(host, roots, redactor, now())?;
+    if tick(backend.store(), &report, &mut changed).is_break() {
         return Ok(());
     }
     let mut rescan_at = clock() + RESCAN;
@@ -124,17 +209,17 @@ fn watch_loop(
                     || (seen == Seen::Parent && follower.follow(roots));
                 let report = if rescan {
                     follower.follow(roots);
-                    let report = index(store, host, roots, redactor, now())?;
+                    let report = backend.index(host, roots, redactor, now())?;
                     rescan_at = clock() + RESCAN;
                     report
                 } else {
                     let paths: Vec<PathBuf> = paths.into_iter().collect();
-                    index_paths(store, host, roots, &paths, redactor)?
+                    backend.index_paths(host, roots, &paths, redactor)?
                 };
                 let flow = if rescan && report.sessions.is_empty() {
-                    changed(store, Tick::Idle)
+                    changed(backend.store(), Tick::Idle)
                 } else {
-                    tick(store, &report, &mut changed)
+                    tick(backend.store(), &report, &mut changed)
                 };
                 if flow.is_break() {
                     break;
@@ -142,11 +227,11 @@ fn watch_loop(
             }
             Err(mpsc::RecvTimeoutError::Timeout) if clock() >= rescan_at => {
                 follower.follow(roots);
-                let report = index(store, host, roots, redactor, now())?;
+                let report = backend.index(host, roots, redactor, now())?;
                 let flow = if report.sessions.is_empty() {
-                    changed(store, Tick::Idle)
+                    changed(backend.store(), Tick::Idle)
                 } else {
-                    tick(store, &report, &mut changed)
+                    tick(backend.store(), &report, &mut changed)
                 };
                 if flow.is_break() {
                     break;

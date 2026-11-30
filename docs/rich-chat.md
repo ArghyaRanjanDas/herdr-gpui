@@ -443,6 +443,17 @@ composer shows that meter in its header, when the pane is wide enough.
 
 ## Tool calls
 
+During a turn, the tool activity pane above the composer shows up to five rows.
+**By tool** groups calls by kind and shows the count and latest call in each
+group. A group keeps pending, running, failed and stopped states visible even
+when a newer call succeeds. Expand the group to inspect individual calls.
+Screen readers can expand and collapse both groups and completed-turn summaries.
+**Timeline** shows calls in the order
+they started. Scroll up to read earlier calls and click **Latest** to follow
+new calls again. At the end of the turn, click the tool-call count beneath the
+reply to reopen the pane. Selecting a call opens its original card at its place
+in the conversation. Permission requests stay beside the composer.
+
 A folded tool call says what it did: the command, file, search, or sub-agent
 task. Click anywhere on its header to open or fold it. Screen readers hear the
 same expanded state and can use the Expand and Collapse actions.

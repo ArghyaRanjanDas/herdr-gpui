@@ -16,6 +16,7 @@ fn bubbles_nest_a_tools_body_under_its_header(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    overlay::show_tool_card(&view, &program, 3, cx);
     let switch = |mode, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |view, cx| {
             view.set_chat_layout_with(mode, |_| Ok(()), cx)

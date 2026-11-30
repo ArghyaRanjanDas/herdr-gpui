@@ -62,7 +62,10 @@ impl Counts {
     fn count(self, panel: ActivityPanel) -> Option<Count> {
         match panel {
             ActivityPanel::Overview => Some(self.needs),
-            ActivityPanel::Workspaces | ActivityPanel::Usage | ActivityPanel::Traces => None,
+            ActivityPanel::Workspaces
+            | ActivityPanel::Usage
+            | ActivityPanel::Traces
+            | ActivityPanel::Memory => None,
             ActivityPanel::Ports => Some(self.ports),
             ActivityPanel::PullRequests => Some(self.pull_requests),
             ActivityPanel::Issues => Some(self.issues),

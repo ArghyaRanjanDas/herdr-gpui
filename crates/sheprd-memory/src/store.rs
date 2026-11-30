@@ -1,8 +1,13 @@
 //! One repository's memory, open: the schema, writes, and the three reads
 //! (listing, search, and the index an agent sees before it starts).
 use crate::{Added, Entry, Error, Index, Kind, New, Result, Scope, safety};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
-use std::{path::Path, time::Duration};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
+};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// The newest schema this build reads and writes.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -23,6 +28,8 @@ pub const MAX_LIMIT: usize = 200;
 
 /// How long a write waits for another process's transaction.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Backoff interval when retrying `SQLITE_BUSY` / `SQLITE_LOCKED` during cold WAL enablement.
+const WAL_RETRY_SLEEP: Duration = Duration::from_millis(10);
 
 /// IDs use AUTOINCREMENT so that one is never reused: a `forget` from an
 /// agent that saw an entry before another forgot it cannot remove a newer
@@ -84,6 +91,53 @@ impl Memory {
         Self::with(Connection::open(path)?, true)
     }
 
+    /// Opens an existing, migrated memory database strictly read-only without
+    /// creating files, running migrations, or taking any write lock.
+    ///
+    /// Enforces the same private directory and file policy as [`Self::open`]
+    /// without creating missing paths. Returns `Ok(None)` when `path` does not
+    /// yet exist or has not yet been migrated to [`SCHEMA_VERSION`]. Returns
+    /// [`Error::NewerSchema`] when the database was migrated by a newer build.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !sheprd_client::private_file::check_existing(path)? {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::CannotOpen =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        connection.set_transaction_behavior(TransactionBehavior::Deferred);
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "query_only", "ON")?;
+        let found = user_version(&connection)?;
+        if found > SCHEMA_VERSION {
+            return Err(Error::NewerSchema {
+                found,
+                known: SCHEMA_VERSION,
+            });
+        }
+        if found != SCHEMA_VERSION {
+            return Ok(None);
+        }
+        Ok(Some(Self { connection }))
+    }
+
+    /// Opens `path` read-only when it already exists at [`SCHEMA_VERSION`],
+    /// falling back to [`Self::open`] to create or migrate it otherwise.
+    pub fn open_for_read(path: &Path) -> Result<Self> {
+        if let Some(memory) = Self::open_read_only(path)? {
+            return Ok(memory);
+        }
+        Self::open(path)
+    }
+
     #[cfg(test)]
     pub(crate) fn in_memory() -> Result<Self> {
         Self::with(Connection::open_in_memory()?, false)
@@ -98,7 +152,7 @@ impl Memory {
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
-        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let found = user_version(&connection)?;
         if found > SCHEMA_VERSION {
             return Err(Error::NewerSchema {
                 found,
@@ -106,10 +160,7 @@ impl Memory {
             });
         }
         if on_disk {
-            let mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
-            if !mode.eq_ignore_ascii_case("wal") {
-                connection.pragma_update(None, "journal_mode", "wal")?;
-            }
+            enable_wal(&connection)?;
         }
         if found < SCHEMA_VERSION {
             let transaction =
@@ -225,12 +276,171 @@ impl Memory {
         Ok(found)
     }
 
+    /// Updates entry `id` in place at `now` (Unix seconds), keeping its ID,
+    /// use count, and timestamps other than `updated_at`; returns false when
+    /// there is no entry with that ID.
+    pub fn update(&mut self, id: i64, edit: &New<'_>, now: i64) -> Result<bool> {
+        let text = checked(edit.text, "text", MAX_TEXT)?;
+        let details = edit
+            .details
+            .map(|details| checked(details, "details", MAX_DETAILS))
+            .transpose()?
+            .filter(|details| !details.is_empty());
+        let name = edit.name.map(name).transpose()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: bool = transaction
+            .query_row("SELECT 1 FROM memories WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !exists {
+            return Ok(false);
+        }
+        if let Some(other) = find(&transaction, "text", edit.branch, text)?
+            && other != id
+        {
+            return Err(Error::SameText { id: other });
+        }
+        if let Some(slug) = name
+            && let Some(other) = find(&transaction, "name", edit.branch, slug)?
+            && other != id
+        {
+            return Err(Error::SameName { id: other });
+        }
+        let changed = transaction.execute(
+            "UPDATE memories SET branch = ?2, name = ?3, kind = ?4, text = ?5, details = ?6, \
+             pinned = ?7, updated_at = ?8 WHERE id = ?1",
+            params![
+                id,
+                edit.branch,
+                name,
+                edit.kind.as_str(),
+                text,
+                details,
+                edit.pinned,
+                now
+            ],
+        )? > 0;
+        if edit.pinned {
+            within_pins(&transaction)?;
+        }
+        transaction.commit()?;
+        Ok(changed)
+    }
+
     /// Forgets entry `id`; false when there was none.
     pub fn forget(&mut self, id: i64) -> Result<bool> {
         Ok(self
             .connection
             .execute("DELETE FROM memories WHERE id = ?1", [id])?
             > 0)
+    }
+
+    /// Forgets every entry in `ids` atomically; returns how many were removed.
+    pub fn forget_many(&mut self, ids: &[i64]) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut removed = 0;
+        {
+            let mut statement = transaction.prepare("DELETE FROM memories WHERE id = ?1")?;
+            for &id in ids {
+                removed += statement.execute([id])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(removed)
+    }
+
+    /// How many entries this repository holds in all, and how many are pinned.
+    pub fn counts(&self) -> Result<(usize, usize)> {
+        let (total, pinned): (i64, i64) = self.connection.query_row(
+            "SELECT count(*), coalesce(sum(pinned), 0) FROM memories",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((
+            usize::try_from(total).unwrap_or(0),
+            usize::try_from(pinned).unwrap_or(0),
+        ))
+    }
+
+    /// Marks `ids` used at `now` (Unix seconds) in one transaction.
+    pub fn touch(&mut self, ids: &[i64], now: i64) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for &id in ids {
+            touch(&transaction, id, now)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Best-effort non-blocking update that marks `ids` used at `now` (Unix
+    /// seconds) on an existing, private, current-schema database.
+    ///
+    /// Uses a zero busy timeout so callers (such as CLI/MCP `memory search`)
+    /// never wait behind an active writer. Returns `Ok(true)` when updated, or
+    /// `Ok(false)` immediately on `SQLITE_BUSY` / `SQLITE_LOCKED`, read-only
+    /// permissions, or when the database is missing or unmigrated.
+    pub fn try_touch_path(path: &Path, ids: &[i64], now: i64) -> Result<bool> {
+        if ids.is_empty() || !sheprd_client::private_file::check_existing(path)? {
+            return Ok(false);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if matches!(
+                    error.code,
+                    rusqlite::ErrorCode::CannotOpen
+                        | rusqlite::ErrorCode::ReadOnly
+                        | rusqlite::ErrorCode::DatabaseBusy
+                        | rusqlite::ErrorCode::DatabaseLocked
+                ) =>
+            {
+                return Ok(false);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        connection.busy_timeout(Duration::ZERO)?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        let found: i64 = match connection.pragma_query_value(None, "user_version", |row| row.get(0))
+        {
+            Ok(version) => version,
+            Err(error) if is_busy(&error) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if found != SCHEMA_VERSION {
+            return Ok(false);
+        }
+        let transaction = match connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        {
+            Ok(transaction) => transaction,
+            Err(error) if is_busy_or_readonly(&error) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        for &id in ids {
+            match touch(&transaction, id, now) {
+                Ok(()) => {}
+                Err(Error::Database(error)) if is_busy_or_readonly(&error) => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        }
+        match transaction.commit() {
+            Ok(()) => Ok(true),
+            Err(error) if is_busy_or_readonly(&error) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The entries `scope` sees, pinned first, then most recently used, at
@@ -242,6 +452,18 @@ impl Memory {
              ORDER BY m.pinned DESC, m.used_at DESC, m.id DESC LIMIT ?3"
         ))?;
         let rows = statement.query_map(params![all, branch, bounded(limit)], entry)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every entry this repository holds (up to [`MAX_ENTRIES`]), pinned first
+    /// then most recently used, for UI browsers that inspect the whole store
+    /// without clamping to [`MAX_LIMIT`].
+    pub fn list_all(&self) -> Result<Vec<Entry>> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {COLUMNS} FROM memories m \
+             ORDER BY m.pinned DESC, m.used_at DESC, m.id DESC LIMIT ?1"
+        ))?;
+        let rows = statement.query_map([i64::from(MAX_ENTRIES)], entry)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -261,24 +483,25 @@ impl Memory {
         if words.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(now) = touch else {
-            let mut found = matching(&self.connection, scope, &words.join(" AND "), limit)?;
+        let found = {
+            let read_tx = read_transaction(&self.connection)?;
+            let mut found = matching(&read_tx, scope, &words.join(" AND "), limit)?;
             if found.is_empty() && words.len() > 1 {
-                found = matching(&self.connection, scope, &words.join(" OR "), limit)?;
+                found = matching(&read_tx, scope, &words.join(" OR "), limit)?;
             }
-            return Ok(found);
+            found
         };
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut found = matching(&transaction, scope, &words.join(" AND "), limit)?;
-        if found.is_empty() && words.len() > 1 {
-            found = matching(&transaction, scope, &words.join(" OR "), limit)?;
+        if let Some(now) = touch
+            && !found.is_empty()
+        {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for entry in &found {
+                self::touch(&transaction, entry.id, now)?;
+            }
+            transaction.commit()?;
         }
-        for entry in &found {
-            self::touch(&transaction, entry.id, now)?;
-        }
-        transaction.commit()?;
         Ok(found)
     }
 
@@ -288,13 +511,17 @@ impl Memory {
     pub fn index(&self, branch: Option<&str>, budget: usize) -> Result<Index> {
         let scope = Scope::Here { branch };
         let (all, branch_param) = scope_params(scope);
-        let total: i64 = self.connection.query_row(
+        let read_tx = read_transaction(&self.connection)?;
+        let total: i64 = read_tx.query_row(
             &format!("SELECT count(*) FROM memories m WHERE {IN_SCOPE}"),
             params![all, branch_param],
             |row| row.get(0),
         )?;
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT {COLUMNS} FROM memories m WHERE {IN_SCOPE} \
+        let mut statement = read_tx.prepare_cached(&format!(
+            "SELECT m.id, m.branch, m.name, m.kind, m.text, \
+             CASE WHEN m.details IS NOT NULL THEN '' ELSE NULL END, \
+             m.pinned, m.uses, m.created_at, m.used_at, m.updated_at \
+             FROM memories m WHERE {IN_SCOPE} \
              ORDER BY m.pinned DESC, (m.branch IS NOT NULL) DESC, (m.kind = 'handoff') DESC, \
              m.used_at DESC, m.id DESC LIMIT ?3"
         ))?;
@@ -338,8 +565,88 @@ impl Memory {
     }
 }
 
+/// Validates `entry` with the same length, name, and safety rules writes
+/// enforce, without opening a database.
+pub fn validate(entry: &New<'_>) -> Result<()> {
+    checked(entry.text, "text", MAX_TEXT)?;
+    if let Some(details) = entry.details {
+        checked(details, "details", MAX_DETAILS)?;
+    }
+    if let Some(slug) = entry.name {
+        name(slug)?;
+    }
+    Ok(())
+}
+
 /// The longest index line, in characters.
 const LINE: usize = 240;
+
+/// A read-only transaction: one consistent WAL snapshot without taking a write lock.
+fn read_transaction(connection: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(connection, TransactionBehavior::Deferred)
+}
+
+fn is_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+fn is_busy_or_readonly(error: &rusqlite::Error) -> bool {
+    is_busy(error)
+        || matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ReadOnly)
+        )
+}
+
+fn retry_busy<T>(mut op: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn user_version(connection: &Connection) -> rusqlite::Result<i64> {
+    retry_busy(|| connection.pragma_query_value(None, "user_version", |row| row.get(0)))
+}
+
+/// Enable WAL mode without failing on simultaneous first-open races, where
+/// SQLite returns `SQLITE_BUSY` immediately instead of waiting `busy_timeout`.
+fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match connection.pragma_query_value::<String, _>(None, "journal_mode", |row| row.get(0)) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(_) => {}
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        match connection.query_row("PRAGMA journal_mode = WAL", [], |row| {
+            row.get::<_, String>(0)
+        }) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(_) if Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+            }
+            Ok(_) => return Ok(()),
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(WAL_RETRY_SLEEP);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
 
 /// `text` trimmed, not empty, at most `max` bytes, and safe to show.
 fn checked<'a>(text: &'a str, what: &'static str, max: usize) -> Result<&'a str> {

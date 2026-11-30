@@ -8,15 +8,18 @@ use super::host_filter;
 use super::replication;
 use sheprd_client::device_tags::TaggedHost;
 use sheprd_client::herdr::AgentKind;
-use sheprd_traces::{Activity, Host, Session, Store, redact::Redactor};
+use sheprd_traces::{
+    Activity, Host, Session, Store, StoreReadPool, StoreWriter, StoreWriterHandle, redact::Redactor,
+};
 use std::{
     ops::ControlFlow,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
+    time::Duration,
 };
 
 /// How far back the chart can look.
@@ -64,11 +67,12 @@ impl Mailbox {
 
 /// The global that owns the watcher thread; dropping it stops the thread.
 pub(crate) struct Service {
-    index_path: Option<PathBuf>,
     mailbox: Arc<Mailbox>,
+    readers: Option<StoreReadPool>,
     replication: replication::Replication,
     stop: Arc<AtomicBool>,
     tags: host_filter::Publisher,
+    writer: Arc<Mutex<Option<StoreWriterHandle>>>,
 }
 
 impl gpui::Global for Service {}
@@ -84,17 +88,19 @@ impl Service {
     pub(crate) fn install(cx: &mut gpui::App) {
         // Pure environment/path resolution; opening the file stays on workers.
         let index_path = sheprd_traces::path();
-        let worker_path = index_path.clone();
+        let readers = index_path.as_ref().map(StoreReadPool::new);
+        let worker_path = index_path;
         let mailbox = Arc::new(Mailbox {
             status: Mutex::new(Status::Starting),
             generation: AtomicU64::new(1),
         });
         let stop = Arc::new(AtomicBool::new(false));
-        let (shared, flag) = (mailbox.clone(), stop.clone());
+        let writer = Arc::new(Mutex::new(None));
+        let (shared, flag, writer_slot) = (mailbox.clone(), stop.clone(), writer.clone());
         let started = thread::Builder::new()
             .name("sheprd-traces".into())
             .spawn(move || {
-                if let Err(error) = run(&shared, &flag, worker_path.as_deref()) {
+                if let Err(error) = run(&shared, &flag, worker_path.as_deref(), &writer_slot) {
                     tracing::warn!(%error, "traces watcher stopped");
                     shared.put(Status::Failed(error.to_string()));
                 }
@@ -103,25 +109,33 @@ impl Service {
             mailbox.put(Status::Failed(error.to_string()));
         }
         cx.set_global(Self {
-            index_path,
             mailbox,
+            readers,
             replication: Default::default(),
             stop,
             tags: Default::default(),
+            writer,
         });
         cx.spawn(async move |cx| {
             loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 cx.update(|cx| {
                     use gpui::BorrowAppContext as _;
                     let wanted = replication::wanted(cx);
                     let status = cx.global::<Self>().status();
                     let tags = host_filter::wanted(cx, &status);
                     cx.update_global::<Self, _>(|service, _| {
-                        service.replication.poll(wanted, &service.mailbox);
-                        service.tags.poll(tags, &service.mailbox);
+                        let writer = service.writer_handle();
+                        let readers = service.readers.as_ref();
+                        service.replication.poll(
+                            wanted,
+                            &service.mailbox,
+                            writer.as_ref(),
+                            readers,
+                        );
+                        service
+                            .tags
+                            .poll(tags, &service.mailbox, writer.as_ref(), readers);
                     });
                 });
             }
@@ -146,12 +160,22 @@ impl Service {
         self.replication.reports()
     }
 
-    pub(super) fn index_path(&self) -> Option<&Path> {
-        self.index_path.as_deref()
+    pub(super) fn read_pool(&self) -> Option<StoreReadPool> {
+        self.readers.clone()
+    }
+
+    fn writer_handle(&self) -> Option<StoreWriterHandle> {
+        self.writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     #[cfg(test)]
-    pub(super) fn fixture(path: PathBuf, snapshot: Snapshot) -> (Self, impl Fn(Snapshot)) {
+    pub(super) fn fixture(
+        path: std::path::PathBuf,
+        snapshot: Snapshot,
+    ) -> (Self, impl Fn(Snapshot)) {
         let mailbox = Arc::new(Mailbox {
             status: Mutex::new(Status::Ready(Arc::new(snapshot))),
             generation: AtomicU64::new(1),
@@ -159,24 +183,35 @@ impl Service {
         let shared = mailbox.clone();
         (
             Self {
-                index_path: Some(path),
                 mailbox,
+                readers: Some(StoreReadPool::new(path)),
                 replication: Default::default(),
                 stop: Arc::new(AtomicBool::new(false)),
                 tags: Default::default(),
+                writer: Arc::new(Mutex::new(None)),
             },
             move |snapshot| shared.put(Status::Ready(Arc::new(snapshot))),
         )
     }
 }
 
-fn run(mailbox: &Mailbox, stop: &AtomicBool, path: Option<&Path>) -> sheprd_traces::Result<()> {
+fn run(
+    mailbox: &Mailbox,
+    stop: &AtomicBool,
+    path: Option<&Path>,
+    writer_slot: &Mutex<Option<StoreWriterHandle>>,
+) -> sheprd_traces::Result<()> {
     let path = path.ok_or(sheprd_traces::Error::NoStateDirectory)?;
     let state = path
         .parent()
         .ok_or(sheprd_traces::Error::NoStateDirectory)?;
     let home = std::env::home_dir().ok_or(sheprd_traces::Error::NoStateDirectory)?;
-    let mut store = Store::open(path)?;
+    let mut writer = StoreWriter::start(path)?;
+    let handle = writer.handle();
+    *writer_slot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle.clone());
+    let reader = Store::open_read_only(path)?.ok_or(sheprd_traces::Error::NoStateDirectory)?;
     let host = Host::local(state)?;
     let cwd = std::env::current_dir().map_err(|source| sheprd_traces::Error::Io {
         path: ".".into(),
@@ -185,9 +220,10 @@ fn run(mailbox: &Mailbox, stop: &AtomicBool, path: Option<&Path>) -> sheprd_trac
     let roots = sheprd_traces::configured_roots(&home, &cwd, sheprd_client::login_env::var);
     let redactor = Redactor::new(Some(&home));
     // What was indexed before, shown while the first scan runs.
-    mailbox.put(Status::Ready(Arc::new(snapshot(&store)?)));
-    sheprd_traces::watch(
-        &mut store,
+    mailbox.put(Status::Ready(Arc::new(snapshot(&reader)?)));
+    let result = sheprd_traces::watch_with_writer(
+        &reader,
+        &handle,
         &host,
         &roots,
         &redactor,
@@ -205,7 +241,13 @@ fn run(mailbox: &Mailbox, stop: &AtomicBool, path: Option<&Path>) -> sheprd_trac
             }
             ControlFlow::Continue(())
         },
-    )
+    );
+    *writer_slot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    drop(reader);
+    writer.shutdown_fast(Duration::from_millis(500));
+    result
 }
 
 pub(super) fn snapshot(store: &Store) -> sheprd_traces::Result<Snapshot> {

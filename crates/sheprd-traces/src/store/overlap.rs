@@ -103,7 +103,7 @@ impl Store {
         hosts: Option<&[&str]>,
         agent: Option<AgentKind>,
     ) -> Result<Overlap> {
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = super::read_transaction(&self.connection)?;
         // Read the journal cursor and chart under the same SQLite snapshot.
         let replica = crate::sync::storage::identity(&tx)?;
         let position = crate::sync::storage::journal_end(&tx)?;

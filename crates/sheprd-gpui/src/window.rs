@@ -321,6 +321,8 @@ pub(crate) struct SheprdWindow {
     /// Where the IME's caret or converted clause is within `marked`, in
     /// UTF-16; `None` puts the caret after it.
     pub(crate) marked_selection: Option<std::ops::Range<usize>>,
+    /// The activity bar's Memory section: per-repository agent memory.
+    pub(crate) memory: crate::memory::State,
     pub(crate) menu: menu::MenuState,
     /// Starts as `config.show_menu_bar`; Toggle Menu Bar flips it for the
     /// session, and a reload that changes the setting applies it again.
@@ -814,6 +816,7 @@ impl SheprdWindow {
         self.poll_overview(cx);
         self.poll_security(cx);
         self.poll_traces(cx);
+        self.poll_memory(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
         if self.update_system_load() {

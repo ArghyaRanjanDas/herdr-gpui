@@ -189,14 +189,15 @@ impl SheprdWindow {
     }
 
     fn go_to_chat_call(&mut self, pane_id: &str, call: &str, cx: &mut Context<Self>) {
-        let index = self.chats.pane_mut(pane_id).and_then(|chat| {
-            chat.session.transcript().entries.iter().position(
+        let id =
+            self.chats.pane(pane_id).and_then(|chat| {
+                chat.session.transcript().entries.iter().find(
                 |entry| matches!(&entry.kind, EntryKind::Tool(tool) if tool.call_id == call),
-            )
-        });
+            ).map(|e| e.id)
+            });
         // A card dropped to keep the transcript bounded has nowhere to go.
-        if let Some(index) = index {
-            self.go_to_chat_prompt(pane_id, index, cx);
+        if let Some(id) = id {
+            self.inspect_chat_tool(pane_id, id, cx);
         }
     }
 

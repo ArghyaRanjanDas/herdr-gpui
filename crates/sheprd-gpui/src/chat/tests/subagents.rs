@@ -55,6 +55,7 @@ fn a_sub_agents_steps_live_in_its_card(cx: &mut TestAppContext) {
         ),
         cx,
     );
+    overlay::show_tool_card(&view, &program, 2, cx);
     assert!(cx.debug_bounds("chat-tool-2").is_some());
     assert!(cx.debug_bounds("chat-tool-3").is_none(), "not in the flow");
     assert!(cx.debug_bounds("chat-steps-2").is_none(), "folded");

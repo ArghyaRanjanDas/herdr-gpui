@@ -266,8 +266,49 @@ fn check(file: &Path) -> Result<Answer> {
     Answer::of(text, &json!({ "ok": true, "plan": plan }))
 }
 
+fn needs_write_store(command: &Command) -> bool {
+    match command {
+        Command::Status { .. }
+        | Command::Runs { .. }
+        | Command::RunShow { .. }
+        | Command::Log { .. }
+        | Command::Usage { .. }
+        | Command::Repo {
+            action: RepoAction::List,
+            ..
+        }
+        | Command::Start { .. }
+        | Command::InstallService { .. }
+        | Command::UninstallService { .. }
+        | Command::Help
+        | Command::Version
+        | Command::Samples { .. }
+        | Command::Steps { .. }
+        | Command::Check { .. }
+        | Command::Serve
+        | Command::Watch => false,
+        Command::Approve { .. }
+        | Command::RunNow { .. }
+        | Command::Pause { .. }
+        | Command::Resume { .. }
+        | Command::Disable { .. }
+        | Command::Enable { .. }
+        | Command::Stop { .. }
+        | Command::Repo {
+            action: RepoAction::Add(_) | RepoAction::Remove(_),
+            ..
+        }
+        | Command::Shutdown { .. }
+        | Command::InstallSample { .. } => true,
+    }
+}
+
 fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
-    let store = Store::open(&paths.database())?;
+    let store = if needs_write_store(command) {
+        Store::open(&paths.database())?
+    } else {
+        Store::open_for_read(&paths.database())?
+    };
     let settings = Settings::read(&paths.settings())?;
     match command {
         Command::Approve { file, hash, .. } => {
@@ -296,15 +337,17 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
             Answer::of(watch::render(&status), &status)
         }
         Command::Runs { script, .. } => {
-            let path = script
-                .as_deref()
-                .map(|script| known(&store, script))
-                .transpose()?;
-            let runs = store
-                .runs(path.as_deref(), sheprd_automation::report::RECENT_RUNS)?
-                .iter()
-                .map(|run| report::summary(&store, run))
-                .collect::<Result<Vec<_>>>()?;
+            let runs = store.read_snapshot(|| {
+                let path = script
+                    .as_deref()
+                    .map(|script| known(&store, script))
+                    .transpose()?;
+                store
+                    .runs(path.as_deref(), sheprd_automation::report::RECENT_RUNS)?
+                    .iter()
+                    .map(|run| report::summary(&store, run))
+                    .collect::<Result<Vec<_>>>()
+            })?;
             Answer::of(
                 runs.iter().map(run_line).collect::<Vec<_>>().join("\n"),
                 &runs,

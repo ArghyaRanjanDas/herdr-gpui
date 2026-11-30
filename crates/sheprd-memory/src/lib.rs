@@ -32,4 +32,5 @@ pub use model::{Added, Entry, Index, KINDS, Kind, New, Scope};
 pub use safety::Unsafe;
 pub use store::{
     MAX_DETAILS, MAX_ENTRIES, MAX_LIMIT, MAX_NAME, MAX_PINNED, MAX_TEXT, Memory, SCHEMA_VERSION,
+    validate,
 };

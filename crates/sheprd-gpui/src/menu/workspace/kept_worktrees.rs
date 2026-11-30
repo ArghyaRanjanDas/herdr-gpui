@@ -90,6 +90,7 @@ pub(crate) struct Landing {
     label: Option<String>,
     /// The landing chosen; `None` lands in a shell.
     chosen: Option<crate::worktree_landing::Landing>,
+    backend: Option<crate::menu::worktree_backend::Backend>,
     /// The repository group the sidebar unfolds to show the checkout.
     group: Option<String>,
     /// The repository, whose dispatch ranking learns this computer's pick.
@@ -115,6 +116,7 @@ impl Landing {
         Self {
             label: label.map(str::to_owned),
             chosen: None,
+            backend: None,
             group: None,
             repo: None,
             endpoint: crate::endpoint::LOCAL.into(),
@@ -304,16 +306,23 @@ impl SheprdWindow {
         if self.menu.creation.is_some() {
             return;
         }
-        let Some(checkout) = self.kept_checkout() else {
-            self.menu.error = Some(crate::Error::StaleWorkspace.localize());
-            cx.notify();
-            return;
+        let checkout = match self.creation_checkout() {
+            Ok(path) => path,
+            Err(error) => {
+                if let Some(source) = &mut self.menu.worktree {
+                    source.pending = None;
+                }
+                self.menu.error = Some(error.localize());
+                cx.notify();
+                return;
+            }
         };
         let request = format!("kept-{}", uuid::Uuid::new_v4().simple());
         self.menu.creation = Some(request.clone());
         self.menu.error = None;
         // What lands it is read now: the dialog may close before Git is done.
         let mut landing = Landing {
+            backend: matches!(ask, Ask::Create { .. }).then(|| self.worktree_backend()),
             label: match &ask {
                 Ask::Create { label, .. } => label.clone().or_else(|| self.worktree_name(cx)),
                 Ask::Open { .. } => None,
@@ -494,7 +503,11 @@ impl SheprdWindow {
         let chosen = matches!(ask, Ask::Create { .. })
             .then_some(landing.chosen)
             .flatten();
-        self.land_kept(chosen, landing.label, path.into(), window, cx);
+        if let Some(backend) = landing.backend {
+            self.land_worktree_backend(backend, chosen, landing.label, path.into(), window, cx);
+        } else {
+            self.land_kept(chosen, landing.label, path.into(), window, cx);
+        }
         if let Some(notice) = landing.notice {
             self.local_transfer_notice(&fl!("worktree-source-already-exists"), notice, cx);
         }

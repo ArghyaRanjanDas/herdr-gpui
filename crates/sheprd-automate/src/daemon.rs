@@ -36,6 +36,11 @@ use std::{
 
 const TICK: Duration = Duration::from_secs(2);
 const SCAN_EVERY: i64 = 30;
+/// Try a non-blocking WAL truncate once the physical WAL file reaches 2 MiB.
+const WAL_CHECKPOINT_BYTES: u64 = 2 * 1024 * 1024;
+/// Minimum seconds between size-triggered WAL checkpoints so an active reader
+/// cannot cause a checkpoint flush on every two-second tick.
+const WAL_CHECKPOINT_COOLDOWN: i64 = 10;
 /// Failed runs in a row after which a script is paused.
 const FAILURES_TO_PAUSE: u32 = 3;
 /// How long shutdown waits for runs to stop.
@@ -161,6 +166,11 @@ pub fn serve(paths: &Paths) -> Result<()> {
     stop_sampler.store(true, Ordering::Relaxed);
     let _ = sampler.join();
     daemon.store.clear_beat()?;
+    if let Err(error) = daemon.store.wal_checkpoint_truncate_nowait() {
+        daemon
+            .log
+            .warn(format!("WAL checkpoint on exit failed: {error}"));
+    }
     served
 }
 
@@ -171,10 +181,12 @@ impl Daemon<'_> {
         finished: &mpsc::Receiver<(String, i64, Result<Ended>)>,
     ) -> Result<()> {
         let mut next_scan = 0;
+        let mut last_checkpoint_at = 0;
         loop {
             let now = runner::now();
             self.store
                 .beat(std::process::id(), version(), started, now)?;
+            let mut checkpoint_due = false;
             if now >= next_scan {
                 match Settings::read(&self.paths.settings()) {
                     Ok(read) => self.settings = read,
@@ -184,6 +196,7 @@ impl Daemon<'_> {
                 }
                 self.refresh(now)?;
                 next_scan = now + SCAN_EVERY;
+                checkpoint_due = true;
             }
             if self.handle_requests(now)? {
                 return Ok(());
@@ -197,7 +210,30 @@ impl Daemon<'_> {
                 self.live.remove(&path);
                 self.finish(&path, run, ended)?;
             }
+            let wal_over_limit = self.store.wal_size() >= WAL_CHECKPOINT_BYTES;
+            let size_checkpoint_due =
+                wal_over_limit && now.saturating_sub(last_checkpoint_at) >= WAL_CHECKPOINT_COOLDOWN;
+            if checkpoint_due || size_checkpoint_due {
+                self.checkpoint_wal(wal_over_limit);
+                last_checkpoint_at = now;
+            }
             thread::sleep(TICK);
+        }
+    }
+
+    /// Checkpoints the WAL without blocking interactive CLI readers or writers.
+    /// Uses zero-wait `TRUNCATE` (falling back immediately to `PASSIVE`) when
+    /// the physical WAL file exceeds [`WAL_CHECKPOINT_BYTES`] so the file
+    /// shrinks back to zero once readers finish instead of staying above the
+    /// threshold.
+    fn checkpoint_wal(&self, truncate: bool) {
+        let result = if truncate {
+            self.store.wal_checkpoint_truncate_nowait()
+        } else {
+            self.store.wal_checkpoint_passive()
+        };
+        if let Err(error) = result {
+            self.log.warn(format!("WAL checkpoint failed: {error}"));
         }
     }
 

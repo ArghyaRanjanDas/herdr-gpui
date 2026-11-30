@@ -653,6 +653,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         app_update_notes: Default::default(),
         app_update_notes_scroll: gpui::ScrollHandle::new(),
         removal: None,
+        memory: Default::default(),
         merged_cleanup: Default::default(),
         mod_panel_width: crate::panel_resize::MOD_PANEL,
         mods: Default::default(),

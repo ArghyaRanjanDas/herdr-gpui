@@ -6,6 +6,7 @@ pub enum WorktreeCommand {
     Groups,
     List,
     Create {
+        backend: Option<sheprd_backend::WorktreeBackend>,
         branch: Option<String>,
     },
     Open,
@@ -75,6 +76,14 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
         Some("list") => WorktreeCommand::List,
         Some("groups") => WorktreeCommand::Groups,
         Some("create") => WorktreeCommand::Create {
+            backend: args
+                .text_option("--backend")?
+                .map(|name| {
+                    sheprd_backend::WorktreeBackend::parse(&name).ok_or(CliError::InvalidValue(
+                        "--backend (herdr, herdr-core, tmux, t3code)",
+                    ))
+                })
+                .transpose()?,
             branch: args.optional_text()?.map(bounded).transpose()?,
         },
         Some("open") => WorktreeCommand::Open,

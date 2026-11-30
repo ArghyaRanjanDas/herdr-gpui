@@ -371,7 +371,7 @@ impl SheprdWindow {
         Ok(())
     }
 
-    fn prepare_core_chat(
+    pub(crate) fn prepare_core_chat(
         &self,
         agent: Agent,
         host: &crate::core_terminals::Host,

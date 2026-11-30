@@ -38,6 +38,7 @@ fn an_opened_edit_draws_a_diff_with_copy_diff_and_copy_original(cx: &mut TestApp
         ToolKind::Edit,
     );
     let _stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![entry]), cx);
+    overlay::show_tool_card(&view, &program, 1, cx);
     assert!(cx.debug_bounds("chat-copy-diff").is_none());
     let header = cx.debug_bounds("chat-tool-1").unwrap();
     cx.simulate_click(header.center(), Modifiers::default());
@@ -58,6 +59,7 @@ fn plain_output_has_one_copy_action(cx: &mut TestAppContext) {
         ToolKind::Execute,
     );
     let _stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![entry]), cx);
+    overlay::show_tool_card(&view, &program, 1, cx);
     let header = cx.debug_bounds("chat-tool-1").unwrap();
     cx.simulate_click(header.center(), Modifiers::default());
     poll(&view, &program, cx);
@@ -78,6 +80,7 @@ fn a_click_past_a_short_title_folds_the_opened_card(cx: &mut TestAppContext) {
         ToolKind::Execute,
     );
     let _stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![entry]), cx);
+    overlay::show_tool_card(&view, &program, 1, cx);
     for _ in 0..3 {
         let opened = cx.debug_bounds("chat-tool-details-1").is_some();
         let header = cx.debug_bounds("chat-tool-1").unwrap();

@@ -39,6 +39,7 @@ mod version_mismatch;
 mod whats_new;
 mod workspace;
 mod workspace_close;
+pub(crate) mod worktree_backend;
 mod worktree_note;
 mod worktree_open;
 mod worktree_render;

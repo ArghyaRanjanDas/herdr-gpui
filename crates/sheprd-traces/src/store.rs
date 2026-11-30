@@ -12,14 +12,28 @@ use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
 };
 use sheprd_client::herdr::AgentKind;
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// The newest schema this build reads and writes.
 pub const SCHEMA_VERSION: i64 = 3;
 /// The most sessions or events one read returns.
 pub const MAX_LIMIT: usize = 1000;
 
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Result of a SQLite `PRAGMA wal_checkpoint(...)` call.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WalCheckpoint {
+    /// Non-zero when a reader prevented all frames from being checkpointed.
+    pub busy: i64,
+    /// Total frames currently in the WAL file.
+    pub log_frames: i64,
+    /// Frames successfully moved from the WAL back into the database file.
+    pub checkpointed_frames: i64,
+}
 
 /// `hosts.kind` is `local` for the machine that wrote the row, `peer` for
 /// another Sheprd's, and `ssh` for a machine read over SSH. Events keep
@@ -113,7 +127,64 @@ pub struct Store {
     pub(crate) connection: Connection,
 }
 
-fn configure_connection(connection: &Connection, read_only: bool) -> Result<()> {
+fn is_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+/// Enable WAL mode without failing on simultaneous first-open races, where
+/// SQLite returns `SQLITE_BUSY` immediately instead of waiting `busy_timeout`.
+fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match connection.pragma_query_value::<String, _>(None, "journal_mode", |row| row.get(0)) {
+            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(_) => {}
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        match connection.pragma_update(None, "journal_mode", "WAL") {
+            Ok(()) => return Ok(()),
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Read `PRAGMA user_version`, retrying briefly on `SQLITE_BUSY`/`SQLITE_LOCKED`
+/// when racing a simultaneous first-open WAL transition.
+fn query_user_version(connection: &Connection) -> rusqlite::Result<i64> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match connection.pragma_query_value(None, "user_version", |row| row.get(0)) {
+            Ok(version) => return Ok(version),
+            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// A read-only transaction: one consistent WAL snapshot without acquiring the
+/// SQLite write lock.
+pub(crate) fn read_transaction(connection: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(connection, TransactionBehavior::Deferred)
+}
+
+fn configure_connection(connection: &mut Connection, read_only: bool) -> Result<()> {
+    connection.set_transaction_behavior(if read_only {
+        TransactionBehavior::Deferred
+    } else {
+        TransactionBehavior::Immediate
+    });
     connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.pragma_update(None, "temp_store", "MEMORY")?;
     if read_only {
@@ -153,7 +224,7 @@ impl Store {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = match Connection::open_with_flags(path, flags) {
+        let mut connection = match Connection::open_with_flags(path, flags) {
             Ok(connection) => connection,
             Err(rusqlite::Error::SqliteFailure(error, _))
                 if error.code == rusqlite::ErrorCode::CannotOpen =>
@@ -162,8 +233,8 @@ impl Store {
             }
             Err(error) => return Err(error.into()),
         };
-        configure_connection(&connection, true)?;
-        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        configure_connection(&mut connection, true)?;
+        let found = query_user_version(&connection)?;
         if found > SCHEMA_VERSION {
             return Err(Error::NewerSchema {
                 found,
@@ -185,14 +256,65 @@ impl Store {
         Self::open(path)
     }
 
+    /// Runs a non-blocking `PRAGMA wal_checkpoint(PASSIVE)` on this connection.
+    pub fn wal_checkpoint_passive(&self) -> Result<WalCheckpoint> {
+        self.wal_checkpoint("PASSIVE")
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(RESTART)` with a bounded `busy_timeout`,
+    /// falling back to `PASSIVE` if a reader is still active when `timeout`
+    /// expires. Used to bound WAL growth under continuous reader saturation.
+    pub fn wal_checkpoint_restart_bounded(&self, timeout: Duration) -> Result<WalCheckpoint> {
+        let _ = self.connection.busy_timeout(timeout);
+        let result = self.wal_checkpoint("RESTART");
+        let _ = self.connection.busy_timeout(BUSY_TIMEOUT);
+        match result {
+            Ok(cp) if cp.busy == 0 => Ok(cp),
+            Ok(_) | Err(_) => self.wal_checkpoint_passive(),
+        }
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` on this connection (clean shutdown).
+    pub fn wal_checkpoint_truncate(&self) -> Result<WalCheckpoint> {
+        self.wal_checkpoint("TRUNCATE")
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` without waiting on `busy_timeout`.
+    ///
+    /// If another reader is mid-query during shutdown, returns immediately and
+    /// falls back to a non-blocking `PASSIVE` checkpoint so shutdown never
+    /// stalls for `busy_timeout`.
+    pub fn wal_checkpoint_truncate_nowait(&self) -> Result<WalCheckpoint> {
+        let _ = self.connection.busy_timeout(Duration::ZERO);
+        let result = self.wal_checkpoint("TRUNCATE");
+        let _ = self.connection.busy_timeout(BUSY_TIMEOUT);
+        match result {
+            Ok(cp) if cp.busy == 0 => Ok(cp),
+            Ok(_) | Err(_) => self.wal_checkpoint_passive(),
+        }
+    }
+
+    fn wal_checkpoint(&self, mode: &str) -> Result<WalCheckpoint> {
+        let sql = format!("PRAGMA wal_checkpoint({mode})");
+        let checkpoint = self.connection.query_row(&sql, [], |row| {
+            Ok(WalCheckpoint {
+                busy: row.get(0)?,
+                log_frames: row.get(1)?,
+                checkpointed_frames: row.get(2)?,
+            })
+        })?;
+        Ok(checkpoint)
+    }
+
     #[cfg(test)]
     pub(crate) fn in_memory() -> Result<Self> {
         Self::with(Connection::open_in_memory()?)
     }
 
     fn with(mut connection: Connection) -> Result<Self> {
-        configure_connection(&connection, false)?;
-        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        configure_connection(&mut connection, false)?;
+        enable_wal(&connection)?;
+        let found = query_user_version(&connection)?;
         if found > SCHEMA_VERSION {
             return Err(Error::NewerSchema {
                 found,
@@ -202,7 +324,6 @@ impl Store {
         if found == SCHEMA_VERSION && has_perf_indexes(&connection)? {
             return Ok(Self { connection });
         }
-        connection.pragma_update(None, "journal_mode", "wal")?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if found > SCHEMA_VERSION {
