@@ -265,8 +265,7 @@
       const z = this.o.floor ? Math.max(fit, Math.min(this.o.floor, this.o.cap)) : fit;
       const tx = z > fit + 1e-6 && this.b.w * z > this.W ? 8 - this.b.x * z : (this.W - this.b.w * z) / 2 - this.b.x * z;
       const ty = (this.H - this.b.h * z) / 2 - this.b.y * z;
-      this.homeZ = z;
-      this.go(z, tx, ty, animate);
+      this.go(z, tx, ty, animate, false);
     }
 
     fit(animate) {
@@ -291,7 +290,9 @@
       return [tx, ty];
     }
 
-    go(z, tx, ty, animate) {
+    // `user` marks the camera as moved by the reader, which the expanded view keeps.
+    go(z, tx, ty, animate, user = true) {
+      this.moved = user;
       [tx, ty] = this.clamp(z, tx, ty);
       cancelAnimationFrame(this.raf);
       if (!animate || reduced) { this.z = z; this.tx = tx; this.ty = ty; this.apply(); return; }
@@ -360,6 +361,8 @@
       el.addEventListener("gesturechange", (e) => { e.preventDefault(); const [px, py] = local(e); this.zoomAt(gz * e.scale, px, py); });
 
       let drag = null;
+      // A press must not focus the card: only a click without moving does.
+      el.addEventListener("mousedown", (e) => { if (!e.target.closest(".zoombar, .minimap")) e.preventDefault(); });
       el.addEventListener("pointerdown", (e) => {
         if (e.target.closest(".zoombar, .minimap") || e.button !== 0) return;
         drag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, moved: false };
@@ -442,8 +445,10 @@
   const state = { palette: "classes", density: "comfortable", theme: "light" };
   const viewers = [];
 
-  function sourceHTML() {
-    const lines = SOURCE + (state.palette === "classes" ? CLASS_LINES : "");
+  // The source a card's diagram was drawn from: `classDef` lines only for that palette.
+  function sourceText(palette) { return SOURCE + (palette === "classes" ? CLASS_LINES : ""); }
+  function sourceHTML(palette) {
+    const lines = sourceText(palette);
     const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     return lines.split("\n").map((l) => /classDef|^\s*class /.test(l) ? `<span class="cls">${esc(l)}</span>` : esc(l)).join("\n");
   }
@@ -452,6 +457,45 @@
     const t = document.getElementById("toast");
     t.textContent = text; t.hidden = false;
     clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 1400);
+  }
+
+  // Copies for real, and says so only when the clipboard took it.
+  async function copyText(text, what) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`Copied ${what}`);
+    } catch {
+      const area = Object.assign(document.createElement("textarea"), { value: text });
+      document.body.append(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      toast(ok ? `Copied ${what}` : `Couldn't copy ${what}: the browser refused`);
+    }
+  }
+
+  // The whole chart as a standalone SVG, in the colors it is drawn with.
+  function svgText(viewer) {
+    const b = viewer.b, bg = THEME[state.theme].card;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x} ${b.y} ${b.w} ${b.h}" width="${b.w}" height="${b.h}">` +
+      `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="${bg}"/>` +
+      `<g font-family="${FONT}" dominant-baseline="central" text-anchor="middle">${viewer.cam.innerHTML}</g></svg>`;
+  }
+
+  async function copyPNG(viewer) {
+    try {
+      const b = viewer.b, scale = 2;
+      const img = new Image();
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText(viewer));
+      await img.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: b.w * scale, height: b.h * scale });
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      toast("Copied the PNG");
+    } catch {
+      toast("Couldn't copy the PNG: the browser refused");
+    }
   }
 
   function makeCard(host, { interactive, floor, palette, density, theme, height, expand }) {
@@ -491,17 +535,19 @@
         body.hidden = src;
         const pre = host.querySelector(".source");
         pre.hidden = !src;
-        pre.innerHTML = sourceHTML();
-      } else if (b.dataset.act === "copy") toast("Copied the source");
+        pre.innerHTML = sourceHTML(palette());
+      } else if (b.dataset.act === "copy") copyText(sourceText(palette()), "the source");
       else if (b.dataset.act === "expand") openExpanded(v);
     });
 
     host.addEventListener("keydown", (e) => {
       if (!host.classList.contains("focused") || sheetViewer) return;
       if (e.key === "Escape") { host.classList.remove("focused"); host.blur(); return; }
-      if (e.key === "Enter" && expand) { openExpanded(v); return; }
+      if (e.key === "Enter" && expand && e.target === host) { e.preventDefault(); openExpanded(v); return; }
       v.key(e);
     });
+    // Tabbing to the card turns its shortcuts on, as a click does.
+    host.addEventListener("focus", () => host.classList.add("focused"));
     host.addEventListener("focusout", (e) => { if (!host.contains(e.relatedTarget)) host.classList.remove("focused"); });
 
     const grip = host.querySelector(".grip");
@@ -513,7 +559,7 @@
         const nh = Math.min(640, Math.max(240, start[1] + e.clientY - start[0]));
         v.el.style.height = nh + "px";
         host.querySelector(".source").style.height = nh + "px";
-        v.go(v.z, v.tx, v.ty + (nh - v.H) / 2);
+        v.go(v.z, v.tx, v.ty + (nh - v.H) / 2, false, v.moved);
       });
       grip.addEventListener("pointerup", () => (start = null));
     }
@@ -521,38 +567,53 @@
   }
 
   // ───────────── Expanded view ─────────────
-  let sheetViewer = null, sheetFrom = null;
+  let sheetViewer = null, sheetFrom = null, sheetReturn = null;
   const overlay = document.getElementById("overlay");
+  const behind = () => document.querySelectorAll("#chat, .page > :not(:has(#win)), .controls");
   function openExpanded(from) {
     overlay.hidden = false;
     sheetFrom = from;
+    sheetReturn = document.activeElement;
+    // Everything the sheet covers leaves the Tab order until it closes.
+    behind().forEach((el) => (el.inert = true));
     const body = document.getElementById("sheet-body");
     sheetViewer = new Viewer(body, { interactive: true, floor: 0, cap: 1.6, scrollPans: true });
     const L = from.L;
     sheetViewer.setScene(L, sceneSVG(L, state.palette, state.theme), true);
-    // Fitted, unless the card was zoomed in: then that zoom, centred on what it showed.
-    const fit = sheetViewer.fitZoom(1.6);
-    if (from.z > from.homeZ + 1e-3 && from.z > fit) {
+    // Fitted, unless the reader moved or zoomed the card: then exactly that zoom and centre.
+    if (from.moved) {
       const cx = (from.W / 2 - from.tx) / from.z, cy = (from.H / 2 - from.ty) / from.z;
       sheetViewer.go(from.z, sheetViewer.W / 2 - cx * from.z, sheetViewer.H / 2 - cy * from.z);
     } else sheetViewer.fit();
+    overlay.querySelector('[data-act="close"]').focus();
   }
   function closeExpanded() {
     overlay.hidden = true;
     sheetViewer = null;
-    sheetFrom?.o.card?.focus({ preventScroll: true });
+    behind().forEach((el) => (el.inert = false));
+    (sheetReturn?.isConnected ? sheetReturn : sheetFrom?.o.card)?.focus({ preventScroll: true });
   }
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay) return closeExpanded();
     const act = e.target.closest("button")?.dataset.act;
     if (act === "close") closeExpanded();
-    else if (act === "copy-svg") toast("Copied as SVG");
-    else if (act === "copy-png") toast("Copied as PNG");
-    else if (act === "copy-src") toast("Copied the source");
+    else if (act === "copy-svg") copyText(svgText(sheetViewer), "the SVG");
+    else if (act === "copy-png") copyPNG(sheetViewer);
+    else if (act === "copy-src") copyText(sourceText(state.palette), "the source");
   });
   document.addEventListener("keydown", (e) => {
     if (!sheetViewer) return;
     if (e.key === "Escape") { e.preventDefault(); closeExpanded(); return; }
+    if (e.key === "Tab") {
+      // Keep Tab inside the sheet.
+      const stops = [...overlay.querySelectorAll("button")];
+      const at = stops.indexOf(document.activeElement);
+      const next = (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      e.preventDefault();
+      stops[next].focus();
+      return;
+    }
+    if (e.target.closest?.("button") && (e.key === "Enter" || e.key === " ")) return;
     sheetViewer.key(e);
   });
 
@@ -584,7 +645,7 @@
     }
     main.v.setScene(L, sceneSVG(L, state.palette, state.theme), what !== "density");
     const src = main.host.querySelector(".source");
-    if (!src.hidden) src.innerHTML = sourceHTML();
+    if (!src.hidden) src.innerHTML = sourceHTML(state.palette);
     if (sheetViewer) sheetViewer.setScene(L, sceneSVG(L, state.palette, state.theme), what !== "density");
     void was;
   }));

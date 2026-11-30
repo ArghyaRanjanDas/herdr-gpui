@@ -156,11 +156,12 @@
         <tr><td>Vertical scroll</td><td>Scrolls the chat; a hint appears once</td><td>Pans</td></tr>
         <tr><td>Horizontal swipe</td><td>Pans sideways (the chat has no sideways scroll)</td><td>Pans</td></tr>
         <tr><td>Pinch, <kbd>⌘</kbd>/<kbd>⌃</kbd> + scroll</td><td>Zooms around the pointer</td><td>Zooms around the pointer</td></tr>
-        <tr><td>Drag</td><td>Pans (grab cursor); a click without moving focuses the card</td><td>Pans</td></tr>
+        <tr><td>Drag</td><td>Pans (grab cursor); a click without moving, or <kbd>Tab</kbd>, focuses the card</td><td>Pans</td></tr>
         <tr><td>Double-click</td><td>Zooms in 2× at the point; <kbd>⇧</kbd> zooms out</td><td>Same</td></tr>
         <tr><td><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> <kbd>1</kbd></td><td>—</td><td>Zoom in, zoom out, fit, 100%</td></tr>
         <tr><td>Arrows</td><td>—</td><td>Pan 40 px (<kbd>⇧</kbd>: 160 px)</td></tr>
         <tr><td><kbd>Esc</kbd></td><td>—</td><td>Closes the expanded view, then unfocuses the card</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>—</td><td>On the focused card itself: opens the expanded view</td></tr>
         <tr><td>Bottom-edge grip</td><td>Drag to make the card taller (240 to 640 px)</td><td>—</td></tr>
         <tr><td>Hover a node</td><td>Lights up its edges and neighbors, dims the rest</td><td>Same</td></tr>
       </tbody>
@@ -184,7 +185,7 @@
       <li><b>The auto palette</b> (rules 2 to 4) is a change to Moonframe's <code>view/style.rs</code>, upstream: a tone from the node's
         kind when it has neither a fill nor a tone of its own.</li>
       <li><b>The camera isn't saved.</b> It resets on relaunch. While a message streams, a closed fence keeps its chart and camera, as charts do today.</li>
-      <li><b>The expanded view</b> opens in the chat pane, not as a new window. It opens fitted to the pane, or at your zoom if you had zoomed in. Copy SVG uses <code>export_svg</code>.</li>
+      <li><b>The expanded view</b> opens in the chat pane, not as a new window. It opens fitted to the pane, or exactly where you left the card if you had moved or zoomed it. Copy SVG uses <code>export_svg</code>.</li>
       <li><b>Reduced motion</b> turns the 180 ms zoom easing and the open animation off.</li>
     </ul>
   </section>
