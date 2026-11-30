@@ -7,11 +7,7 @@
 //! Clipping finished tools' text keeps the conversation's shape for much
 //! longer; whole entries are dropped only once that is not enough.
 
-use std::collections::BTreeSet;
-
-use sheprd_chat_protocol::{
-    Change, Entry, EntryId, EntryKind, ToolContent, ToolStatus, Transcript,
-};
+use sheprd_chat_protocol::{Entry, EntryKind, ToolContent, ToolStatus};
 
 use super::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT, entry_size};
 
@@ -73,45 +69,4 @@ fn clip_tool(entry: &Entry) -> Option<Entry> {
         id: entry.id,
         kind: EntryKind::Tool(tool),
     })
-}
-
-/// The entries whose output only the transcript holds clipped; the kept
-/// thread wrote them whole before they were clipped.
-#[derive(Debug, Default)]
-pub(super) struct Clipped(BTreeSet<EntryId>);
-
-impl Clipped {
-    pub(super) fn insert(&mut self, id: EntryId) {
-        self.0.insert(id);
-    }
-
-    /// Forgets entries the transcript dropped.
-    pub(super) fn forget_before(&mut self, before: EntryId) {
-        self.0 = self.0.split_off(&before);
-    }
-
-    /// Whether the kept thread should save `change`, about to apply to
-    /// `transcript`. An update that leaves a clipped call's output as it
-    /// is, such as a later status or title, is not saved: it would write
-    /// the clipped copy over the whole output. One that brings new output
-    /// makes the call whole again.
-    pub(super) fn keeps(&mut self, change: &Change, transcript: &Transcript) -> bool {
-        let Change::Replace { entry } = change else {
-            return true;
-        };
-        if !self.0.contains(&entry.id) {
-            return true;
-        }
-        let content = |entry: &Entry| match &entry.kind {
-            EntryKind::Tool(tool) => Some(tool.content.clone()),
-            _ => None,
-        };
-        let unchanged = transcript
-            .entry(entry.id)
-            .is_some_and(|old| content(old) == content(entry));
-        if !unchanged {
-            self.0.remove(&entry.id);
-        }
-        !unchanged
-    }
 }

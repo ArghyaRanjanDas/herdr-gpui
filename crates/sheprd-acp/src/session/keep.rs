@@ -14,7 +14,7 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    Change, Entry, EntryId, EntryKind, OptionCategory, OptionKind, Transcript,
+    Change, Entry, EntryId, EntryKind, OptionCategory, OptionKind, ToolContent, Transcript,
     thread::{self, Record, Thread, ThreadId, file},
 };
 
@@ -66,6 +66,9 @@ impl Start {
 /// What the session keeps of its thread on disk.
 #[derive(Debug)]
 pub(super) struct Keep {
+    /// Entries the transcript holds with their output clipped, written
+    /// whole before they were: each is written with the saved output.
+    clipped: BTreeSet<EntryId>,
     /// When the conversation started, once it has: only then is the thread
     /// kept.
     created_ms: Option<u64>,
@@ -142,6 +145,7 @@ impl Keep {
             }
         }
         let mut keep = Self {
+            clipped: BTreeSet::new(),
             created_ms: None,
             cwd,
             dir,
@@ -217,8 +221,10 @@ impl Keep {
             .into_iter()
             .filter_map(|id| transcript.entry(id))
             .collect();
+        let whole = self.whole_outputs(&entries);
         let entries: Vec<_> = entries
             .into_iter()
+            .filter(|entry| !self.clipped.contains(&entry.id) || whole.is_some())
             .map(|entry| {
                 if !self.recovered.contains_key(&entry.id)
                     && let Some(at) = self
@@ -233,10 +239,37 @@ impl Keep {
                 if let Some(saved) = self.recovered.get(&entry.id) {
                     merge_recovered(saved, &mut entry);
                 }
+                if let (Some(content), EntryKind::Tool(tool)) = (
+                    whole.as_ref().and_then(|whole| whole.get(&entry.id)),
+                    &mut entry.kind,
+                ) {
+                    tool.content.clone_from(content);
+                }
                 entry
             })
             .collect();
         self.writer.append(&entries.iter().collect::<Vec<_>>())
+    }
+
+    /// The saved output of the clipped calls among `entries`, read from the
+    /// file only when there are some. `None` when the file does not read,
+    /// and those calls then wait rather than be written clipped.
+    fn whole_outputs(&self, entries: &[&Entry]) -> Option<BTreeMap<EntryId, Vec<ToolContent>>> {
+        if !entries.iter().any(|entry| self.clipped.contains(&entry.id)) {
+            return Some(BTreeMap::new());
+        }
+        let saved = file::Contents::read(self.writer.path()).ok()?;
+        Some(
+            saved
+                .entries
+                .into_iter()
+                .filter(|entry| self.clipped.contains(&entry.id))
+                .filter_map(|entry| match entry.kind {
+                    EntryKind::Tool(tool) => Some((entry.id, tool.content)),
+                    _ => None,
+                })
+                .collect(),
+        )
     }
 }
 
@@ -345,6 +378,41 @@ impl<R: FnMut(Update)> Session<R> {
             && let Err(error) = keep.flush(&self.transcript)
         {
             self.keep_failed(&error);
+        }
+    }
+
+    /// `change`, about to apply, clips an old call's output (`clipping`),
+    /// which the kept thread already holds whole, or updates one clipped
+    /// before: new output makes it whole again, and anything else is
+    /// written with the saved output. Dropped entries are forgotten.
+    pub(super) fn keep_clipping(&mut self, change: &Change, clipping: bool) {
+        let Some(keep) = &mut self.keep else {
+            return;
+        };
+        let entry = match change {
+            Change::Replace { entry } => entry,
+            Change::Truncate { before } => {
+                keep.clipped = keep.clipped.split_off(before);
+                return;
+            }
+            _ => return,
+        };
+        if clipping {
+            keep.clipped.insert(entry.id);
+            return;
+        }
+        fn content(entry: &Entry) -> Option<&Vec<ToolContent>> {
+            match &entry.kind {
+                EntryKind::Tool(tool) => Some(&tool.content),
+                _ => None,
+            }
+        }
+        let same = self
+            .transcript
+            .entry(entry.id)
+            .is_some_and(|old| content(old) == content(entry));
+        if !same {
+            keep.clipped.remove(&entry.id);
         }
     }
 

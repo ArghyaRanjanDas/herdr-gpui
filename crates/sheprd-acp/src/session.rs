@@ -234,9 +234,6 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Whether old tool output is being clipped, so the replacements that
     /// clip it do not start clipping again.
     compacting: bool,
-    /// The entries clipping shortened, whose whole output only the kept
-    /// thread holds.
-    clipped: compact::Clipped,
     checkpoint: Option<checkpoint::Checkpoint>,
     config: Config,
     /// What the agent has been told besides the person's words.
@@ -382,7 +379,6 @@ impl<R: FnMut(Update)> Session<R> {
             can_steer: false,
             commands: pull_requests::Commands::default(),
             compacting: false,
-            clipped: compact::Clipped::default(),
             config,
             context,
             deferred: Vec::new(),
@@ -586,25 +582,20 @@ impl<R: FnMut(Update)> Session<R> {
         }
         // Clipped output is only the transcript's copy: the kept thread
         // holds the whole entry, written before it was clipped.
-        let keeps = !self.compacting && self.clipped.keeps(&change, &self.transcript);
+        self.keep_clipping(&change, self.compacting);
         if self.transcript.apply(&change).is_err() {
             // The session only emits changes made from its own transcript, so
             // one that does not fit is a bug; dropping it keeps every client
             // consistent with the transcript.
             return;
         }
-        match &change {
-            Change::Truncate { before } => {
-                self.projector.forget_before(*before);
-                self.clipped.forget_before(*before);
-            }
-            Change::Replace { entry } if self.compacting => self.clipped.insert(entry.id),
-            _ => {}
+        if let Change::Truncate { before } = &change {
+            self.projector.forget_before(*before);
         }
         if let Some(checkpoint) = &mut self.checkpoint {
             checkpoint.changed(&change);
         }
-        if keeps {
+        if !self.compacting {
             self.keep_mark(&change);
         }
         self.seq += 1;

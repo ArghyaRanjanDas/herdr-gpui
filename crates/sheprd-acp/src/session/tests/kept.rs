@@ -582,8 +582,9 @@ fn the_kept_thread_holds_output_the_window_clipped_whole() {
             "the window clipped {call}"
         );
     }
-    // A later update without output keeps the clipped copy in the window,
-    // and must not write it over the whole one; new output is kept whole.
+    // A later update without output keeps the clipped copy in the window:
+    // its title is saved with the whole output, not the clipped copy; new
+    // output is saved whole.
     harness.update(
         json!({"sessionUpdate": "tool_call_update", "toolCallId": "b0",
         "status": "completed", "title": "cargo build --release"}),
@@ -599,5 +600,10 @@ fn the_kept_thread_holds_output_the_window_clipped_whole() {
     assert_eq!(harness.input(Input::Shutdown), Flow::Exit);
     let written = contents(dir.path(), &id).entries;
     assert_eq!(text(&written, "b0"), output(0));
+    let title = written.iter().find_map(|entry| match &entry.kind {
+        EntryKind::Tool(tool) if tool.call_id == "b0" => Some(tool.title.as_str()),
+        _ => None,
+    });
+    assert_eq!(title, Some("cargo build --release"));
     assert_eq!(text(&written, "b1"), "rebuilt");
 }
