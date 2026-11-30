@@ -549,3 +549,37 @@ fn restored_tools_keep_their_identity_timing_and_conversation_order() {
         )).count(), 1);
     }
 }
+
+#[test]
+fn the_kept_thread_holds_output_the_window_clipped_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut harness = kept(dir.path(), id, None);
+    prompt(&mut harness, 1, "build");
+    let output = |at: usize| format!("{at}:{}", "x".repeat(32 * 1024));
+    for at in 0..80 {
+        harness.update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": format!("b{at}"),
+            "title": "cargo build", "kind": "execute", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": output(at)}}]}),
+        );
+    }
+    let text = |entries: &[sheprd_chat_protocol::Entry]| {
+        entries
+            .iter()
+            .find_map(|entry| match &entry.kind {
+                EntryKind::Tool(tool) if tool.call_id == "b0" => match &tool.content[..] {
+                    [sheprd_chat_protocol::ToolContent::Text { text }] => Some(text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(
+        text(&harness.transcript().entries).len() < 8 * 1024,
+        "the window clipped it"
+    );
+    assert_eq!(harness.input(Input::Shutdown), Flow::Exit);
+    assert_eq!(text(&contents(dir.path(), &id).entries), output(0));
+}

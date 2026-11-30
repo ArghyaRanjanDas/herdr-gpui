@@ -592,7 +592,11 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(checkpoint) = &mut self.checkpoint {
             checkpoint.changed(&change);
         }
-        self.keep_mark(&change);
+        // Clipped output is only the transcript's copy: the kept thread
+        // holds the whole entry, written before it was clipped.
+        if !self.compacting {
+            self.keep_mark(&change);
+        }
         self.seq += 1;
         let size = change_size(&change);
         while self.log.len() == LOG || (self.log_bytes + size > LOG_BYTES && !self.log.is_empty()) {
@@ -628,7 +632,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.report_activity();
         self.pictures_after(&change);
-        self.find_pull_requests(&change);
+        // Clipping an old call is no new work: it announces no pull request.
+        if !self.compacting {
+            self.find_pull_requests(&change);
+        }
         self.keep_after(&change);
         self.find_brief(&change);
     }
@@ -646,7 +653,10 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         let clipped = compact::compacted(&self.transcript.entries);
-        if !clipped.is_empty() {
+        if let Some(last) = clipped.last() {
+            // The kept thread holds every entry whole: those still waiting
+            // to be written go before their output is clipped.
+            self.keep_before_truncate(sheprd_chat_protocol::EntryId(last.id.0 + 1));
             self.compacting = true;
             for entry in clipped {
                 self.emit(Change::Replace { entry });
