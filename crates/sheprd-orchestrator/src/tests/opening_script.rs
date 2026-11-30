@@ -8,11 +8,6 @@ use sheprd_client::{ConnectTarget, ScriptLimits, run_script_command};
 use std::{path::Path, process::Command, sync::atomic::AtomicBool, time::Duration};
 
 const PROGRAMS: [&str; 2] = ["claude", "codex"];
-/// The login shell the script asks for its `PATH`. A real one adds the
-/// host's own folders (macOS's `path_helper` adds Homebrew's), so agents
-/// installed on the test machine would be found too; this one answers with
-/// the `PATH` it was given.
-const LOGIN_SHELL: &str = "login-shell";
 
 /// A login shell whose `PATH` is the test's own, so the agents a host's
 /// `/etc/paths` or profile adds (as on CI's macOS VMs) are never found.
