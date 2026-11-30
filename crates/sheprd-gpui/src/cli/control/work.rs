@@ -3,6 +3,7 @@ use super::{Args, CliError, Script, unknown};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorktreeCommand {
+    Groups,
     List,
     Create {
         branch: Option<String>,
@@ -72,6 +73,7 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
     };
     Ok(match verb.to_str() {
         Some("list") => WorktreeCommand::List,
+        Some("groups") => WorktreeCommand::Groups,
         Some("create") => WorktreeCommand::Create {
             branch: args.optional_text()?.map(bounded).transpose()?,
         },

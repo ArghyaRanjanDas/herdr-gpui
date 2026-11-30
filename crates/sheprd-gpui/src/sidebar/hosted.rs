@@ -5,6 +5,10 @@
 
 mod actions;
 mod devices;
+#[cfg(feature = "moonframe")]
+mod group_actions;
+#[cfg(feature = "moonframe")]
+pub(crate) mod project_groups;
 
 pub use actions::{Action, Drag, Menu};
 
@@ -76,7 +80,7 @@ pub struct Stamp {
     /// The chat whose turns the layout shows; see `chat::turns`.
     chat_turns: Option<crate::chat::turns::TurnsStamp>,
     connected: bool,
-    details_visible: bool,
+    details_position: crate::preferences::DetailsPosition,
     /// The device footer, and the picker while it is open, as a host's
     /// layout reads them: small, and built only while the window changes.
     device_picker: Value,
@@ -114,7 +118,7 @@ impl PartialEq for Stamp {
             && Arc::ptr_eq(&self.chat_drafts, &other.chat_drafts)
             && self.chat_turns == other.chat_turns
             && self.connected == other.connected
-            && self.details_visible == other.details_visible
+            && self.details_position == other.details_position
             && self.device_picker == other.device_picker
             && self.devices == other.devices
             && self.merged == other.merged
@@ -284,7 +288,7 @@ impl SheprdWindow {
             chat_drafts: self.chat_drafts.clone(),
             chat_turns: self.hosted_chat_turns_stamp(),
             connected: self.live.status.is_connected(),
-            details_visible: self.details_visible,
+            details_position: self.details_position,
             device_picker: self.hosted_device_picker(),
             devices: self.hosted_devices_stamp(),
             merged: self.merged_worktrees().len(),
@@ -406,7 +410,8 @@ impl SheprdWindow {
                 "layout": layout_state(self.config.layout.mode.name(), &self.hosted_metrics()),
                 "connected": self.live.status.is_connected(),
                 "moonframe_tools": self.config.features.moonframe_tools,
-                "details_visible": self.details_visible,
+                "details_visible": self.details_position.visible(),
+                "details_left": self.details_position == crate::preferences::DetailsPosition::Left,
                 "panel": panel_id(self.activity_panel()),
                 "panels": panels,
                 "section": self.activity_section().is_some() || self.mod_app().is_some(),

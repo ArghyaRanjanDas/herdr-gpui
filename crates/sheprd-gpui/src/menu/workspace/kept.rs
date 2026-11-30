@@ -108,6 +108,7 @@ impl WorkspaceTarget {
             },
             keeper: Keeper::App,
             muted: false,
+            retained: false,
         }
     }
 }

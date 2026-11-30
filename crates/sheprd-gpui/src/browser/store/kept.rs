@@ -92,6 +92,7 @@ impl Store {
         {
             return false;
         }
+        self.forget_closed_project_path(scope, cwd);
         self.workspaces.push(workspace);
         self.save();
         true

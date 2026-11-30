@@ -327,7 +327,7 @@ the app warns and returns textual notes without unreadable local paths. SSH/clou
 screenshot transfer currently requires a Linux or macOS desktop client.
 
 The remote Herdr 2 shim also supports `tab [list]`,
-`tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list`,
+`tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list|groups`,
 `worktree create [BRANCH]`, `worktree open|delete`, `notes list|get|set|clear`,
 `scripts setup|run`, `checkpoint restore [ID]`, `teleport --to HOST`, and
 `fan-out PROMPT [--agent KIND[:N]]...`. These require Python 3 and a driving

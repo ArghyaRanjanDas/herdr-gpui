@@ -20,6 +20,20 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        let label = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        self.open_named_project_at(path, label, window, cx)
+    }
+
+    pub(crate) fn open_named_project_at(
+        &mut self,
+        path: PathBuf,
+        label: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         self.open_palette(super::Filter::Projects, window, cx);
         let target = self
             .menu
@@ -28,17 +42,14 @@ impl SheprdWindow {
             .ok_or(Error::HostUnavailable)?
             .local_target
             .clone();
-        if let Err(error) = target
-            .ok_or(Error::ConnectionNotReady.into())
-            .and_then(|target| self.local_project_connection(&target))
+        if !self.local_workspaces_use_core()
+            && let Err(error) = target
+                .ok_or(Error::ConnectionNotReady.into())
+                .and_then(|target| self.local_project_connection(&target))
         {
             self.dismiss_menu(window, cx);
             return Err(error);
         }
-        let label = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
         self.activate_project(projects::Project { path, label }, window, cx);
         Ok(())
     }
