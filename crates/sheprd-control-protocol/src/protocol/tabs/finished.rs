@@ -37,6 +37,8 @@ impl PaneLifecycle {
 /// Authoritative per-pane agent and lifecycle snapshot for a Herdr 2 terminal tab.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabPaneInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     /// Stable terminal address within the tab's host core (for example `t7`).
     pub id: String,
     /// Whether this pane is the caller's own terminal.

@@ -444,7 +444,19 @@ mod info {
                 {
                     status = "blocked";
                 }
+                let backend = match &chat.target.surface {
+                    crate::chat::Surface::Herdr => sheprd_backend::TerminalBackend::Herdr,
+                    crate::chat::Surface::Core(id)
+                    | crate::chat::Surface::RemoteCore { terminal: id, .. } => {
+                        sheprd_backend::TerminalBackend::owner(id)
+                    }
+                };
                 ChatInfo {
+                    backend: Some(backend.name().into()),
+                    service: match transcript.service {
+                        Some(sheprd_chat_protocol::ChatService::T3Code) => Some("t3_code".into()),
+                        _ => None,
+                    },
                     pane_id: chat.target.pane_id.clone(),
                     agent: chat.session.agent().to_owned(),
                     input_mode: if chat.target.existing.is_some() {

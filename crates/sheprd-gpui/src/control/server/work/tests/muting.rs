@@ -22,7 +22,9 @@ fn the_callers_worktree_mutes_and_reports_its_hosts_mute(cx: &mut TestAppContext
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             let here = caller(Some("w4"));
-            assert!(!info(mute::status(view, &here, cx)).muted);
+            let current = info(mute::status(view, &here, cx));
+            assert!(!current.muted);
+            assert_eq!(current.backend.as_deref(), Some("herdr"));
 
             assert!(info(mute::set(view, &here, true, cx)).muted);
             assert!(info(mute::set(view, &here, true, cx)).muted, "asked twice");

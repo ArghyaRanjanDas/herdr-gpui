@@ -161,6 +161,10 @@ impl CoreTerminals {
         self.backend_of(host)
     }
 
+    pub(crate) fn active_terminal(&self, tab: TabId) -> Option<&TerminalId> {
+        Some(&self.tabs.get(&tab)?.active)
+    }
+
     /// Every terminal of `tab`, the panes a zoom hides included.
     pub(crate) fn tab_terminals(&self, tab: TabId) -> Vec<&TerminalId> {
         self.tabs
