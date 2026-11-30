@@ -475,15 +475,9 @@ impl SheprdWindow {
                 if dialog {
                     self.dismiss_menu(window, cx);
                 }
-                if !self.open_dispatched_kept(
-                    &endpoint_id,
-                    &host_identity,
-                    label,
-                    path.clone().into(),
-                    backend,
-                    window,
-                    cx,
-                ) {
+                if !self.select_kept_destination(&endpoint_id, &host_identity, cx)
+                    || !self.open_dispatched_kept(label, path.clone().into(), backend, window, cx)
+                {
                     self.show_flash(
                         Flash::warning(fl!(
                             "dispatch-created-unopened",
@@ -566,16 +560,10 @@ impl SheprdWindow {
 }
 
 impl SheprdWindow {
-    /// Shows the destination with the kept workspace at `path` a dispatch
-    /// made, named `label`, else for its folder.
-    fn open_dispatched_kept(
+    fn select_kept_destination(
         &mut self,
         endpoint_id: &str,
         host_identity: &str,
-        label: Option<String>,
-        path: std::path::PathBuf,
-        backend: Option<crate::menu::worktree_backend::Backend>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(endpoint) = self
@@ -592,6 +580,18 @@ impl SheprdWindow {
             return false;
         }
         self.refresh_core_session(cx);
+        true
+    }
+
+    /// Opens the dispatched checkout on the selected destination.
+    fn open_dispatched_kept(
+        &mut self,
+        label: Option<String>,
+        path: std::path::PathBuf,
+        backend: Option<crate::menu::worktree_backend::Backend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let label = label.unwrap_or_else(|| {
             path.file_name()
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
