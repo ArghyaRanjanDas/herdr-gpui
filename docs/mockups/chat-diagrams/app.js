@@ -265,6 +265,7 @@
       const z = this.o.floor ? Math.max(fit, Math.min(this.o.floor, this.o.cap)) : fit;
       const tx = z > fit + 1e-6 && this.b.w * z > this.W ? 8 - this.b.x * z : (this.W - this.b.w * z) / 2 - this.b.x * z;
       const ty = (this.H - this.b.h * z) / 2 - this.b.y * z;
+      this.homeZ = z;
       this.go(z, tx, ty, animate);
     }
 
@@ -529,11 +530,12 @@
     sheetViewer = new Viewer(body, { interactive: true, floor: 0, cap: 1.6, scrollPans: true });
     const L = from.L;
     sheetViewer.setScene(L, sceneSVG(L, state.palette, state.theme), true);
-    // Keep the zoom the card had, centred on what it showed.
-    const cx = (from.W / 2 - from.tx) / from.z, cy = (from.H / 2 - from.ty) / from.z;
-    const z = Math.max(from.z, sheetViewer.fitZoom(1.6));
-    sheetViewer.go(z, sheetViewer.W / 2 - cx * z, sheetViewer.H / 2 - cy * z);
-    if (sheetViewer.fitZoom(1.6) >= from.z) sheetViewer.fit();
+    // Fitted, unless the card was zoomed in: then that zoom, centred on what it showed.
+    const fit = sheetViewer.fitZoom(1.6);
+    if (from.z > from.homeZ + 1e-3 && from.z > fit) {
+      const cx = (from.W / 2 - from.tx) / from.z, cy = (from.H / 2 - from.ty) / from.z;
+      sheetViewer.go(from.z, sheetViewer.W / 2 - cx * from.z, sheetViewer.H / 2 - cy * from.z);
+    } else sheetViewer.fit();
   }
   function closeExpanded() {
     overlay.hidden = true;
