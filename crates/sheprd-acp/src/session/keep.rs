@@ -217,14 +217,21 @@ impl Keep {
         {
             self.write_record(thread)?;
         }
-        let entries: Vec<_> = std::mem::take(&mut self.marked)
-            .into_iter()
-            .filter_map(|id| transcript.entry(id))
+        let marked = std::mem::take(&mut self.marked);
+        let entries: Vec<_> = marked
+            .iter()
+            .filter_map(|id| transcript.entry(*id))
             .collect();
-        let whole = self.whole_outputs(&entries);
+        let whole = match self.whole_outputs(&entries) {
+            Ok(whole) => whole,
+            Err(error) => {
+                // Written clipped, they would lose what the file holds.
+                self.marked = marked;
+                return Err(error);
+            }
+        };
         let entries: Vec<_> = entries
             .into_iter()
-            .filter(|entry| !self.clipped.contains(&entry.id) || whole.is_some())
             .map(|entry| {
                 if !self.recovered.contains_key(&entry.id)
                     && let Some(at) = self
@@ -235,14 +242,12 @@ impl Keep {
                     let saved = self.recovery.remove(at);
                     self.recovered.insert(entry.id, saved);
                 }
+                let output = whole.get(&entry.id);
                 let mut entry = entry.clone();
                 if let Some(saved) = self.recovered.get(&entry.id) {
                     merge_recovered(saved, &mut entry);
                 }
-                if let (Some(content), EntryKind::Tool(tool)) = (
-                    whole.as_ref().and_then(|whole| whole.get(&entry.id)),
-                    &mut entry.kind,
-                ) {
+                if let (Some(content), EntryKind::Tool(tool)) = (output, &mut entry.kind) {
                     tool.content.clone_from(content);
                 }
                 entry
@@ -251,25 +256,31 @@ impl Keep {
         self.writer.append(&entries.iter().collect::<Vec<_>>())
     }
 
-    /// The saved output of the clipped calls among `entries`, read from the
-    /// file only when there are some. `None` when the file does not read,
-    /// and those calls then wait rather than be written clipped.
-    fn whole_outputs(&self, entries: &[&Entry]) -> Option<BTreeMap<EntryId, Vec<ToolContent>>> {
-        if !entries.iter().any(|entry| self.clipped.contains(&entry.id)) {
-            return Some(BTreeMap::new());
+    /// The saved output of the clipped calls among `entries`, by their id
+    /// in the transcript, read from the file only when there are some. A
+    /// call matched in recovery is saved under the id it had there.
+    fn whole_outputs(
+        &self,
+        entries: &[&Entry],
+    ) -> Result<BTreeMap<EntryId, Vec<ToolContent>>, thread::Error> {
+        let clipped: BTreeMap<EntryId, EntryId> = entries
+            .iter()
+            .map(|entry| entry.id)
+            .filter(|id| self.clipped.contains(id))
+            .map(|id| (self.recovered.get(&id).map_or(id, |saved| saved.id), id))
+            .collect();
+        if clipped.is_empty() {
+            return Ok(BTreeMap::new());
         }
-        let saved = file::Contents::read(self.writer.path()).ok()?;
-        Some(
-            saved
-                .entries
-                .into_iter()
-                .filter(|entry| self.clipped.contains(&entry.id))
-                .filter_map(|entry| match entry.kind {
-                    EntryKind::Tool(tool) => Some((entry.id, tool.content)),
-                    _ => None,
-                })
-                .collect(),
-        )
+        let saved = file::Contents::read(self.writer.path())?;
+        Ok(saved
+            .entries
+            .into_iter()
+            .filter_map(|entry| match entry.kind {
+                EntryKind::Tool(tool) => Some((*clipped.get(&entry.id)?, tool.content)),
+                _ => None,
+            })
+            .collect())
     }
 }
 
