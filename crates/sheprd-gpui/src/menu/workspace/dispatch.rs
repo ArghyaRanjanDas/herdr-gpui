@@ -54,7 +54,22 @@ impl SheprdWindow {
             .worktree
             .as_ref()
             .ok_or(crate::Error::WorkspaceRepositoryChanged)?;
-        let destination = self.dispatch_destination(endpoint_id);
+        let backend = (action == WorkspaceAction::NewWorktree).then(|| self.worktree_backend());
+        let destination = match backend {
+            Some(backend)
+                if self
+                    .endpoints
+                    .iter()
+                    .any(|e| e.id == endpoint_id && e.enabled) =>
+            {
+                self.destination_of(
+                    endpoint_id,
+                    backend != crate::menu::worktree_backend::Backend::HERDR,
+                )
+            }
+            Some(_) => None,
+            None => self.dispatch_destination(endpoint_id),
+        };
         let origin = self.dispatch_origin(&target.id, &tree.key, &tree.label);
         let (Some(origin), Some(destination)) = (origin, destination) else {
             let label = self
@@ -65,7 +80,9 @@ impl SheprdWindow {
             return Err(crate::dispatch::Error::HostUnavailable(label).into());
         };
         let then = self.dispatch_then(action, name)?;
-        self.dispatch_job = Some(Job::on_host(origin, destination, then));
+        let mut job = Job::on_host(origin, destination, then);
+        job.worktree_backend = backend;
+        self.dispatch_job = Some(job);
         self.menu.error = None;
         Ok(())
     }
@@ -132,14 +149,20 @@ impl SheprdWindow {
                 )
             })?;
         let then = self.dispatch_then(action, name)?;
-        let then = if self.new_workspaces_use_core() {
+        let backend = (action == WorkspaceAction::NewWorktree).then(|| self.worktree_backend());
+        let then = if backend.map_or_else(
+            || self.new_workspaces_use_core(),
+            |b| b != crate::menu::worktree_backend::Backend::HERDR,
+        ) {
             then.kept()
         } else {
             then
         };
         #[cfg(feature = "cloud")]
         {
-            self.dispatch_job = Some(Job::sandboxed(sandbox, origin, then)?);
+            let mut job = Job::sandboxed(sandbox, origin, then)?;
+            job.worktree_backend = backend;
+            self.dispatch_job = Some(job);
             self.menu.error = None;
             Ok(())
         }

@@ -98,16 +98,12 @@ fn listed_git_work_includes_spaces_opened_in_repositories(cx: &mut TestAppContex
             let mut snapshot = crate::sidebar::layout_tests::snapshot(1);
             snapshot.workspaces[0].worktree = None;
             snapshot.workspaces[0].branch = Some("main".into());
-            // A Unix `/tmp/...` path is not absolute on Windows.
-            let plain_project = std::env::temp_dir()
-                .join("plain-project")
-                .to_string_lossy()
-                .into_owned();
-            snapshot.workspaces[0].new_workspace_cwd = plain_project.clone();
+            let checkout = REPO_KEY.trim_end_matches("/.git");
+            snapshot.workspaces[0].new_workspace_cwd = checkout.into();
             view.live.snapshot = Some(Arc::new(snapshot));
             let inputs = view.listed_git_inputs();
             assert!(inputs.iter().any(|input| {
-                input.checkout.as_deref() == Some(plain_project.as_str()) && input.branch == "main"
+                input.checkout.as_deref() == Some(checkout) && input.branch == "main"
             }));
         });
     });

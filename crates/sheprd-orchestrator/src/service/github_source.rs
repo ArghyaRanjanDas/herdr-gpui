@@ -101,6 +101,7 @@ impl Worker {
         }
         if let Some(store) = self.store.as_mut() {
             store.replace_items(key, &listing.items, &listing.checkpoint)?;
+            self.wal.mark_dirty();
         }
         self.remembered.remove(key);
         self.uncached.remove(key);
@@ -161,9 +162,11 @@ impl Worker {
             .insert(key.clone(), ChecksRead { at: now, open });
         if let Some(store) = self.store.as_mut()
             && store.access() == super::Access::ReadWrite
-            && let Err(error) = store.replace_pr_statuses(&key.repository, &statuses)
         {
-            tracing::warn!(%error, "Cannot keep pull request checks");
+            match store.replace_pr_statuses(&key.repository, &statuses) {
+                Ok(()) => self.wal.mark_dirty(),
+                Err(error) => tracing::warn!(%error, "Cannot keep pull request checks"),
+            }
         }
         let mut all = (*self.snapshot.pr_status).clone();
         all.retain(|(repository, _), _| *repository != key.repository);

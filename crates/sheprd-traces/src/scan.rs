@@ -3,7 +3,7 @@
 //! line waits for the next scan. A replaced or shrunken file is read again
 //! from the start.
 use crate::{
-    Error, Host, Result, Store,
+    Error, Host, Result, Store, StoreWriterHandle,
     parse::Parser,
     redact::Redactor,
     store::{Cursor, Update},
@@ -90,6 +90,34 @@ pub fn index(
     Ok(report)
 }
 
+/// Indexes every session file under `roots` using `reader` for unchanged-file
+/// cursor checks and `writer` (`write_low`) for bounded commits, keeping file
+/// I/O, JSON parsing, and redaction off the writer thread.
+pub fn index_with_writer(
+    reader: &Store,
+    writer: &StoreWriterHandle,
+    host: &Host,
+    roots: &[Root],
+    redactor: &Redactor,
+    now: i64,
+) -> Result<Report> {
+    let local_host = host.clone();
+    writer.write_low(move |store| store.host(&local_host, "local", now))?;
+    let mut report = Report::default();
+    for root in roots {
+        let mut files = Vec::new();
+        walk(&root.dir, DEPTH, &mut files);
+        files.sort();
+        for path in files {
+            report.files += 1;
+            report.add(file_with_writer(
+                reader, writer, host, root, &path, redactor,
+            ))?;
+        }
+    }
+    Ok(report)
+}
+
 /// Indexes only `paths`, which a watcher reported changed. Paths outside
 /// `roots`, too deep, or not session files are ignored; a path that no
 /// longer exists is left as last indexed.
@@ -111,6 +139,28 @@ pub fn index_paths(
     Ok(report)
 }
 
+/// Indexes only `paths`, keeping file reading, parsing, and redaction on the
+/// caller thread (`reader`) and committing each changed file via `writer`'s
+/// low-priority lane.
+pub fn index_paths_with_writer(
+    reader: &Store,
+    writer: &StoreWriterHandle,
+    host: &Host,
+    roots: &[Root],
+    paths: &[PathBuf],
+    redactor: &Redactor,
+) -> Result<Report> {
+    let mut report = Report::default();
+    for path in paths {
+        let Some(root) = roots.iter().find(|root| session_file(&root.dir, path)) else {
+            continue;
+        };
+        report.files += 1;
+        report.add(file_with_writer(reader, writer, host, root, path, redactor))?;
+    }
+    Ok(report)
+}
+
 /// Whether `path` has a permitted session-file spelling beneath `root`.
 /// File types and links are checked while opening its components.
 pub(crate) fn session_file(root: &Path, path: &Path) -> bool {
@@ -126,15 +176,23 @@ pub(crate) fn session_file(root: &Path, path: &Path) -> bool {
             .all(|part| matches!(part, std::path::Component::Normal(name) if name != "subagents"))
 }
 
-/// Indexes what `path` gained: its session and how many events were
-/// added, or `None` when it is unchanged.
-fn file(
-    store: &mut Store,
+struct PreparedUpdate {
+    agent: AgentKind,
+    path: String,
+    cursor: Cursor,
+    events: Vec<crate::Event>,
+    restart: bool,
+}
+
+/// Reads and parses what `path` gained without mutating SQLite, returning
+/// `None` when the file is unchanged.
+fn prepare_file(
+    reader: &Store,
     host: &Host,
     root: &Root,
     path: &Path,
     redactor: &Redactor,
-) -> Result<Option<(String, usize)>> {
+) -> Result<Option<PreparedUpdate>> {
     let io = |source| Error::Io {
         path: path.to_owned(),
         source,
@@ -147,13 +205,13 @@ fn file(
     let ident = ident(&metadata);
     let key = path.to_string_lossy();
     // Fast skip for unchanged files without deserializing the parser state.
-    if let Some((saved_ident, saved_offset)) = store.cursor_head(&host.id, &key)?
+    if let Some((saved_ident, saved_offset)) = reader.cursor_head(&host.id, &key)?
         && saved_ident == ident
         && saved_offset == metadata.len()
     {
         return Ok(None);
     }
-    let saved = store.cursor(&host.id, &key)?;
+    let saved = reader.cursor(&host.id, &key)?;
     let restart = saved
         .as_ref()
         .is_some_and(|cursor| cursor.ident != ident || cursor.offset > metadata.len());
@@ -181,8 +239,13 @@ fn file(
             // One record larger than a whole chunk: skip past it.
             cursor.offset += bytes.len() as u64;
         }
-        let added = persist(store, host, agent, &key, &cursor, &[], restart)?;
-        return Ok(Some((cursor.session_id, added)));
+        return Ok(Some(PreparedUpdate {
+            agent,
+            path: key.into_owned(),
+            cursor,
+            events: Vec::new(),
+            restart,
+        }));
     };
     let mut events = Vec::new();
     let mut offset = cursor.offset;
@@ -200,27 +263,57 @@ fn file(
     }
     // The split yields one empty piece after the final newline.
     cursor.offset = offset - 1;
-    let added = persist(store, host, agent, &key, &cursor, &events, restart)?;
-    Ok(Some((cursor.session_id, added)))
-}
-
-fn persist(
-    store: &mut Store,
-    host: &Host,
-    agent: AgentKind,
-    path: &str,
-    cursor: &Cursor,
-    events: &[crate::Event],
-    restart: bool,
-) -> Result<usize> {
-    store.apply(&Update {
-        host,
+    Ok(Some(PreparedUpdate {
         agent,
-        path,
+        path: key.into_owned(),
         cursor,
         events,
         restart,
+    }))
+}
+
+fn apply_prepared(store: &mut Store, host: &Host, prepared: &PreparedUpdate) -> Result<usize> {
+    store.apply(&Update {
+        host,
+        agent: prepared.agent,
+        path: &prepared.path,
+        cursor: &prepared.cursor,
+        events: &prepared.events,
+        restart: prepared.restart,
     })
+}
+
+/// Indexes what `path` gained: its session and how many events were
+/// added, or `None` when it is unchanged.
+fn file(
+    store: &mut Store,
+    host: &Host,
+    root: &Root,
+    path: &Path,
+    redactor: &Redactor,
+) -> Result<Option<(String, usize)>> {
+    let Some(prepared) = prepare_file(store, host, root, path, redactor)? else {
+        return Ok(None);
+    };
+    let added = apply_prepared(store, host, &prepared)?;
+    Ok(Some((prepared.cursor.session_id, added)))
+}
+
+fn file_with_writer(
+    reader: &Store,
+    writer: &StoreWriterHandle,
+    host: &Host,
+    root: &Root,
+    path: &Path,
+    redactor: &Redactor,
+) -> Result<Option<(String, usize)>> {
+    let Some(prepared) = prepare_file(reader, host, root, path, redactor)? else {
+        return Ok(None);
+    };
+    let session_id = prepared.cursor.session_id.clone();
+    let host = host.clone();
+    let added = writer.write_low(move |store| apply_prepared(store, &host, &prepared))?;
+    Ok(Some((session_id, added)))
 }
 
 /// A session's id: the same for the same file of the same agent on the

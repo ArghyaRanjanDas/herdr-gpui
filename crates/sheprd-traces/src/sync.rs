@@ -13,7 +13,7 @@ pub(crate) mod tags;
 #[cfg(test)]
 mod tests;
 
-use crate::{Result, Store};
+use crate::{Result, Store, StoreWriterHandle};
 pub use error::Error;
 pub use protocol::{MAX_BYTES, Request, Response, decode, encode, serve};
 use serde::{Deserialize, Serialize};
@@ -81,4 +81,21 @@ pub fn exchange(
     let bytes = encode(&request)?;
     let reply: Response = decode(&transport(&bytes)?)?;
     store.sync_complete(route, &request, reply, now)
+}
+
+/// One bounded exchange that builds the outgoing request on a read-only
+/// `reader`, runs the potentially slow `transport` with no SQLite locks held,
+/// and commits the reply on `writer`'s low-priority lane.
+pub fn exchange_with_writer(
+    reader: &Store,
+    writer: &StoreWriterHandle,
+    route: &str,
+    now: i64,
+    transport: impl FnOnce(&[u8]) -> std::result::Result<Vec<u8>, Error>,
+) -> Result<bool> {
+    let request = reader.sync_request(route)?;
+    let bytes = encode(&request)?;
+    let reply: Response = decode(&transport(&bytes)?)?;
+    let route = route.to_owned();
+    writer.write_low(move |store| store.sync_complete(&route, &request, reply, now))
 }

@@ -31,6 +31,7 @@ mod shortcuts;
 mod spoken;
 mod summary;
 mod text;
+mod tool_pane;
 mod uploads;
 pub(super) mod viewer;
 mod widgets;
@@ -469,6 +470,9 @@ impl SheprdWindow {
                                 &chat.list,
                                 !chat.selection.is_empty() || chat.selection.is_selecting(),
                             ))
+                            .children(chat.tool_pane.live.map(|key| {
+                                self.chat_column(self.render_tool_pane(chat, key, true, cx))
+                            }))
                             .children(
                                 self.render_chat_working(chat, rail_shows, cx)
                                     .map(|content| self.chat_column(content)),

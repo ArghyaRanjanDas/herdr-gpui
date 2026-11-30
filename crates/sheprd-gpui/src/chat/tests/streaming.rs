@@ -40,6 +40,7 @@ fn running_output_updates_an_open_card_before_completion(cx: &mut TestAppContext
         ),
         cx,
     );
+    overlay::show_tool_card(&view, &program, 1, cx);
     let header = cx.debug_bounds("chat-tool-1").unwrap();
     cx.simulate_click(header.center(), Modifiers::default());
     poll(&view, &program, cx);
@@ -113,6 +114,7 @@ fn streamed_output_respects_a_folded_card(cx: &mut TestAppContext) {
         snapshot(cursor(1, 0), vec![command("", ToolStatus::InProgress)]),
         cx,
     );
+    overlay::show_tool_card(&view, &program, 1, cx);
     for (seq, status) in [(1, ToolStatus::InProgress), (2, ToolStatus::Failed)] {
         let entry = command("a retained diagnostic\nexit code: 1", status);
         send(

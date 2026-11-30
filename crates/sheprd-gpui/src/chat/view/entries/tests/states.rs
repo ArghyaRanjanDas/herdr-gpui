@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_chat_protocol::ActivityState;
 
 #[core::prelude::v1::test]
 fn a_card_says_how_what_its_call_started_stands() {

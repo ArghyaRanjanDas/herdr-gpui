@@ -228,6 +228,7 @@ impl SheprdWindow {
     /// Reads `session`'s events off the UI thread. A reload keeps the events
     /// shown until the new ones arrive, so a live session does not flicker.
     fn load_trace_events(&mut self, session: String, fresh: bool, cx: &mut Context<Self>) {
+        let readers = cx.try_global::<Service>().and_then(Service::read_pool);
         let Some(page) = &mut self.traces.page else {
             return;
         };
@@ -237,8 +238,16 @@ impl SheprdWindow {
         }
         let wanted = session.clone();
         let read = cx.background_executor().spawn(async move {
+            if let Some(readers) = readers {
+                return Ok(readers
+                    .with_read_only(|store| store.events(&session, 0, DETAIL_EVENTS))?
+                    .unwrap_or_default());
+            }
             let path = sheprd_traces::path().ok_or(sheprd_traces::Error::NoStateDirectory)?;
-            sheprd_traces::Store::open_for_read(&path)?.events(&session, 0, DETAIL_EVENTS)
+            match sheprd_traces::Store::open_read_only(&path)? {
+                Some(store) => store.events(&session, 0, DETAIL_EVENTS),
+                None => Ok(Vec::new()),
+            }
         });
         page.load = Some(cx.spawn(async move |this, cx| {
             let events = read.await;

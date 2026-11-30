@@ -53,6 +53,7 @@ impl Worker {
             });
         }
         store.replace_items(key, &listing.items, &listing.checkpoint)?;
+        self.wal.mark_dirty();
         self.uncached.remove(key);
         Ok(SyncState::Synced {
             at: Utc::now(),

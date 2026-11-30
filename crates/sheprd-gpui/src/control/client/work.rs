@@ -123,8 +123,8 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
     let op = match command {
         WorktreeCommand::Groups => WorkOp::ProjectGroups {},
         WorktreeCommand::List => WorkOp::KeptList {},
-        WorktreeCommand::Create { branch } => {
-            return context.act(Request::Work, WorkOp::KeptCreate { branch });
+        WorktreeCommand::Create { branch, backend } => {
+            return context.act(Request::Work, WorkOp::KeptCreate { branch, backend });
         }
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),
         WorktreeCommand::Delete => return context.act(Request::Work, WorkOp::KeptDelete {}),

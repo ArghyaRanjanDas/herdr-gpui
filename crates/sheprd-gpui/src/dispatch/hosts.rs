@@ -331,7 +331,7 @@ impl SheprdWindow {
         self.destination_of(endpoint_id, false)
     }
 
-    fn destination_of(&self, endpoint_id: &str, kept: bool) -> Option<HostRepositories> {
+    pub(crate) fn destination_of(&self, endpoint_id: &str, kept: bool) -> Option<HostRepositories> {
         let index = self.endpoints.iter().position(|e| e.id == endpoint_id)?;
         let endpoint = &self.endpoints[index];
         Some(HostRepositories {
@@ -460,6 +460,7 @@ impl SheprdWindow {
             }
             result => result,
         };
+        let backend = job.worktree_backend;
         let (host, repo) = (job.host.clone(), job.repo.clone());
         self.dispatch_job = None;
         match result {
@@ -474,13 +475,9 @@ impl SheprdWindow {
                 if dialog {
                     self.dismiss_menu(window, cx);
                 }
-                if !self.open_dispatched_kept(
-                    &endpoint_id,
-                    &host_identity,
-                    label,
-                    path.clone().into(),
-                    cx,
-                ) {
+                if !self.select_kept_destination(&endpoint_id, &host_identity, cx)
+                    || !self.open_dispatched_kept(label, path.clone().into(), backend, window, cx)
+                {
                     self.show_flash(
                         Flash::warning(fl!(
                             "dispatch-created-unopened",
@@ -563,14 +560,10 @@ impl SheprdWindow {
 }
 
 impl SheprdWindow {
-    /// Shows the destination with the kept workspace at `path` a dispatch
-    /// made, named `label`, else for its folder.
-    fn open_dispatched_kept(
+    fn select_kept_destination(
         &mut self,
         endpoint_id: &str,
         host_identity: &str,
-        label: Option<String>,
-        path: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(endpoint) = self
@@ -587,10 +580,25 @@ impl SheprdWindow {
             return false;
         }
         self.refresh_core_session(cx);
+        true
+    }
+
+    /// Opens the dispatched checkout on the selected destination.
+    fn open_dispatched_kept(
+        &mut self,
+        label: Option<String>,
+        path: std::path::PathBuf,
+        backend: Option<crate::menu::worktree_backend::Backend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let label = label.unwrap_or_else(|| {
             path.file_name()
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
         });
+        if let Some(backend) = backend {
+            return self.land_worktree_backend(backend, None, Some(label), path, window, cx);
+        }
         match self.kept_workspace_at(&path) {
             Some(id) => {
                 self.focus_kept_workspace(&id, cx);
