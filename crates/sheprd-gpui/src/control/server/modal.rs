@@ -6,7 +6,7 @@ use crate::agent_interactions::{
 };
 use crate::control::protocol::{
     Call, ErrorCode, Response,
-    modal::{MAX_BODY, MAX_TITLE, ModalOp, ModalScope, Reply},
+    modal::{HudSpaces, MAX_BODY, MAX_TITLE, ModalOp, ModalScope, Reply},
 };
 use crate::window::main_window::MainWindow;
 use gpui::App;
@@ -215,6 +215,7 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             choices,
             quick_reply,
             cue,
+            spaces,
         } => {
             let directive = if scope == ModalScope::All {
                 BlockDirective::Urgent
@@ -224,6 +225,7 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             Ok(ParsedInteraction {
                 directive,
                 scope,
+                spaces: or_default(spaces, directive),
                 title: check_title(&title)?,
                 body: body.chars().take(MAX_BODY).collect(),
                 cue: cue.or_else(|| directive.default_cue()),
@@ -240,9 +242,11 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             title,
             body,
             seconds,
+            spaces,
         } => Ok(ParsedInteraction {
             directive: BlockDirective::Countdown,
             scope,
+            spaces: or_default(spaces, BlockDirective::Countdown),
             title: check_title(&title)?,
             body: body.chars().take(MAX_BODY).collect(),
             cue: BlockDirective::Countdown.default_cue(),
@@ -251,9 +255,14 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
                 seconds: seconds.clamp(1, 300),
             },
         }),
-        ModalOp::Otp { title, body } => Ok(ParsedInteraction {
+        ModalOp::Otp {
+            title,
+            body,
+            spaces,
+        } => Ok(ParsedInteraction {
             directive: BlockDirective::Otp,
             scope: ModalScope::All,
+            spaces: or_default(spaces, BlockDirective::Otp),
             title: check_title(&title)?,
             body: body.chars().take(MAX_BODY).collect(),
             cue: BlockDirective::Otp.default_cue(),
@@ -265,9 +274,11 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             body,
             url,
             code,
+            spaces,
         } => Ok(ParsedInteraction {
             directive: BlockDirective::Oauth,
             scope: ModalScope::All,
+            spaces: or_default(spaces, BlockDirective::Oauth),
             title: check_title(&title)?,
             body: body.chars().take(MAX_BODY).collect(),
             cue: BlockDirective::Oauth.default_cue(),
@@ -288,6 +299,7 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             Ok(ParsedInteraction {
                 directive: BlockDirective::Secret,
                 scope: ModalScope::Window,
+                spaces: BlockDirective::Secret.default_spaces(),
                 title: check_title(&title)?,
                 body: reason.chars().take(MAX_BODY).collect(),
                 cue: BlockDirective::Secret.default_cue(),
@@ -304,9 +316,11 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             percent,
             step,
             done,
+            spaces,
         } => Ok(ParsedInteraction {
             directive: BlockDirective::Progress,
             scope: ModalScope::All,
+            spaces: or_default(spaces, BlockDirective::Progress),
             title: check_title(&title)?,
             body: String::new(),
             cue: done.then_some(sheprd_control_protocol::protocol::modal::CueKind::Done),
@@ -320,6 +334,7 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
         ModalOp::Runbook { title, steps } => Ok(ParsedInteraction {
             directive: BlockDirective::Runbook,
             scope: ModalScope::Window,
+            spaces: BlockDirective::Runbook.default_spaces(),
             title: check_title(&title)?,
             body: String::new(),
             cue: None,
@@ -330,9 +345,11 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             scope,
             title,
             accept,
+            spaces,
         } => Ok(ParsedInteraction {
             directive: BlockDirective::Drop,
             scope,
+            spaces: or_default(spaces, BlockDirective::Drop),
             title: check_title(&title)?,
             body: String::new(),
             cue: None,
@@ -342,6 +359,7 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
         ModalOp::Diff { title, file, diff } => Ok(ParsedInteraction {
             directive: BlockDirective::Diff,
             scope: ModalScope::Window,
+            spaces: BlockDirective::Diff.default_spaces(),
             title: check_title(&title)?,
             body: String::new(),
             cue: BlockDirective::Diff.default_cue(),
@@ -359,6 +377,7 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
         } => Ok(ParsedInteraction {
             directive: BlockDirective::Spotlight,
             scope: ModalScope::Window,
+            spaces: BlockDirective::Spotlight.default_spaces(),
             title: check_title(&title)?,
             body: body.chars().take(MAX_BODY).collect(),
             cue: None,
@@ -369,4 +388,9 @@ fn into_parsed(op: ModalOp) -> Result<ParsedInteraction, &'static str> {
             Err("Unexpected modal operation")
         }
     }
+}
+
+/// Spaces requested by the caller, or the directive's default.
+fn or_default(spaces: Option<HudSpaces>, directive: BlockDirective) -> HudSpaces {
+    spaces.unwrap_or(directive.default_spaces())
 }

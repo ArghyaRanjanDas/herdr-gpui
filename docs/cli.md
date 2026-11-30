@@ -741,19 +741,25 @@ sheprd wait window            # also waits for the app to start
 
 ```sh
 sheprd modal [list]
-sheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [BODY...]
-sheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [BODY...]
-sheprd modal otp [--title TITLE] [BODY...]
-sheprd modal oauth --url URL [--code CODE] [--title TITLE] [BODY...]
+sheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [--spaces current|all] [BODY...]
+sheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [--spaces current|all] [BODY...]
+sheprd modal otp [--title TITLE] [--spaces current|all] [BODY...]
+sheprd modal oauth --url URL [--code CODE] [--title TITLE] [--spaces current|all] [BODY...]
 sheprd modal secret --key NAME --dest env-file:PATH|keychain:NAME [--title TITLE] [--reason TEXT] [--save-keychain]
-sheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done]
+sheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done] [--spaces current|all]
 sheprd modal runbook --title TITLE 'agent: Step 1 | you: Tap YubiKey'
-sheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window]
+sheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window] [--spaces current|all]
 sheprd modal diff [--title TITLE] [--file PATH] DIFF...
 sheprd modal spotlight --title TITLE --target TARGET [--step '1/2'] [BODY...]
 sheprd modal cue yubikey|decision|secret|countdown|done
 sheprd modal clear [--id ID | --all]
 ```
+
+The floating HUD and progress pill stay on the macOS Space they opened on.
+`urgent`, `otp`, and `oauth` follow the person to every Space so a blocker
+such as a YubiKey touch is never missed. Pass `--spaces all` (or the
+`spaces: all` header in a chat directive) to show anything on every Space,
+or `--spaces current` to keep a blocker on its Space.
 
 ## Updating Sheprd on other machines
 
