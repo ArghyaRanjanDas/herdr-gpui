@@ -704,7 +704,7 @@ class FleetController(
         val key = DeviceKey.load(machine.computer)
         var lastError: Exception = IllegalStateException("Computer is offline")
         val directOrigins = machine.computer.sessionOrigins(machine.activeOrigin)
-        val fallbackOrigins = if (machine.computer.relay != null) relayManager.proxyOrigins(machine.computer) else emptyList()
+        val fallbackOrigins = relayManager.proxyOrigins(machine.computer)
         for (origin in (directOrigins + fallbackOrigins).distinct()) {
             try {
                 val client = RemoteClient(origin, machine.computer.fingerprint)
@@ -881,12 +881,17 @@ class FleetController(
     }
 
     private fun syncAllPushRegistrations() {
-        val cfg = settings.value
         if (_state.value.demoMode) return
         scope.launch {
             for (m in _state.value.machines) {
                 val (client, bearer) = cachedSessions[m.computer.device] ?: continue
-                push.syncComputerRegistration(m.computer, client, bearer, cfg.pushRelayEnabled, cfg.liveStyle)
+                push.syncComputerRegistration(
+                    computer = m.computer,
+                    client = client,
+                    bearer = bearer,
+                    isPushRelayEnabled = { settings.value.pushRelayEnabled },
+                    liveStyle = { settings.value.liveStyle },
+                )
             }
         }
     }
@@ -916,16 +921,18 @@ class FleetController(
                                         webSocket.send(LiveRequest.Subscribe(v).toJsonObject().toString())
                                     }
                                     scope.launch {
-                                        val cfg = settings.value
+                                        val currentComputer = _state.value.machines
+                                            .firstOrNull { it.computer.device == computer.device }
+                                            ?.computer ?: computer
                                         push.syncComputerRegistration(
-                                            computer = computer,
+                                            computer = currentComputer,
                                             client = client,
                                             bearer = bearer,
-                                            pushRelayEnabled = cfg.pushRelayEnabled,
-                                            liveStyle = cfg.liveStyle,
+                                            isPushRelayEnabled = { settings.value.pushRelayEnabled },
+                                            liveStyle = { settings.value.liveStyle },
                                         )
-                                        val updatedRelay = relayManager.syncRelayEnrollment(computer, client, bearer)
-                                        if (updatedRelay != null && updatedRelay != computer.relay) {
+                                        val updatedRelay = relayManager.syncRelayEnrollment(currentComputer, client, bearer)
+                                        if (updatedRelay != null && updatedRelay != currentComputer.relay) {
                                             updateComputer(computer.device) { it.copy(relay = updatedRelay) }
                                         }
                                     }

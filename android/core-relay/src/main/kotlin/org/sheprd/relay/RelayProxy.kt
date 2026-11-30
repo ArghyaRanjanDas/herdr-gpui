@@ -38,7 +38,7 @@ class RelayProxy(
     private val listenerIdentity: Tunnel.Identity,
     private val dialKey: RelayProof.P256KeyPair,
     private val tunnelLocalKey: Tunnel.X25519KeyPair,
-    private val httpClient: OkHttpClient = defaultRelayHttpClient(),
+    private val httpClient: OkHttpClient = sharedRelayHttpClient,
 ) : Closeable {
     private val serverSocket = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
     private val scope = CoroutineScope(Dispatchers.IO + Job())
@@ -139,6 +139,9 @@ class RelayProxy(
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (!tunnelReady.isCompleted) {
+                        tunnelReady.completeExceptionally(IllegalStateException("Relay closed before ready ($code)"))
+                    }
                     try { sock.close() } catch (_: Exception) {}
                 }
             }
@@ -185,10 +188,12 @@ class RelayProxy(
             return "$base/v1/dial/${Base64Url.encode(routeBytes)}"
         }
 
-        private fun defaultRelayHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.SECONDS)
-            .pingInterval(25, TimeUnit.SECONDS)
-            .build()
+        private val sharedRelayHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
+                .build()
+        }
     }
 }

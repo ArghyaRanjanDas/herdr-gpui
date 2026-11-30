@@ -10,12 +10,11 @@ import org.sheprd.model.Computer
 import org.sheprd.model.RelayRecord
 import org.sheprd.model.SheprdJson
 import org.sheprd.relay.RelayProof
-import org.sheprd.relay.RelayProxy
+import org.sheprd.relay.RelayProxyCache
 import org.sheprd.tunnel.Tunnel
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -29,7 +28,7 @@ import javax.crypto.spec.GCMParameterSpec
 class RelayManager(private val context: Context) {
     private val keyFile = File(context.filesDir, "relay_keys.enc")
     private val rng = SecureRandom()
-    private val activeProxies = ConcurrentHashMap<String, List<RelayProxy>>()
+    private val proxyCache = RelayProxyCache()
 
     @Serializable
     private data class StoredRelayPair(
@@ -108,44 +107,23 @@ class RelayManager(private val context: Context) {
 
     /**
      * Returns loopback `https://127.0.0.1:<port>` proxy origins for every relay endpoint in
-     * [computer.relay], starting proxies on demand and reusing them across reconnects.
+     * [computer.relay], starting proxies on demand and rebuilding them whenever the stored
+     * [RelayRecord] (endpoints, route, or listener identity) changes.
      */
-    fun proxyOrigins(computer: Computer): List<String> {
-        val rec = computer.relay ?: return emptyList()
-        if (rec.relays.isEmpty()) return emptyList()
-        val existing = activeProxies[computer.device]
-        if (existing != null && existing.isNotEmpty()) {
-            return existing.map { it.origin }
-        }
-        val routeBytes = Base64Url.decode(rec.route) ?: return emptyList()
-        val identityBytes = Base64Url.decode(rec.identity) ?: return emptyList()
-        val identity = runCatching { Tunnel.Identity.fromBytes(identityBytes) }.getOrNull() ?: return emptyList()
-        val keys = runCatching { getOrCreateKeys(computer.device) }.getOrNull() ?: return emptyList()
-
-        val created = rec.relays.mapNotNull { endpoint ->
-            runCatching {
-                RelayProxy(
-                    relayEndpoint = endpoint,
-                    routeBytes = routeBytes,
-                    listenerIdentity = identity,
-                    dialKey = keys.dial,
-                    tunnelLocalKey = keys.tunnel,
-                )
-            }.getOrNull()
-        }
-        if (created.isNotEmpty()) {
-            activeProxies.put(computer.device, created)?.forEach { it.close() }
-        }
-        return created.map { it.origin }
-    }
+    fun proxyOrigins(computer: Computer): List<String> = proxyCache.originsFor(
+        deviceId = computer.device,
+        record = computer.relay,
+        keysProvider = {
+            runCatching { getOrCreateKeys(computer.device) }.getOrNull()?.let { it.dial to it.tunnel }
+        },
+    )
 
     fun closeProxies(deviceId: String) {
-        activeProxies.remove(deviceId)?.forEach { it.close() }
+        proxyCache.close(deviceId)
     }
 
     fun closeAll() {
-        val keys = activeProxies.keys.toList()
-        keys.forEach { closeProxies(it) }
+        proxyCache.closeAll()
     }
 
     @Synchronized
