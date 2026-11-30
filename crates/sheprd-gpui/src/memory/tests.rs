@@ -302,7 +302,7 @@ fn cancel_new_refresh_save_pin_narrow_and_quit_flush_invariants(cx: &mut gpui::T
                     text: "Second entry text",
                     details: None,
                     pinned: false,
-                    branch: None,
+                    branch: Some("feat/narrow"),
                 },
                 1_700_000_010,
             )
@@ -420,7 +420,8 @@ fn cancel_new_refresh_save_pin_narrow_and_quit_flush_invariants(cx: &mut gpui::T
     );
     assert!(after.iter().find(|e| e.id == 2).unwrap().pinned);
 
-    // 4. Narrow 640px window keeps Save inside the viewport bounds.
+    // 4. Narrow 640px window keeps Save inside the viewport bounds AND keeps
+    //    Repo-wide and per-branch scopes accessible.
     cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(740.)));
     cx.run_until_parked();
     let save_bounds = cx.debug_bounds("memory-save-button").unwrap();
@@ -429,6 +430,8 @@ fn cancel_new_refresh_save_pin_narrow_and_quit_flush_invariants(cx: &mut gpui::T
         "Save button clipped past 640px viewport: {save_bounds:?}"
     );
     assert!(cx.debug_bounds("memory-compact-nav").is_some());
+    assert!(cx.debug_bounds("memory-compact-repo-wide").is_some());
+    assert!(cx.debug_bounds("memory-compact-branch-0").is_some());
 
     // Ultra-narrow 500px window switches to single-column drill-down: list first,
     // then selecting an entry opens the editor with Back + Save in bounds.
@@ -452,15 +455,68 @@ fn cancel_new_refresh_save_pin_narrow_and_quit_flush_invariants(cx: &mut gpui::T
     );
     assert!(cx.debug_bounds("memory-compact-back").is_some());
 
-    // 5. Quit flush commits staged deletions before exit.
-    let second = after.iter().find(|e| e.id == 2).unwrap().clone();
+    // 5. Typing while Create runs attaches the saved ID so a second Save updates
+    //    the same row instead of creating a duplicate entry.
+    view.update(cx, |view, cx| {
+        view.start_new_memory(cx);
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Created initial draft".to_owned();
+        }
+        view.save_memory_draft(cx);
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Created refined draft".to_owned();
+        }
+    });
+    cx.run_until_parked();
+    let created_id = view.read_with(cx, |view, _| {
+        let page = view.memory.page.as_ref().unwrap();
+        assert!(!page.creating);
+        assert_eq!(page.draft.as_ref().unwrap().text, "Created refined draft");
+        page.selected.as_ref().unwrap().id
+    });
+    view.update(cx, |view, cx| {
+        view.save_memory_draft(cx);
+    });
+    cx.run_until_parked();
+    let after_create = Memory::open(&db).unwrap().list_all().unwrap();
+    assert_eq!(after_create.len(), 3);
+    assert_eq!(
+        after_create
+            .iter()
+            .find(|e| e.id == created_id)
+            .unwrap()
+            .text,
+        "Created refined draft"
+    );
+
+    // 6. Quit flush commits BOTH queued saves/pins and staged deletions before exit.
+    let second = after_create.iter().find(|e| e.id == 2).unwrap().clone();
     let flush = view.update(cx, |view, cx| {
+        view.toggle_memory_pin(
+            EntryRef {
+                repo: repo_dir.clone(),
+                id: created_id,
+            },
+            cx,
+        );
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Queued save before quit".to_owned();
+        }
+        view.save_memory_draft(cx);
         view.stage_memory_delete(repo_dir.clone(), vec![second], false, cx);
         view.flush_memory_on_quit(cx)
     });
     flush.detach();
     cx.run_until_parked();
     let final_entries = Memory::open(&db).unwrap().list_all().unwrap();
-    assert_eq!(final_entries.len(), 1);
-    assert_eq!(final_entries[0].id, 1);
+    assert_eq!(final_entries.len(), 2);
+    let saved_on_quit = final_entries.iter().find(|e| e.id == created_id).unwrap();
+    assert_eq!(saved_on_quit.text, "Queued save before quit");
+    assert!(final_entries.iter().all(|e| e.id != 2));
 }

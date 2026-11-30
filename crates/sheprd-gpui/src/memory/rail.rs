@@ -148,7 +148,8 @@ impl SheprdWindow {
         rail.child(repos_col)
     }
 
-    /// Top scope switcher shown when the window is too narrow for the left rail.
+    /// Top scope switcher shown when the window is too narrow for the left rail,
+    /// preserving access to smart views, repositories, Repo-wide, and branch scopes.
     pub(super) fn render_memory_compact_nav(
         &self,
         page: &Page,
@@ -156,14 +157,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
-        let mut pills = div()
-            .debug_selector(|| "memory-compact-nav".into())
-            .flex_none()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(theme.active))
-            .bg(rgb(theme.sidebar_background()))
+        let mut primary = div()
             .flex()
             .flex_wrap()
             .items_center()
@@ -186,7 +180,7 @@ impl SheprdWindow {
             let repo_dir = repo.common_dir.clone();
             let active = page.nav.repo() == Some(repo.common_dir.as_path());
             let label = format!("{} ({})", repo.label, repo.visible_count(hidden));
-            pills = pills.child(self.memory_nav_chip(
+            primary = primary.child(self.memory_nav_chip(
                 format!("memory-compact-repo-{index}"),
                 label,
                 active,
@@ -194,7 +188,68 @@ impl SheprdWindow {
                 cx,
             ));
         }
-        pills
+
+        let scope_row = page
+            .nav
+            .repo()
+            .and_then(|dir| self.memory.repo(dir))
+            .map(|repo| {
+                let repo_dir = repo.common_dir.clone();
+                let mut row = div()
+                    .debug_selector(|| "memory-compact-scopes".into())
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(self.memory_nav_chip(
+                        "memory-compact-repo-all",
+                        fl!("memory-kind-all"),
+                        page.nav == Nav::RepoAll(repo_dir.clone()),
+                        Nav::RepoAll(repo_dir.clone()),
+                        cx,
+                    ))
+                    .child(self.memory_nav_chip(
+                        "memory-compact-repo-wide",
+                        format!(
+                            "{} ({})",
+                            fl!("memory-rail-repo-wide"),
+                            repo.repo_wide_count(hidden)
+                        ),
+                        page.nav == Nav::RepoWide(repo_dir.clone()),
+                        Nav::RepoWide(repo_dir.clone()),
+                        cx,
+                    ));
+                for (branch_index, branch) in repo.entry_branches(hidden).into_iter().enumerate() {
+                    let count = repo.branch_count(&branch, hidden);
+                    let nav = Nav::RepoBranch {
+                        repo: repo_dir.clone(),
+                        branch: branch.clone(),
+                    };
+                    let active = page.nav == nav;
+                    row = row.child(self.memory_nav_chip(
+                        format!("memory-compact-branch-{branch_index}"),
+                        format!("{branch} ({count})"),
+                        active,
+                        nav,
+                        cx,
+                    ));
+                }
+                row
+            });
+
+        div()
+            .debug_selector(|| "memory-compact-nav".into())
+            .flex_none()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(theme.sidebar_background()))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(primary)
+            .children(scope_row)
     }
 
     fn memory_rail_heading(&self, title: String) -> Div {
@@ -286,6 +341,7 @@ impl SheprdWindow {
         div()
             .id(id)
             .debug_selector(move || selector.to_string())
+            .max_w_full()
             .px(px(8.))
             .h(px(22.))
             .flex()
@@ -305,7 +361,7 @@ impl SheprdWindow {
                     .text_color(rgb(theme.subtext()))
                     .hover(move |style| style.bg(rgb(hover)))
             })
-            .child(label)
+            .child(div().min_w_0().truncate().child(label))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_memory_nav(nav.clone(), cx);
             }))

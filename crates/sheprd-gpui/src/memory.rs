@@ -63,7 +63,7 @@ pub(crate) struct Page {
     pub(crate) draft_base: Option<Draft>,
     pub(crate) error: Option<String>,
     pub(crate) saving: bool,
-    syncing_inputs: bool,
+    pub(super) create_epoch: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -237,7 +237,6 @@ impl SheprdWindow {
             |this, input, _: &search_input::Changed, cx| {
                 let text = input.read(cx).text().to_owned();
                 if let Some(page) = &mut this.memory.page
-                    && !page.syncing_inputs
                     && let Some(draft) = &mut page.draft
                 {
                     draft.branch = text;
@@ -249,7 +248,6 @@ impl SheprdWindow {
         let sub_name = cx.subscribe(&name_input, |this, input, _: &search_input::Changed, cx| {
             let text = input.read(cx).text().to_owned();
             if let Some(page) = &mut this.memory.page
-                && !page.syncing_inputs
                 && let Some(draft) = &mut page.draft
             {
                 draft.name = text;
@@ -262,7 +260,6 @@ impl SheprdWindow {
             |this, input, _: &multiline_input::Changed, cx| {
                 let text = input.read(cx).text().to_owned();
                 if let Some(page) = &mut this.memory.page
-                    && !page.syncing_inputs
                     && let Some(draft) = &mut page.draft
                 {
                     draft.text = text;
@@ -276,7 +273,6 @@ impl SheprdWindow {
             |this, input, _: &multiline_input::Changed, cx| {
                 let text = input.read(cx).text().to_owned();
                 if let Some(page) = &mut this.memory.page
-                    && !page.syncing_inputs
                     && let Some(draft) = &mut page.draft
                 {
                     draft.details = text;
@@ -313,7 +309,7 @@ impl SheprdWindow {
             draft_base: None,
             error: None,
             saving: self.memory.in_flight_saves > 0,
-            syncing_inputs: false,
+            create_epoch: 0,
             _subscriptions: vec![sub_search, sub_branch, sub_name, sub_text, sub_details],
         });
         self.reconcile_memory_selection(cx);
@@ -515,6 +511,7 @@ impl SheprdWindow {
         }
         if let Some(page) = &mut self.memory.page {
             page.creating = true;
+            page.create_epoch = page.create_epoch.wrapping_add(1);
             page.compact_editor = true;
             page.tab = EditorTab::Entry;
             page.error = None;
@@ -601,7 +598,6 @@ impl SheprdWindow {
         };
         page.draft = draft.clone();
         page.draft_base = base;
-        page.syncing_inputs = true;
         let (branch, name, text, details) = match draft {
             Some(draft) => (draft.branch, draft.name, draft.text, draft.details),
             None => (String::new(), String::new(), String::new(), String::new()),
@@ -611,29 +607,27 @@ impl SheprdWindow {
         let text_input = page.text_input.clone();
         let details_input = page.details_input.clone();
         // Skip resetting any input whose text is unchanged so refreshes never
-        // move the user's cursor or clear their text selection.
+        // move the user's cursor or clear their text selection, and update
+        // quietly so syncing from model state never emits a deferred `Changed`.
         branch_input.update(cx, |input, cx| {
             if input.text() != branch {
-                input.set_text_at(&branch, branch.len(), cx);
+                input.set_text_quiet(&branch, cx);
             }
         });
         name_input.update(cx, |input, cx| {
             if input.text() != name {
-                input.set_text_at(&name, name.len(), cx);
+                input.set_text_quiet(&name, cx);
             }
         });
         text_input.update(cx, |input, cx| {
             if input.text() != text {
-                input.set_text_at(&text, text.len(), cx);
+                input.set_text_quiet(&text, cx);
             }
         });
         details_input.update(cx, |input, cx| {
             if input.text() != details {
-                input.set_text_at(&details, details.len(), cx);
+                input.set_text_quiet(&details, cx);
             }
         });
-        if let Some(page) = &mut self.memory.page {
-            page.syncing_inputs = false;
-        }
     }
 }
