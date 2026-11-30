@@ -314,6 +314,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_error: Option<String>,
     /// Every port this computer's user listens on, for the Ports section.
     pub(crate) local_ports: crate::local_ports::LocalPorts,
+    /// The Ports section's search field.
+    pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,

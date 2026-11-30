@@ -829,6 +829,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         hover_menu: None,
         local_error: None,
         local_ports: Default::default(),
+        local_ports_search: crate::local_ports::LocalPortsSearch::new(cx),
         menu: crate::menu::MenuState::new(cx),
         settings: Default::default(),
         integrations: Default::default(),
