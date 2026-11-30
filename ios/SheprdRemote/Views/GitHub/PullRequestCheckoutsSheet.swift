@@ -172,8 +172,8 @@ struct PullRequestCheckOutForm: View {
                     }
                 }
             } footer: {
-                if checkouts.head == nil {
-                    Text("The computer fetches the pull request from GitHub into a new worktree on pr/\(checkouts.target.number).")
+                if checkouts.source == nil {
+                    Text("Its branch is not known yet: sign in to GitHub on this phone, or share a computer's GitHub sign-in with it.")
                 } else {
                     Text("The computer fetches the pull request's branch into a new worktree.")
                 }

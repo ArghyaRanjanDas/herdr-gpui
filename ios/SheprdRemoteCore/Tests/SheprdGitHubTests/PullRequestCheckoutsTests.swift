@@ -72,8 +72,8 @@ struct PullRequestCheckoutsTests {
         #expect(checkouts.head == nil)
         #expect(checkouts.branch == "ci/runners")
         #expect(checkouts.carries(workspace("unbadged")))
-        // No owner: the computer fetches the pull ref, not a branch.
-        #expect(checkouts.source == .pull(number: 1783, head: "pr/1783", headOwner: nil))
+        // The real branch is fetched, so the new worktree shows its badge.
+        #expect(checkouts.source == .pull(number: 1783, head: "ci/runners", headOwner: "sheprd-labs"))
     }
 
     @Test func aForkCheckedOutOnItsPullRefIsNotTakenForTheHead() {
@@ -85,10 +85,12 @@ struct PullRequestCheckoutsTests {
         #expect(checkouts.source == .pull(number: 1783, head: "pr/1783", headOwner: nil))
     }
 
-    @Test func withNoHeadAtAllItStillFetchesThePullRef() {
+    @Test func withNoBranchKnownNothingIsSent() {
+        // A blind pull-ref fetch of a same-repository pull request would
+        // land on `pr/1783`, which its computer never badges.
         let checkouts = PullRequestCheckouts(target: target, detail: nil, computers: [])
         #expect(checkouts.branch == nil)
-        #expect(checkouts.source == .pull(number: 1783, head: "pr/1783", headOwner: nil))
+        #expect(checkouts.source == nil)
     }
 
     @Test func aNewWorktreeComesFromTheRepositorysOwnCheckout() {
