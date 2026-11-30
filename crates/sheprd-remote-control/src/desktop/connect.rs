@@ -121,9 +121,13 @@ pub(crate) async fn open(
     let (connection, mut tunnel, relay) = open_through(&record, &keys, last.as_deref()).await?;
     if last.as_deref() != Some(relay) {
         let (state, relay) = (state_dir.to_owned(), relay.to_owned());
-        // Only an order for next time: a failure to keep it costs nothing now.
-        let _ =
-            tokio::task::spawn_blocking(move || Record::remember_relay(&state, &id, &relay)).await;
+        // Only an order for next time: written beside the session, never
+        // ahead of it, so a slow disk cannot hold back SSH's banner, and a
+        // failure to keep it costs nothing now. Dropping the runtime waits
+        // for it, so it is not cut short when the session is.
+        drop(tokio::task::spawn_blocking(move || {
+            Record::remember_relay(&state, &id, &relay)
+        }));
     }
     if record.opening {
         use tokio::io::AsyncWriteExt as _;
