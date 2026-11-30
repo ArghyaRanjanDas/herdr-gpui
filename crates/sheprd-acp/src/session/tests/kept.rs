@@ -710,6 +710,10 @@ fn a_saved_output_that_cannot_be_read_back_is_said() {
     // read back, so its update is not written clipped in silence.
     let path = thread::transcript_path(dir.path(), &id);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o200)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        // Root, as `just stress-linux` runs, reads it regardless.
+        return;
+    }
     harness.update(
         json!({"sessionUpdate": "tool_call_update", "toolCallId": "b0",
         "title": "cargo build --release"}),
