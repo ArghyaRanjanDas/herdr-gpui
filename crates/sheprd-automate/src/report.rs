@@ -21,37 +21,41 @@ use std::collections::BTreeMap;
 const STALE_BEAT: i64 = 60;
 
 pub fn status(paths: &Paths, store: &Store, settings: &Settings, now: i64) -> Result<Status> {
-    let beat = store.daemon()?.unwrap_or_default();
-    let fresh = beat.beat_at.is_some_and(|at| now - at <= STALE_BEAT);
-    let daemon = Daemon {
-        running: fresh && Lock::held(paths),
-        pid: beat.pid,
-        version: beat.version,
-        started_at: beat.started_at,
-        beat_at: beat.beat_at,
-        paused_all: beat.paused_all,
-        service: service::installed(),
-    };
+    let lock_held = Lock::held(paths);
+    let service_installed = service::installed();
     let today = start_of_day();
-    let mut scripts = Vec::new();
-    for row in store.scripts()? {
-        scripts.push(script_status(store, row, today)?);
-    }
-    let runs = store
-        .runs(None, RECENT_RUNS)?
-        .iter()
-        .map(|run| summary(store, run))
-        .collect::<Result<Vec<_>>>()?;
-    let repos = store.repos()?;
-    Ok(Status {
-        protocol: PROTOCOL,
-        version: daemon::version().to_owned(),
-        daemon,
-        caps: settings.caps.clone(),
-        today: store.tokens_on(None, today)?.unwrap_or_default(),
-        repos,
-        scripts,
-        runs,
+    store.read_snapshot(|| {
+        let beat = store.daemon()?.unwrap_or_default();
+        let fresh = beat.beat_at.is_some_and(|at| now - at <= STALE_BEAT);
+        let daemon = Daemon {
+            running: fresh && lock_held,
+            pid: beat.pid,
+            version: beat.version,
+            started_at: beat.started_at,
+            beat_at: beat.beat_at,
+            paused_all: beat.paused_all,
+            service: service_installed,
+        };
+        let mut scripts = Vec::new();
+        for row in store.scripts()? {
+            scripts.push(script_status(store, row, today)?);
+        }
+        let runs = store
+            .runs(None, RECENT_RUNS)?
+            .iter()
+            .map(|run| summary(store, run))
+            .collect::<Result<Vec<_>>>()?;
+        let repos = store.repos()?;
+        Ok(Status {
+            protocol: PROTOCOL,
+            version: daemon::version().to_owned(),
+            daemon,
+            caps: settings.caps.clone(),
+            today: store.tokens_on(None, today)?.unwrap_or_default(),
+            repos,
+            scripts,
+            runs,
+        })
     })
 }
 
@@ -141,44 +145,48 @@ pub fn summary(store: &Store, run: &RunRow) -> Result<RunSummary> {
 }
 
 pub fn run_detail(store: &Store, id: i64) -> Result<RunDetail> {
-    let run = store.run(id)?.ok_or(crate::Error::NoRun(id))?;
-    let agents = store.run_agents(id)?;
-    let steps = store
-        .steps(id)?
-        .into_iter()
-        .map(|step| {
-            let mut matched = agents.iter().filter(|agent| {
-                agent.position == step.position
-                    || (agent.position >= 10_000
-                        && (agent.position - 10_000) / 100 == step.position)
-            });
-            let usage = matched
-                .next()
-                .map(|first| matched.fold(usage_of(first), |acc, next| add(acc, usage_of(next))))
-                .unwrap_or(Usage {
-                    tokens: None,
-                    cpu_ms: step.cpu_ms,
-                    peak_memory: step.peak_memory,
+    store.read_snapshot(|| {
+        let run = store.run(id)?.ok_or(crate::Error::NoRun(id))?;
+        let agents = store.run_agents(id)?;
+        let steps = store
+            .steps(id)?
+            .into_iter()
+            .map(|step| {
+                let mut matched = agents.iter().filter(|agent| {
+                    agent.position == step.position
+                        || (agent.position >= 10_000
+                            && (agent.position - 10_000) / 100 == step.position)
                 });
-            StepRecord {
-                position: step.position,
-                kind: step.kind,
-                summary: step.summary,
-                started_at: step.started_at,
-                finished_at: step.finished_at,
-                state: step.state,
-                exit: step.exit,
-                log_tail: step.log_tail,
-                worktree: step.worktree,
-                pane: step.pane,
-                terminals: step.terminals,
-                usage,
-            }
+                let usage = matched
+                    .next()
+                    .map(|first| {
+                        matched.fold(usage_of(first), |acc, next| add(acc, usage_of(next)))
+                    })
+                    .unwrap_or(Usage {
+                        tokens: None,
+                        cpu_ms: step.cpu_ms,
+                        peak_memory: step.peak_memory,
+                    });
+                StepRecord {
+                    position: step.position,
+                    kind: step.kind,
+                    summary: step.summary,
+                    started_at: step.started_at,
+                    finished_at: step.finished_at,
+                    state: step.state,
+                    exit: step.exit,
+                    log_tail: step.log_tail,
+                    worktree: step.worktree,
+                    pane: step.pane,
+                    terminals: step.terminals,
+                    usage,
+                }
+            })
+            .collect();
+        Ok(RunDetail {
+            run: summary(store, &run)?,
+            steps,
         })
-        .collect();
-    Ok(RunDetail {
-        run: summary(store, &run)?,
-        steps,
     })
 }
 
@@ -202,53 +210,55 @@ impl By {
 
 /// What runs since `since` used, for one script or all.
 pub fn usage(store: &Store, script: Option<&str>, since: i64, by: By) -> Result<UsageReport> {
-    let mut rows = BTreeMap::<String, UsageRow>::new();
-    let mut total = Usage::default();
-    for run in store.runs(script, usize::MAX)? {
-        if run.started_at < since {
-            continue;
-        }
-        let agents = store.run_agents(run.id)?;
-        for step in store.steps(run.id)? {
-            let agent = agents.iter().find(|agent| agent.position == step.position);
-            let used = agent.map(usage_of).unwrap_or(Usage {
-                tokens: None,
-                cpu_ms: step.cpu_ms,
-                peak_memory: step.peak_memory,
-            });
-            let (key, label) = match by {
-                By::Script => (run.path.clone(), run.name.clone()),
-                By::Run => (run.id.to_string(), format!("{} #{}", run.name, run.id)),
-                By::Step => (
-                    format!("{}:{}", run.id, step.position),
-                    format!("{} #{} step {}", run.name, run.id, step.position),
-                ),
+    store.read_snapshot(|| {
+        let mut rows = BTreeMap::<String, UsageRow>::new();
+        let mut total = Usage::default();
+        for run in store.runs(script, usize::MAX)? {
+            if run.started_at < since {
+                continue;
+            }
+            let agents = store.run_agents(run.id)?;
+            for step in store.steps(run.id)? {
+                let agent = agents.iter().find(|agent| agent.position == step.position);
+                let used = agent.map(usage_of).unwrap_or(Usage {
+                    tokens: None,
+                    cpu_ms: step.cpu_ms,
+                    peak_memory: step.peak_memory,
+                });
+                let (key, label) = match by {
+                    By::Script => (run.path.clone(), run.name.clone()),
+                    By::Run => (run.id.to_string(), format!("{} #{}", run.name, run.id)),
+                    By::Step => (
+                        format!("{}:{}", run.id, step.position),
+                        format!("{} #{} step {}", run.name, run.id, step.position),
+                    ),
+                };
+                let row = rows.entry(key.clone()).or_insert_with(|| UsageRow {
+                    key,
+                    label,
+                    runs: 0,
+                    usage: Usage::default(),
+                });
+                row.usage = add(row.usage, used);
+                total = add(total, used);
+            }
+            let run_key = match by {
+                By::Script => Some(run.path.clone()),
+                By::Run => Some(run.id.to_string()),
+                By::Step => None,
             };
-            let row = rows.entry(key.clone()).or_insert_with(|| UsageRow {
-                key,
-                label,
-                runs: 0,
-                usage: Usage::default(),
-            });
-            row.usage = add(row.usage, used);
-            total = add(total, used);
+            if let Some(row) = run_key.and_then(|key| rows.get_mut(&key)) {
+                row.runs += 1;
+            }
         }
-        let run_key = match by {
-            By::Script => Some(run.path.clone()),
-            By::Run => Some(run.id.to_string()),
-            By::Step => None,
-        };
-        if let Some(row) = run_key.and_then(|key| rows.get_mut(&key)) {
-            row.runs += 1;
-        }
-    }
-    let mut rows = rows.into_values().collect::<Vec<_>>();
-    rows.sort_by_key(|row| std::cmp::Reverse(row.usage.tokens.map(Tokens::total).unwrap_or(0)));
-    Ok(UsageReport {
-        since,
-        by: by.name().to_owned(),
-        rows,
-        total,
+        let mut rows = rows.into_values().collect::<Vec<_>>();
+        rows.sort_by_key(|row| std::cmp::Reverse(row.usage.tokens.map(Tokens::total).unwrap_or(0)));
+        Ok(UsageReport {
+            since,
+            by: by.name().to_owned(),
+            rows,
+            total,
+        })
     })
 }
 

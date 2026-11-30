@@ -4,15 +4,19 @@
 //! the same time; a unique firing key keeps any firing from running twice.
 
 use crate::Result;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
+};
 use sheprd_automation::report::{Reason, RunState, Tokens, TriggerStatus};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 mod rows;
+mod wal;
 
 pub use rows::{
     AgentRow, DaemonRow, NewRun, Request, RequestKind, RunRow, ScriptRow, StepRow, Switch,
 };
+pub use wal::WalCheckpoint;
 
 pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// What each older schema needs to become the next one.
@@ -35,8 +39,6 @@ const MIGRATIONS: &[(i64, &str)] = &[
              PRIMARY KEY (script, kind, item_key, fingerprint));",
     ),
 ];
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS repos (path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
@@ -94,42 +96,95 @@ pub struct Store {
     connection: Connection,
 }
 
-/// Brings a database written by an older daemon up to [`SCHEMA_VERSION`],
-/// all in one transaction, so a failure leaves it as it was. The version is
-/// read again once the write lock is held: the daemon and a command opening
-/// the same old database together must not both run a step.
-fn migrate(connection: &Connection) -> Result<()> {
-    connection.execute_batch("BEGIN IMMEDIATE;")?;
-    let migrated = (|| -> Result<()> {
-        let found = connection
-            .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |row| {
-                row.get::<_, String>(0)
-            })?
+/// Reads the schema version from `meta`, returning `Ok(None)` when `meta` does
+/// not yet exist or has no `'schema'` row.
+fn read_schema_version(connection: &Connection) -> Result<Option<i64>> {
+    let row = connection
+        .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional();
+    match row {
+        Ok(Some(value)) => value
             .parse::<i64>()
-            .map_err(|_| crate::Error::Schema { found: -1 })?;
-        if found > SCHEMA_VERSION {
+            .map(Some)
+            .map_err(|_| crate::Error::Schema { found: -1 }),
+        Ok(None) => Ok(None),
+        Err(error)
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::Unknown)
+                && !has_meta_table(connection)? =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn has_meta_table(connection: &Connection) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+fn apply_migrations(transaction: &Transaction<'_>, found: i64) -> Result<()> {
+    if found > SCHEMA_VERSION {
+        return Err(crate::Error::Schema { found });
+    }
+    for version in found..SCHEMA_VERSION {
+        let (_, step) = MIGRATIONS
+            .iter()
+            .find(|(from, _)| *from == version)
+            .ok_or(crate::Error::Schema { found })?;
+        transaction.execute_batch(step)?;
+    }
+    transaction.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'schema'",
+        params![SCHEMA_VERSION.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Brings a database written by an older daemon up to [`SCHEMA_VERSION`],
+/// all in one `IMMEDIATE` transaction, so a failure leaves it as it was.
+/// The version is read again once the write lock is held: the daemon and a
+/// command opening the same old database together must not both run a step.
+#[cfg_attr(not(test), allow(dead_code))]
+fn migrate(connection: &Connection) -> Result<()> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let found = read_schema_version(&transaction)?.ok_or(crate::Error::Schema { found: -1 })?;
+    apply_migrations(&transaction, found)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Initializes a new database or upgrades an older one inside a single
+/// `BEGIN IMMEDIATE` transaction so concurrent cold opens never race on DDL or
+/// `meta` insertion.
+fn initialize_or_migrate(connection: &mut Connection) -> Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    match read_schema_version(&transaction)? {
+        Some(SCHEMA_VERSION) => {
+            transaction.commit()?;
+            return Ok(());
+        }
+        Some(found) if found > SCHEMA_VERSION => {
             return Err(crate::Error::Schema { found });
         }
-        for version in found..SCHEMA_VERSION {
-            let (_, step) = MIGRATIONS
-                .iter()
-                .find(|(from, _)| *from == version)
-                .ok_or(crate::Error::Schema { found })?;
-            connection.execute_batch(step)?;
+        Some(found) => {
+            transaction.execute_batch(SCHEMA)?;
+            apply_migrations(&transaction, found)?;
         }
-        connection.execute(
-            "UPDATE meta SET value = ?1 WHERE key = 'schema'",
-            params![SCHEMA_VERSION.to_string()],
-        )?;
-        Ok(())
-    })();
-    match migrated {
-        Ok(()) => connection.execute_batch("COMMIT;")?,
-        Err(error) => {
-            let _ = connection.execute_batch("ROLLBACK;");
-            return Err(error);
+        None => {
+            transaction.execute_batch(SCHEMA)?;
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES ('schema', ?1)",
+                params![SCHEMA_VERSION.to_string()],
+            )?;
         }
     }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -144,43 +199,111 @@ impl Store {
             .append(true)
             .open(path)
             .map_err(crate::Error::io(path))?;
-        let connection = Connection::open(path)?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
-        connection.pragma_update(None, "temp_store", "MEMORY")?;
-        connection.pragma_update(None, "synchronous", "NORMAL")?;
-        let existing = connection
-            .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional();
-        if let Ok(Some(version)) = &existing
-            && version.parse::<i64>() == Ok(SCHEMA_VERSION)
-        {
-            return Ok(Self { connection });
-        }
-        connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
-        connection.execute_batch(SCHEMA)?;
-        let version = match existing {
-            Ok(Some(version)) => Some(version),
-            _ => connection
-                .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |row| {
-                    row.get::<_, String>(0)
-                })
-                .optional()?,
-        };
-        match version.map(|version| version.parse::<i64>()) {
-            None => {
-                connection.execute(
-                    "INSERT INTO meta (key, value) VALUES ('schema', ?1)",
-                    params![SCHEMA_VERSION.to_string()],
-                )?;
+        let mut connection = Connection::open(path)?;
+        wal::configure_read_write(&mut connection)?;
+        // Fast path: already at SCHEMA_VERSION; verify WAL without taking a write lock.
+        match read_schema_version(&connection) {
+            Ok(Some(SCHEMA_VERSION)) => {
+                wal::enable_wal(&connection)?;
+                return Ok(Self { connection });
             }
-            Some(Ok(SCHEMA_VERSION)) => {}
-            Some(Ok(found)) if found < SCHEMA_VERSION => migrate(&connection)?,
-            Some(Ok(found)) => return Err(crate::Error::Schema { found }),
-            Some(Err(_)) => return Err(crate::Error::Schema { found: -1 }),
+            Ok(Some(found)) if found > SCHEMA_VERSION => {
+                return Err(crate::Error::Schema { found });
+            }
+            _ => {}
         }
+        wal::enable_wal(&connection)?;
+        initialize_or_migrate(&mut connection)?;
         Ok(Self { connection })
+    }
+
+    /// Opens an existing, migrated database strictly read-only
+    /// (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, `TransactionBehavior::Deferred`,
+    /// `PRAGMA query_only = ON`). Never creates files or acquires a write lock.
+    ///
+    /// Returns `Ok(None)` when the database does not yet exist or has not yet
+    /// reached [`SCHEMA_VERSION`]. Returns [`crate::Error::Schema`] when the
+    /// database is newer than [`SCHEMA_VERSION`].
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::CannotOpen =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        wal::configure_read_only(&mut connection)?;
+        match read_schema_version(&connection)? {
+            Some(SCHEMA_VERSION) => Ok(Some(Self { connection })),
+            Some(found) if found > SCHEMA_VERSION => Err(crate::Error::Schema { found }),
+            Some(_) | None => Ok(None),
+        }
+    }
+
+    /// Opens `path` read-only when already initialized at [`SCHEMA_VERSION`].
+    /// When the database file does not exist yet, returns an empty in-memory
+    /// read-only store without creating files on disk; when an older or
+    /// uninitialized database file exists, falls back to [`Self::open`] to
+    /// migrate it.
+    pub fn open_for_read(path: &Path) -> Result<Self> {
+        if let Some(store) = Self::open_read_only(path)? {
+            return Ok(store);
+        }
+        if !path.is_file() {
+            return Self::empty_read_only();
+        }
+        Self::open(path)
+    }
+
+    fn empty_read_only() -> Result<Self> {
+        let mut connection = Connection::open_in_memory()?;
+        connection.execute_batch(SCHEMA)?;
+        wal::configure_read_only(&mut connection)?;
+        Ok(Self { connection })
+    }
+
+    fn write_transaction(&self) -> rusqlite::Result<Transaction<'_>> {
+        Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+    }
+
+    /// Runs `f` inside a single `DEFERRED` read transaction so multi-query
+    /// reports see one consistent WAL snapshot and acquire SQLite's shared
+    /// read lock once instead of once per statement.
+    pub fn read_snapshot<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Deferred)?;
+        let value = f()?;
+        transaction.commit()?;
+        Ok(value)
+    }
+
+    /// Runs a non-blocking `PRAGMA wal_checkpoint(PASSIVE)` to bound WAL growth
+    /// without stalling concurrent CLI readers or writers.
+    pub fn wal_checkpoint_passive(&self) -> Result<WalCheckpoint> {
+        wal::wal_checkpoint_passive(&self.connection)
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` (for clean daemon shutdown).
+    #[allow(dead_code)]
+    pub fn wal_checkpoint_truncate(&self) -> Result<WalCheckpoint> {
+        wal::wal_checkpoint_truncate(&self.connection)
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` without waiting on `busy_timeout`,
+    /// falling back to a non-blocking `PASSIVE` checkpoint when a reader is active.
+    pub fn wal_checkpoint_truncate_nowait(&self) -> Result<WalCheckpoint> {
+        wal::wal_checkpoint_truncate_nowait(&self.connection)
+    }
+
+    /// Size in bytes of this database's `-wal` file, or `0` if absent.
+    pub fn wal_size(&self) -> u64 {
+        wal::wal_size(&self.connection)
     }
 
     // Repositories
@@ -194,18 +317,18 @@ impl Store {
     }
 
     pub fn add_repo(&self, path: &str, now: i64) -> Result<bool> {
-        let added = self.connection.execute(
-            "INSERT OR IGNORE INTO repos (path, added_at) VALUES (?1, ?2)",
-            params![path, now],
-        )?;
+        let mut statement = self
+            .connection
+            .prepare_cached("INSERT OR IGNORE INTO repos (path, added_at) VALUES (?1, ?2)")?;
+        let added = statement.execute(params![path, now])?;
         Ok(added > 0)
     }
 
     pub fn remove_repo(&self, path: &str) -> Result<bool> {
-        Ok(self
+        let mut statement = self
             .connection
-            .execute("DELETE FROM repos WHERE path = ?1", params![path])?
-            > 0)
+            .prepare_cached("DELETE FROM repos WHERE path = ?1")?;
+        Ok(statement.execute(params![path])? > 0)
     }
 
     // Approvals and the user's switches
@@ -222,11 +345,11 @@ impl Store {
     }
 
     pub fn approve(&self, path: &str, hash: &str, by: &str, now: i64) -> Result<()> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT INTO approvals (path, hash, approved_at, by) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (path) DO UPDATE SET hash = ?2, approved_at = ?3, by = ?4",
-            params![path, hash, now, by],
         )?;
+        statement.execute(params![path, hash, now, by])?;
         Ok(())
     }
 
@@ -340,11 +463,11 @@ impl Store {
         checked: i64,
         fired: Option<i64>,
     ) -> Result<()> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT INTO cursors (path, trigger, checked, fired) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (path, trigger) DO UPDATE SET checked = ?3, fired = COALESCE(?4, fired)",
-            params![path, index_value(index), checked, fired],
         )?;
+        statement.execute(params![path, index_value(index), checked, fired])?;
         Ok(())
     }
 
@@ -359,21 +482,21 @@ impl Store {
     /// Records a run as started. `None` when that firing already has a run,
     /// so a firing never runs twice.
     pub fn start_run(&self, run: &NewRun) -> Result<Option<i64>> {
-        let inserted = self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT OR IGNORE INTO runs
                  (path, name, trigger, trigger_name, reason, scheduled, hash, started_at, state)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running')",
-            params![
-                run.path,
-                run.name,
-                index_value(run.trigger),
-                run.trigger_name,
-                rows::reason_name(run.reason),
-                run.scheduled,
-                run.hash,
-                run.started_at
-            ],
         )?;
+        let inserted = statement.execute(params![
+            run.path,
+            run.name,
+            index_value(run.trigger),
+            run.trigger_name,
+            rows::reason_name(run.reason),
+            run.scheduled,
+            run.hash,
+            run.started_at
+        ])?;
         Ok((inserted > 0).then(|| self.connection.last_insert_rowid()))
     }
 
@@ -384,25 +507,28 @@ impl Store {
         detail: Option<&str>,
         now: i64,
     ) -> Result<()> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "UPDATE runs SET state = ?2, detail = ?3, finished_at = ?4 WHERE id = ?1",
-            params![id, rows::run_state_name(state), detail, now],
         )?;
+        statement.execute(params![id, rows::run_state_name(state), detail, now])?;
         Ok(())
     }
 
     /// Marks runs a previous daemon left running as interrupted; they are
     /// not resumed.
     pub fn interrupt_running(&self, now: i64) -> Result<usize> {
-        self.connection.execute(
+        let transaction = self.write_transaction()?;
+        transaction.execute(
             "UPDATE steps SET state = 'halted', finished_at = ?1 WHERE state = 'running'",
             params![now],
         )?;
-        Ok(self.connection.execute(
+        let interrupted = transaction.execute(
             "UPDATE runs SET state = 'interrupted', finished_at = ?1,
                  detail = 'the daemon stopped while it ran' WHERE state = 'running'",
             params![now],
-        )?)
+        )?;
+        transaction.commit()?;
+        Ok(interrupted)
     }
 
     pub fn runs(&self, path: Option<&str>, limit: usize) -> Result<Vec<RunRow>> {
@@ -463,37 +589,40 @@ impl Store {
         summary: &str,
         now: i64,
     ) -> Result<()> {
-        self.connection.execute(
-            "INSERT OR REPLACE INTO steps (run, position, kind, summary, started_at, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'running')",
-            params![run, position, kind, summary, now],
-        )?;
-        self.connection.execute(
-            "UPDATE runs SET steps = MAX(steps, ?2) WHERE id = ?1",
-            params![run, position],
-        )?;
+        let transaction = self.write_transaction()?;
+        {
+            let mut insert_step = transaction.prepare_cached(
+                "INSERT OR REPLACE INTO steps (run, position, kind, summary, started_at, state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'running')",
+            )?;
+            insert_step.execute(params![run, position, kind, summary, now])?;
+            let mut bump_steps = transaction
+                .prepare_cached("UPDATE runs SET steps = MAX(steps, ?2) WHERE id = ?1")?;
+            bump_steps.execute(params![run, position])?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 
     pub fn finish_step(&self, run: i64, position: u32, step: &StepRow, now: i64) -> Result<()> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "UPDATE steps SET state = ?3, exit = ?4, log_tail = ?5, worktree = ?6, pane = ?7,
                  cpu_ms = ?8, peak_memory = ?9, finished_at = ?10, terminals = ?11
              WHERE run = ?1 AND position = ?2",
-            params![
-                run,
-                position,
-                rows::step_state_name(step.state),
-                step.exit,
-                step.log_tail,
-                step.worktree,
-                step.pane,
-                step.cpu_ms.and_then(|value| i64::try_from(value).ok()),
-                step.peak_memory.and_then(|value| i64::try_from(value).ok()),
-                now,
-                step.terminals.name()
-            ],
         )?;
+        statement.execute(params![
+            run,
+            position,
+            rows::step_state_name(step.state),
+            step.exit,
+            step.log_tail,
+            step.worktree,
+            step.pane,
+            step.cpu_ms.and_then(|value| i64::try_from(value).ok()),
+            step.peak_memory.and_then(|value| i64::try_from(value).ok()),
+            now,
+            step.terminals.name()
+        ])?;
         Ok(())
     }
 
@@ -510,27 +639,27 @@ impl Store {
 
     pub fn add_agent(&self, agent: &AgentRow) -> Result<()> {
         let count = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT OR REPLACE INTO agents
                  (run, position, path, harness, pane, cwd, started_at, terminals,
                   existing, base_input, base_output, base_cache_read, base_cache_write)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                agent.run,
-                agent.position,
-                agent.path,
-                agent.harness,
-                agent.pane,
-                agent.cwd,
-                agent.started_at,
-                agent.terminals.name(),
-                agent.existing,
-                count(agent.base_tokens.input),
-                count(agent.base_tokens.output),
-                count(agent.base_tokens.cache_read),
-                count(agent.base_tokens.cache_write)
-            ],
         )?;
+        statement.execute(params![
+            agent.run,
+            agent.position,
+            agent.path,
+            agent.harness,
+            agent.pane,
+            agent.cwd,
+            agent.started_at,
+            agent.terminals.name(),
+            agent.existing,
+            count(agent.base_tokens.input),
+            count(agent.base_tokens.output),
+            count(agent.base_tokens.cache_read),
+            count(agent.base_tokens.cache_write)
+        ])?;
         Ok(())
     }
 
@@ -543,45 +672,36 @@ impl Store {
         raw_before: Option<Tokens>,
         day: i64,
     ) -> Result<()> {
-        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
-        let outcome = (|| -> Result<()> {
-            let mut statement = self.connection.prepare(&format!(
+        let transaction = self.write_transaction()?;
+        let live: Vec<AgentRow> = {
+            let mut statement = transaction.prepare_cached(&format!(
                 "SELECT {} FROM agents WHERE done_at IS NULL AND pane = ?1 AND terminals = ?2",
                 rows::AGENT_COLUMNS
             ))?;
-            let live: Vec<AgentRow> = statement
+            statement
                 .query_map(params![agent.pane, agent.terminals.name()], AgentRow::read)?
-                .collect::<rusqlite::Result<_>>()?;
-            drop(statement);
-            for mut prior in live {
-                if let Some(raw) = raw_before {
-                    let delta = crate::usage::subtract_tokens(raw, prior.base_tokens);
-                    prior.tokens = Some(match prior.tokens {
-                        Some(prev) => Tokens {
-                            input: prev.input.max(delta.input),
-                            output: prev.output.max(delta.output),
-                            cache_read: prev.cache_read.max(delta.cache_read),
-                            cache_write: prev.cache_write.max(delta.cache_write),
-                        },
-                        None => delta,
-                    });
-                }
-                prior.sampled_at = Some(agent.started_at);
-                prior.done_at = Some(agent.started_at);
-                self.sample_agent_in_tx(&prior, day)?;
+                .collect::<rusqlite::Result<_>>()?
+        };
+        for mut prior in live {
+            if let Some(raw) = raw_before {
+                let delta = crate::usage::subtract_tokens(raw, prior.base_tokens);
+                prior.tokens = Some(match prior.tokens {
+                    Some(prev) => Tokens {
+                        input: prev.input.max(delta.input),
+                        output: prev.output.max(delta.output),
+                        cache_read: prev.cache_read.max(delta.cache_read),
+                        cache_write: prev.cache_write.max(delta.cache_write),
+                    },
+                    None => delta,
+                });
             }
-            self.add_agent(agent)
-        })();
-        match outcome {
-            Ok(()) => {
-                self.connection.execute_batch("COMMIT;")?;
-                Ok(())
-            }
-            Err(error) => {
-                let _ = self.connection.execute_batch("ROLLBACK;");
-                Err(error)
-            }
+            prior.sampled_at = Some(agent.started_at);
+            prior.done_at = Some(agent.started_at);
+            self.sample_agent_in_tx(&prior, day)?;
         }
+        self.add_agent(agent)?;
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn agents(&self, live_only: bool) -> Result<Vec<AgentRow>> {
@@ -607,35 +727,35 @@ impl Store {
     pub fn update_agent(&self, agent: &AgentRow) -> Result<bool> {
         let tokens = agent.tokens;
         let count = |value: Option<u64>| value.and_then(|value| i64::try_from(value).ok());
-        let updated = self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "UPDATE agents SET input = ?3, output = ?4, cache_read = ?5, cache_write = ?6,
                  cpu_ms = ?7, peak_memory = ?8, sampled_at = ?9, done_at = ?10
              WHERE run = ?1 AND position = ?2 AND done_at IS NULL",
-            params![
-                agent.run,
-                agent.position,
-                count(tokens.map(|tokens| tokens.input)),
-                count(tokens.map(|tokens| tokens.output)),
-                count(tokens.map(|tokens| tokens.cache_read)),
-                count(tokens.map(|tokens| tokens.cache_write)),
-                count(agent.cpu_ms),
-                count(agent.peak_memory),
-                agent.sampled_at,
-                agent.done_at
-            ],
         )?;
+        let updated = statement.execute(params![
+            agent.run,
+            agent.position,
+            count(tokens.map(|tokens| tokens.input)),
+            count(tokens.map(|tokens| tokens.output)),
+            count(tokens.map(|tokens| tokens.cache_read)),
+            count(tokens.map(|tokens| tokens.cache_write)),
+            count(agent.cpu_ms),
+            count(agent.peak_memory),
+            agent.sampled_at,
+            agent.done_at
+        ])?;
         Ok(updated > 0)
     }
 
     fn sample_agent_in_tx(&self, agent: &AgentRow, day: i64) -> Result<bool> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT OR IGNORE INTO agent_days
                  (run, position, day, input, output, cache_read, cache_write)
              SELECT run, position, ?3, COALESCE(input, 0), COALESCE(output, 0),
                  COALESCE(cache_read, 0), COALESCE(cache_write, 0)
              FROM agents WHERE run = ?1 AND position = ?2 AND done_at IS NULL",
-            params![agent.run, agent.position, day],
         )?;
+        statement.execute(params![agent.run, agent.position, day])?;
         self.update_agent(agent)
     }
 
@@ -645,18 +765,10 @@ impl Store {
     /// agent had used before it, so a day's spending counts an agent started
     /// the day before too.
     pub fn sample_agent(&self, agent: &AgentRow, day: i64) -> Result<bool> {
-        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
-        let outcome = self.sample_agent_in_tx(agent, day);
-        match outcome {
-            Ok(updated) => {
-                self.connection.execute_batch("COMMIT;")?;
-                Ok(updated)
-            }
-            Err(error) => {
-                let _ = self.connection.execute_batch("ROLLBACK;");
-                Err(error)
-            }
-        }
+        let transaction = self.write_transaction()?;
+        let updated = self.sample_agent_in_tx(agent, day)?;
+        transaction.commit()?;
+        Ok(updated)
     }
 
     /// Tokens agents used since `day` started, whenever they started, for
@@ -696,10 +808,10 @@ impl Store {
 
     pub fn push_request(&self, kind: &RequestKind, now: i64) -> Result<i64> {
         let (name, path, argument) = kind.columns();
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT INTO requests (kind, path, argument, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![name, path, argument, now],
         )?;
+        statement.execute(params![name, path, argument, now])?;
         Ok(self.connection.last_insert_rowid())
     }
 
@@ -707,32 +819,38 @@ impl Store {
     /// and returns them, so a request a command adds meanwhile is either
     /// taken here or left for the next call, never claimed unread.
     pub fn take_requests(&self, now: i64) -> Result<Vec<Request>> {
-        let mut statement = self.connection.prepare(
-            "UPDATE requests SET taken_at = ?1 WHERE taken_at IS NULL
-             RETURNING id, kind, path, argument, created_at",
-        )?;
-        let mut requests = statement
-            .query_map(params![now], Request::read)?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
+        let transaction = self.write_transaction()?;
+        let mut requests = {
+            let mut statement = transaction.prepare_cached(
+                "UPDATE requests SET taken_at = ?1 WHERE taken_at IS NULL
+                 RETURNING id, kind, path, argument, created_at",
+            )?;
+            statement
+                .query_map(params![now], Request::read)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
         requests.sort_by_key(|request| request.id);
-        self.connection.execute(
-            "DELETE FROM requests WHERE taken_at IS NOT NULL AND taken_at < ?1",
-            params![now - 86_400],
-        )?;
+        {
+            let mut prune = transaction.prepare_cached(
+                "DELETE FROM requests WHERE taken_at IS NOT NULL AND taken_at < ?1",
+            )?;
+            prune.execute(params![now - 86_400])?;
+        }
+        transaction.commit()?;
         Ok(requests)
     }
 
     // The daemon itself
 
     pub fn beat(&self, pid: u32, version: &str, started_at: i64, now: i64) -> Result<()> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT INTO daemon (id, pid, version, started_at, beat_at) VALUES (1, ?1, ?2, ?3, ?4)
              ON CONFLICT (id) DO UPDATE SET pid = ?1, version = ?2, started_at = ?3, beat_at = ?4",
-            params![pid, version, started_at, now],
         )?;
+        statement.execute(params![pid, version, started_at, now])?;
         Ok(())
     }
 
@@ -810,12 +928,12 @@ impl Store {
         pane: Option<&str>,
         now: i64,
     ) -> Result<()> {
-        self.connection.execute(
+        let mut statement = self.connection.prepare_cached(
             "INSERT OR REPLACE INTO dispatches
                  (script, kind, item_key, fingerprint, pane, dispatched_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![script, kind, item_key, fingerprint, pane, now],
         )?;
+        statement.execute(params![script, kind, item_key, fingerprint, pane, now])?;
         Ok(())
     }
 }
