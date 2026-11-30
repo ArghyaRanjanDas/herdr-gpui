@@ -7,8 +7,11 @@ use crate::{
     cli::control::{MemoryAdd, MemoryCommand},
     control::{Error as ControlError, ErrorCode},
 };
-use sheprd_memory::{Added, Checkout, Entry, Error, Memory, New, Scope};
-use std::fmt::Write as _;
+use sheprd_memory::{Added, Checkout, Entry, Error, Index, Memory, New, Scope};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 
 /// The longest line a listing prints for one entry, in characters.
 const LINE: usize = 200;
@@ -37,13 +40,27 @@ fn failed(error: Error) -> crate::Error {
     rejected(code, error.to_string())
 }
 
-/// The current directory's memory, and the branch checked out there.
-fn here() -> crate::Result<(Memory, Option<String>)> {
+/// The current directory's memory file path and checked-out branch.
+fn location() -> crate::Result<(PathBuf, Option<String>)> {
     let dir = std::env::current_dir().map_err(crate::Error::LocalGit)?;
     let checkout = Checkout::find(&dir).map_err(failed)?;
     let path =
         sheprd_memory::path(&checkout.common_dir).ok_or_else(|| failed(Error::NoStateDirectory))?;
-    Ok((Memory::open(&path).map_err(failed)?, checkout.branch()))
+    Ok((path, checkout.branch()))
+}
+
+/// Opens an existing memory database for reads without taking a write lock
+/// when already at [`sheprd_memory::SCHEMA_VERSION`]. Returns `Ok(None)` when
+/// the file does not yet exist so pure reads never create it, and falls back
+/// to [`Memory::open`] only if an existing file still needs migration.
+fn open_existing_read_only(path: &Path) -> crate::Result<Option<Memory>> {
+    if let Some(memory) = Memory::open_read_only(path).map_err(failed)? {
+        return Ok(Some(memory));
+    }
+    if !path.is_file() {
+        return Ok(None);
+    }
+    Memory::open(path).map(Some).map_err(failed)
 }
 
 fn now() -> i64 {
@@ -136,21 +153,36 @@ pub(in crate::control::client) fn memory(
     command: MemoryCommand,
     _: &Context,
 ) -> crate::Result<Output> {
-    let (mut memory, branch) = here()?;
+    let (path, branch) = location()?;
     let branch = branch.as_deref();
     match command {
-        MemoryCommand::List { all, limit } => entries(
-            memory.list(scope(all, branch), limit).map_err(failed)?,
-            "This repository has no memory yet",
-        ),
-        MemoryCommand::Search { query, all, limit } => entries(
-            memory
-                .search(scope(all, branch), &query, limit, Some(now()))
-                .map_err(failed)?,
-            "Nothing in memory matches",
-        ),
+        MemoryCommand::List { all, limit } => {
+            let found = match open_existing_read_only(&path)? {
+                Some(memory) => memory.list(scope(all, branch), limit).map_err(failed)?,
+                None => Vec::new(),
+            };
+            entries(found, "This repository has no memory yet")
+        }
+        MemoryCommand::Search { query, all, limit } => {
+            let found = match open_existing_read_only(&path)? {
+                Some(mut memory) => memory
+                    .search(scope(all, branch), &query, limit, None)
+                    .map_err(failed)?,
+                None => Vec::new(),
+            };
+            if !found.is_empty() {
+                let ids: Vec<i64> = found.iter().map(|entry| entry.id).collect();
+                if let Ok(mut writable) = Memory::open(&path) {
+                    let _ = writable.touch(&ids, now());
+                }
+            }
+            entries(found, "Nothing in memory matches")
+        }
         MemoryCommand::Index { chars } => {
-            let index = memory.index(branch, chars).map_err(failed)?;
+            let index = match open_existing_read_only(&path)? {
+                Some(memory) => memory.index(branch, chars).map_err(failed)?,
+                None => Index::default(),
+            };
             let output = Output::data(index.text(), &index)?;
             Ok(if index.total == 0 {
                 Output::data("This repository has no memory yet", &index)?.nothing()
@@ -159,14 +191,22 @@ pub(in crate::control::client) fn memory(
             })
         }
         MemoryCommand::Get { id } => {
+            if !path.is_file() {
+                return Err(missing(id));
+            }
+            let mut memory = Memory::open(&path).map_err(failed)?;
             let entry = memory
                 .get(id, now())
                 .map_err(failed)?
                 .ok_or_else(|| missing(id))?;
             Output::data(describe_one(&entry), &entry)
         }
-        MemoryCommand::Add(command) => add(&mut memory, branch, &command),
+        MemoryCommand::Add(command) => {
+            let mut memory = Memory::open(&path).map_err(failed)?;
+            add(&mut memory, branch, &command)
+        }
         MemoryCommand::Pin { id, pinned } => {
+            let mut memory = Memory::open(&path).map_err(failed)?;
             if !memory.pin(id, pinned).map_err(failed)? {
                 return Err(missing(id));
             }
@@ -174,6 +214,7 @@ pub(in crate::control::client) fn memory(
             Ok(Output::message(format!("{verb} #{id}")))
         }
         MemoryCommand::Forget { id } => {
+            let mut memory = Memory::open(&path).map_err(failed)?;
             if !memory.forget(id).map_err(failed)? {
                 return Err(missing(id));
             }

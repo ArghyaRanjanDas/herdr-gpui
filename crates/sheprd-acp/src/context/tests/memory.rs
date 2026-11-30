@@ -84,7 +84,12 @@ fn the_first_note_shows_what_memory_holds_and_later_prompts_recall_new_entries()
             ..Default::default()
         },
     );
-    let recall = Recall::with(sheprd_memory::Memory::open(&path).unwrap(), checkout);
+    let recall = Recall::with(
+        sheprd_memory::Memory::open_read_only(&path)
+            .unwrap()
+            .unwrap(),
+        checkout,
+    );
     let mut context = Context::default().with_memory(Some(Path::new(SHEPRD)), Some(recall));
 
     let first = context
@@ -131,7 +136,12 @@ fn recall_needs_the_sheprd_command_too() {
             ..Default::default()
         },
     );
-    let recall = Recall::with(sheprd_memory::Memory::open(&path).unwrap(), checkout);
+    let recall = Recall::with(
+        sheprd_memory::Memory::open_read_only(&path)
+            .unwrap()
+            .unwrap(),
+        checkout,
+    );
     let mut context = Context::default().with_memory(None, Some(recall));
     assert_eq!(
         context.before_prompt(None, "Why do the snapshot tests fail with this TMPDIR?"),
