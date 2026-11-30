@@ -89,6 +89,7 @@ mod timeline;
 mod tool_glance;
 mod tool_indent;
 mod tool_pane;
+mod tool_pane_groups;
 mod tool_previews;
 mod turns;
 mod typography;

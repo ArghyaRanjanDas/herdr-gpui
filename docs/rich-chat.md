@@ -444,9 +444,14 @@ composer shows that meter in its header, when the pane is wide enough.
 ## Tool calls
 
 During a turn, the tool activity pane above the composer shows up to five rows.
-**By tool** groups calls by kind and shows the count and latest call in each
-group. A group keeps pending, running, failed and stopped states visible even
+Its header counts the turn's calls and how many are running, waiting, failed,
+and done. **By tool** groups calls by kind, and commands by the program they
+run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
+tool still shows what it did. Each group shows its count and latest call, and
+a command that starts with `cd DIR &&` shows the folder as a tag before what
+ran there. A group keeps pending, running, failed and stopped states visible even
 when a newer call succeeds. Expand the group to inspect individual calls.
+A running call shows how long it has run.
 Screen readers can expand and collapse both groups and completed-turn summaries.
 **Timeline** shows calls in the order
 they started. Scroll up to read earlier calls and click **Latest** to follow

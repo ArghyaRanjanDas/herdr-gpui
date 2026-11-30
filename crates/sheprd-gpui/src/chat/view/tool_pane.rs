@@ -1,27 +1,76 @@
-//! Compact tool activity shared by every desktop chat layout.
+//! Compact tool activity shared by every desktop chat layout: a card whose
+//! header counts the turn's calls and where they stand and switches By tool /
+//! Timeline, over up to five rows of calls.
+mod marks;
+
 use super::{ChatPane, disclosure::chevron, entries::tool_kind};
 use crate::{
     SheprdWindow,
     chat::{
         prepared::tool_header,
-        tool_pane::Row,
+        tool_pane::{GroupKey, Row, Tally, command},
         tool_state::{ToolState, tool_state},
     },
+    config::{corners, mix},
     i18n::fl,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{EntryId, EntryKind, ToolKind};
+use marks::{failed_color, kind_glyph, running_color, segment, segments, state_mark, summary};
+use sheprd_chat_protocol::{EntryId, EntryKind, Tool, ToolKind};
 use std::ops::Range;
 
 const MAX_ROWS: usize = 5;
+/// The space between the By tool / Timeline switch and the header's edges.
+const SWITCH_INSET: f32 = 8.;
 
 #[derive(Clone, Copy)]
 enum Action {
     Fold(bool),
     Timeline(bool),
-    Group(ToolKind, bool),
+    Group(GroupKey, bool),
     Latest,
     Inspect(EntryId),
+}
+
+/// What a row says about a call: what ran it, the folder a command moved
+/// into first, and its file, command, or title.
+struct Said {
+    label: String,
+    folder: Option<String>,
+    title: String,
+}
+
+impl Said {
+    fn of(tool: &Tool) -> Self {
+        let program = (tool.kind == ToolKind::Execute)
+            .then(|| command::program(&tool.title))
+            .flatten();
+        let label = program.map_or_else(|| tool_kind(tool.kind), tool_header);
+        let path = match tool.kind {
+            ToolKind::Read | ToolKind::Edit | ToolKind::Delete => tool
+                .locations
+                .first()
+                .map(|path| tool_header(super::rail::short_path(path)))
+                .filter(|target| !target.is_empty()),
+            _ => None,
+        };
+        if let Some(title) = path {
+            return Self {
+                label,
+                folder: None,
+                title,
+            };
+        }
+        let (folder, title) = match tool.kind {
+            ToolKind::Execute => command::split_cd(&tool.title),
+            _ => (None, tool.title.as_str()),
+        };
+        Self {
+            label,
+            folder: folder.map(tool_header),
+            title: tool_header(title),
+        }
+    }
 }
 
 impl SheprdWindow {
@@ -35,37 +84,43 @@ impl SheprdWindow {
         let pane = &chat.target.pane_id;
         let calls = &chat.tool_pane.turns[&key];
         let view = &chat.tool_pane.views[&key];
+        let theme = &self.theme;
         let count = fl!("chat-activity-tools-count", count = calls.timeline.len());
-        let mut bar = div().flex().items_center().gap(px(6.)).px(px(6.));
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .min_h(px(36.))
+            .py(px(SWITCH_INSET))
+            .pl(px(12.))
+            .pr(px(SWITCH_INSET));
         if live {
-            bar = bar.child(div().flex_1().truncate().child(count));
+            bar = bar.child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme.foreground))
+                    .child(count),
+            );
         } else {
             let fold = self
                 .tool_pane_button(pane, key, Action::Fold(view.open), count, cx)
                 .debug_selector(|| "chat-tools-fold".into())
-                .child(chevron(view.open, &self.theme));
-            bar = bar.child(fold).child(div().flex_1());
+                .gap(px(4.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme.foreground))
+                .child(chevron(view.open, theme));
+            bar = bar.child(fold);
         }
-        let mut panel = div()
+        bar = bar.child(summary(calls.tally, theme)).child(div().flex_1());
+        let panel = div()
             .w_full()
             .min_w_0()
             .px(px(10.))
             .text_size(self.chat_small_text())
-            .text_color(rgb(self.theme.subtext()));
+            .text_color(rgb(theme.subtext()));
         if !live && !view.open {
             return panel.child(bar);
-        }
-        for (timeline, label) in [
-            (false, fl!("chat-activity-tools-grouped")),
-            (true, fl!("chat-activity-tools-timeline")),
-        ] {
-            bar = bar.child(
-                self.tool_pane_button(pane, key, Action::Timeline(timeline), label, cx)
-                    .when(view.timeline == timeline, |tab| {
-                        tab.bg(rgb(self.theme.active))
-                    })
-                    .debug_selector(move || format!("chat-tools-mode-{timeline}")),
-            );
         }
         if view.timeline && view.scroll.is_scrolled_to_end() == Some(false) {
             bar = bar.child(
@@ -76,9 +131,24 @@ impl SheprdWindow {
                     fl!("chat-activity-tools-latest"),
                     cx,
                 )
+                .text_color(rgb(theme.primary()))
+                .bg(rgb(mix(theme.background, theme.primary(), 12)))
                 .debug_selector(|| "chat-tools-latest".into()),
             );
         }
+        let mut switch = segments(self.chat_small_text(), theme);
+        for (timeline, label) in [
+            (false, fl!("chat-activity-tools-grouped")),
+            (true, fl!("chat-activity-tools-timeline")),
+        ] {
+            let option = self
+                .tool_pane_control(pane, key, Action::Timeline(timeline), cx)
+                .role(Role::Tab)
+                .child(label)
+                .debug_selector(move || format!("chat-tools-mode-{timeline}"));
+            switch = switch.child(segment(option, view.timeline == timeline, theme));
+        }
+        bar = bar.child(switch);
         let height = self.tool_pane_line_height();
         let n = calls.len(view);
         let pane = pane.clone();
@@ -92,26 +162,31 @@ impl SheprdWindow {
         .track_scroll(&view.scroll)
         .h(height * n.min(MAX_ROWS) as f32)
         .w_full();
-        panel = panel.child(
+        panel.child(
             div()
                 .debug_selector(|| "chat-tool-pane".into())
                 .flex()
                 .flex_col()
                 .min_w_0()
                 .border_1()
-                .border_color(rgb(self.theme.active))
-                .rounded(px(5.))
+                .border_color(rgb(theme.active))
+                .rounded(px(corners::CONTROL + 2.))
+                .bg(rgb(mix(theme.background, theme.surface, 45)))
                 .overflow_hidden()
-                .child(bar)
-                .child(div().child(list).when(n > MAX_ROWS, |container| {
-                    container.on_scroll(|_, _, cx| cx.stop_propagation())
-                })),
-        );
-        panel
+                .child(bar.border_b_1().border_color(rgb(theme.active)))
+                .child(
+                    div()
+                        .py(px(2.))
+                        .child(list)
+                        .when(n > MAX_ROWS, |container| {
+                            container.on_scroll(|_, _, cx| cx.stop_propagation())
+                        }),
+                ),
+        )
     }
 
     fn tool_pane_line_height(&self) -> Pixels {
-        self.chat_small_text() * 1.6 + px(4.)
+        self.chat_small_text() * 1.6 + px(8.)
     }
 
     fn tool_pane_rows(
@@ -129,84 +204,124 @@ impl SheprdWindow {
         };
         let view = &chat.tool_pane.views[&key];
         let transcript = chat.session.transcript();
+        let now_ms = crate::chat::now_ms();
+        let theme = &self.theme;
         range
             .filter_map(|row| {
                 let (index, group) = match calls.row(row, view)? {
-                    Row::Group(kind, n, i, states) => (i, Some((kind, n, states))),
+                    Row::Group(group, n, i, tally) => (i, Some((group, n, tally))),
                     Row::Call(i) => (i, None),
                 };
                 let entry = transcript.entries.get(index)?;
                 let EntryKind::Tool(tool) = &entry.kind else {
                     return None;
                 };
-                let action = group.map_or(Action::Inspect(entry.id), |(kind, _, _)| {
-                    Action::Group(kind, view.group == Some(kind))
+                let action = group.map_or(Action::Inspect(entry.id), |(group, _, _)| {
+                    Action::Group(group, view.group == Some(group))
                 });
-                let title = match tool.kind {
-                    ToolKind::Read | ToolKind::Edit | ToolKind::Delete => tool
-                        .locations
-                        .first()
-                        .map(|path| tool_header(super::rail::short_path(path)))
-                        .filter(|target| !target.is_empty()),
-                    _ => None,
-                }
-                .unwrap_or_else(|| tool_header(&tool.title));
-                let label = tool_kind(tool.kind);
+                let said = Said::of(tool);
                 let state = tool_state(
                     transcript.activity(&tool.call_id).map(|a| a.state),
                     tool.status,
                 );
-                let states = group.map_or(std::slice::from_ref(&state), |(_, _, states)| states);
-                let status = if states.is_empty() {
-                    ToolState::Done.label()
-                } else {
-                    states
-                        .iter()
-                        .map(|state| state.label())
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                };
-                let status_color = if states.contains(&ToolState::Failed) {
-                    self.theme.ink(self.theme.palette[1])
-                } else if states.contains(&ToolState::Running) {
-                    self.theme.primary()
-                } else {
-                    self.theme.subtext()
-                };
+                let standing = group.map_or(state, |(_, _, tally)| tally.standing());
+                let status = group.map_or_else(|| state.label(), |(_, _, tally)| words(tally));
+                let elapsed = (group.is_none() && state == ToolState::Running)
+                    .then_some(tool.started_ms)
+                    .flatten()
+                    .map(|started| now_ms.saturating_sub(started))
+                    .filter(|ms| *ms >= 1000)
+                    .map(crate::chat::text::duration);
                 let id = entry.id.0;
-                Some(
-                    self.tool_pane_control(pane, key, action, cx)
-                        .debug_selector(move || {
-                            format!(
-                                "chat-tools-{}-{id}",
-                                if group.is_some() { "group" } else { "call" }
-                            )
-                        })
-                        .aria_label(format!("{label} {title} {status}"))
-                        .w_full()
-                        .min_w_0()
-                        .h(self.tool_pane_line_height())
-                        .gap(px(6.))
-                        .px(px(8.))
-                        .when_some(group, |r, (kind, n, _)| {
-                            r.child(chevron(view.group == Some(kind), &self.theme))
-                                .child(n.to_string())
-                        })
-                        .when(group.is_none() && !view.timeline, |r| r.pl(px(24.)))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(self.theme.primary()))
-                                .child(label),
+                let row = self
+                    .tool_pane_control(pane, key, action, cx)
+                    .debug_selector(move || {
+                        format!(
+                            "chat-tools-{}-{id}",
+                            if group.is_some() { "group" } else { "call" }
                         )
-                        .child(div().min_w_0().flex_1().truncate().child(title))
-                        .child(
+                    })
+                    .aria_label(format!("{} {} {status}", said.label, said.title))
+                    .w_full()
+                    .min_w_0()
+                    .h(self.tool_pane_line_height())
+                    .gap(px(8.))
+                    .pl(px(10.))
+                    .pr(px(8.))
+                    .when(standing == ToolState::Running && group.is_none(), |r| {
+                        r.bg(rgb(mix(theme.background, running_color(theme), 9)))
+                    })
+                    .when_some(group, |r, (group, _, _)| {
+                        r.child(chevron(view.group == Some(group), theme))
+                    })
+                    .when(group.is_none() && !view.timeline, |r| r.pl(px(28.)))
+                    .child(kind_glyph(tool.kind, theme))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(theme.foreground))
+                            .child(said.label),
+                    )
+                    .when_some(group, |r, (_, n, _)| {
+                        r.child(
                             div()
                                 .flex_none()
-                                .text_color(rgb(status_color))
-                                .child(status),
-                        ),
-                )
+                                .px(px(6.))
+                                .rounded_full()
+                                .bg(rgb(theme.active))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(n.to_string()),
+                        )
+                    })
+                    .when_some(said.folder, |r, folder| {
+                        r.child(
+                            div()
+                                .flex_none()
+                                .max_w(px(160.))
+                                .truncate()
+                                .px(px(5.))
+                                .rounded(px(corners::SMALL))
+                                .bg(rgb(theme.active))
+                                .text_color(rgb(theme.muted))
+                                .child(folder),
+                        )
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .when(standing == ToolState::Running, |title| {
+                                title.text_color(rgb(theme.foreground))
+                            })
+                            .child(said.title),
+                    )
+                    .when_some(elapsed, |r, elapsed| {
+                        r.child(
+                            div()
+                                .flex_none()
+                                .text_color(rgb(running_color(theme)))
+                                .child(elapsed),
+                        )
+                    })
+                    // A group keeps its failures in sight beside work still going.
+                    .when_some(group.filter(|(_, _, t)| t.failed > 0), |r, (_, _, t)| {
+                        r.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .text_color(rgb(failed_color(theme)))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(state_mark(ToolState::Failed, theme))
+                                .child(t.failed.to_string()),
+                        )
+                    })
+                    .when(group.is_none() || standing != ToolState::Failed, |r| {
+                        r.child(state_mark(standing, theme))
+                    });
+                Some(row)
             })
             .collect()
     }
@@ -324,5 +439,25 @@ impl SheprdWindow {
             chat.toggle_earlier(fold);
         }
         self.go_to_chat_prompt(pane, index, cx);
+    }
+}
+
+/// A group's states in words, for screen readers: the ones still going or
+/// gone wrong, or done when every call is.
+fn words(tally: Tally) -> String {
+    let states = [
+        (tally.running, ToolState::Running),
+        (tally.pending, ToolState::Pending),
+        (tally.failed, ToolState::Failed),
+        (tally.stopped, ToolState::Stopped),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(_, state)| state.label())
+    .collect::<Vec<_>>();
+    if states.is_empty() {
+        ToolState::Done.label()
+    } else {
+        states.join(" · ")
     }
 }
