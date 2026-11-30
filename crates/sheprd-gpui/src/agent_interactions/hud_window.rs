@@ -1,12 +1,14 @@
 //! Global always-on-top floating HUD and Dynamic Progress Pill window.
 //! On macOS, configures the underlying `NSWindow` at `NSFloatingWindowLevel`
-//! with `CanJoinAllSpaces | FullScreenAuxiliary` so urgent blockers (such as
-//! YubiKey touch) and progress pills remain visible across all apps and Spaces
-//! without stealing keyboard focus.
+//! so it stays above other apps without stealing keyboard focus. It stays on
+//! the Space it opened on unless the shown item asks for every Space
+//! ([`HudSpaces::All`], the default for urgent blockers such as a YubiKey
+//! touch), which adds `CanJoinAllSpaces`.
 
 use super::{ActiveInteraction, InteractionStore, Payload};
 use crate::window::main_window::MainWindow;
 use gpui::{prelude::*, *};
+use sheprd_control_protocol::protocol::modal::HudSpaces;
 use std::time::{Duration, Instant};
 
 const HUD_WIDTH: f32 = 420.;
@@ -16,7 +18,27 @@ const TOP_INSET: f32 = 44.;
 /// Floating GPUI window view observing [`InteractionStore`].
 pub(crate) struct GlobalHud {
     store: Entity<InteractionStore>,
+    /// Spaces last applied to the platform window, to skip redundant calls.
+    applied_spaces: Option<HudSpaces>,
     _observe: Subscription,
+}
+
+/// Spaces the HUD joins: the shown blocker's, otherwise every Space when any
+/// progress pill asks for it, and the current Space by default.
+pub(super) fn wanted_spaces(
+    blocker: Option<&ActiveInteraction>,
+    progress: &[ActiveInteraction],
+) -> HudSpaces {
+    match blocker {
+        Some(item) => item.parsed.spaces,
+        None if progress
+            .iter()
+            .any(|item| item.parsed.spaces == HudSpaces::All) =>
+        {
+            HudSpaces::All
+        }
+        None => HudSpaces::Current,
+    }
 }
 
 /// Opens the global always-on-top HUD window if not already open.
@@ -63,33 +85,51 @@ fn hud_bounds(cx: &App) -> Bounds<Pixels> {
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-fn configure_platform_window(window: &Window) {
-    use objc2_app_kit::{NSFloatingWindowLevel, NSView, NSWindowCollectionBehavior};
+fn ns_window(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    use objc2_app_kit::NSView;
     use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
+    let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return;
+        return None;
     };
     // SAFETY: GPUI's handle names the window's content view, alive for this
-    // main-thread constructor call; no safe GPUI accessor exposes NSWindow.
+    // main-thread call; no safe GPUI accessor exposes NSWindow.
     let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-    let Some(ns_win) = view.window() else {
+    view.window()
+}
+
+#[cfg(target_os = "macos")]
+fn configure_platform_window(window: &Window) {
+    use objc2_app_kit::NSFloatingWindowLevel;
+
+    let Some(ns_win) = ns_window(window) else {
         return;
     };
     ns_win.setLevel(NSFloatingWindowLevel);
-    ns_win.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary,
-    );
     ns_win.setHasShadow(false);
     ns_win.orderFrontRegardless();
 }
 
+#[cfg(target_os = "macos")]
+fn apply_spaces(window: &Window, spaces: HudSpaces) {
+    use objc2_app_kit::NSWindowCollectionBehavior as Behavior;
+
+    let Some(ns_win) = ns_window(window) else {
+        return;
+    };
+    let spaces = match spaces {
+        HudSpaces::Current => Behavior::Managed,
+        HudSpaces::All => Behavior::CanJoinAllSpaces,
+    };
+    ns_win.setCollectionBehavior(spaces | Behavior::FullScreenAuxiliary);
+}
+
 #[cfg(not(target_os = "macos"))]
 fn configure_platform_window(_window: &Window) {}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_spaces(_window: &Window, _spaces: HudSpaces) {}
 
 impl GlobalHud {
     fn new(store: Entity<InteractionStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -105,6 +145,7 @@ impl GlobalHud {
         });
         Self {
             store,
+            applied_spaces: None,
             _observe: observe,
         }
     }
@@ -148,6 +189,11 @@ impl Render for GlobalHud {
             self.store.update(cx, |s, _| s.hud_open = false);
             window.remove_window();
             return div().into_any_element();
+        }
+        let spaces = wanted_spaces(blocker.as_ref(), &progress);
+        if self.applied_spaces != Some(spaces) {
+            apply_spaces(window, spaces);
+            self.applied_spaces = Some(spaces);
         }
         // Keep timers/countdowns fresh while a HUD is visible.
         window.request_animation_frame();

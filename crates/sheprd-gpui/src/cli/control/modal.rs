@@ -1,7 +1,9 @@
 //! CLI parser for `sheprd modal ...`.
 
 use super::{Args, CliError, unknown};
-use sheprd_control_protocol::protocol::modal::{CueKind, ModalOp, ModalScope, RunbookStep};
+use sheprd_control_protocol::protocol::modal::{
+    CueKind, HudSpaces, ModalOp, ModalScope, RunbookStep,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModalCommand {
@@ -63,6 +65,7 @@ pub(super) fn command(args: &mut Args) -> Result<ModalCommand, CliError> {
                 })
                 .unwrap_or_default();
             let quick_reply = args.flag("--quick-reply");
+            let spaces = spaces(args)?;
             let cue = match args.text_option("--cue")? {
                 Some(raw) => Some(CueKind::parse(&raw).ok_or(CliError::InvalidValue(
                     "yubikey|decision|secret|countdown|done",
@@ -78,6 +81,7 @@ pub(super) fn command(args: &mut Args) -> Result<ModalCommand, CliError> {
                 choices,
                 quick_reply,
                 cue,
+                spaces,
             }
         }
         Some("countdown") => {
@@ -93,20 +97,27 @@ pub(super) fn command(args: &mut Args) -> Result<ModalCommand, CliError> {
                     what: "--title TITLE",
                 })?;
             let seconds = args.number("--seconds", 1..=300)?.unwrap_or(15) as u32;
+            let spaces = spaces(args)?;
             let body = args.words()?.unwrap_or_default();
             ModalOp::Countdown {
                 scope,
                 title,
                 body,
                 seconds,
+                spaces,
             }
         }
         Some("otp") => {
             let title = args
                 .text_option("--title")?
                 .unwrap_or_else(|| "Enter 2FA code".to_owned());
+            let spaces = spaces(args)?;
             let body = args.words()?.unwrap_or_default();
-            ModalOp::Otp { title, body }
+            ModalOp::Otp {
+                title,
+                body,
+                spaces,
+            }
         }
         Some("oauth") => {
             let title = args
@@ -119,12 +130,14 @@ pub(super) fn command(args: &mut Args) -> Result<ModalCommand, CliError> {
                     what: "--url URL",
                 })?;
             let code = args.text_option("--code")?;
+            let spaces = spaces(args)?;
             let body = args.words()?.unwrap_or_default();
             ModalOp::Oauth {
                 title,
                 body,
                 url,
                 code,
+                spaces,
             }
         }
         Some("secret") => {
@@ -166,12 +179,14 @@ pub(super) fn command(args: &mut Args) -> Result<ModalCommand, CliError> {
             let percent = args.number("--percent", 0..=100)?.map(|n| n as u8);
             let step = args.text_option("--step")?.unwrap_or_default();
             let done = args.flag("--done");
+            let spaces = spaces(args)?;
             args.finish()?;
             ModalOp::Progress {
                 title,
                 percent,
                 step,
                 done,
+                spaces,
             }
         }
         Some("runbook") => {
@@ -213,11 +228,13 @@ pub(super) fn command(args: &mut Args) -> Result<ModalCommand, CliError> {
                 .text_option("--title")?
                 .unwrap_or_else(|| "Drop a file for the agent".to_owned());
             let accept = args.text_option("--accept")?.unwrap_or_default();
+            let spaces = spaces(args)?;
             args.finish()?;
             ModalOp::Drop {
                 scope,
                 title,
                 accept,
+                spaces,
             }
         }
         Some("diff") => {
@@ -253,4 +270,11 @@ pub(super) fn command(args: &mut Args) -> Result<ModalCommand, CliError> {
         _ => return Err(unknown("modal", verb)),
     };
     Ok(ModalCommand::Op(op))
+}
+
+/// Optional `--spaces current|all`: which macOS Spaces the floating HUD joins.
+fn spaces(args: &mut Args) -> Result<Option<HudSpaces>, CliError> {
+    args.text_option("--spaces")?
+        .map(|raw| HudSpaces::parse(&raw).ok_or(CliError::InvalidValue("current|all")))
+        .transpose()
 }
