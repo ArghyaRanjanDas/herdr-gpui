@@ -269,6 +269,7 @@ impl SheprdWindow {
             mark_layer,
             marked: String::new(),
             marked_selection: None,
+            memory: Default::default(),
             menu,
             menu_bar_visible,
             merged_cleanup: Default::default(),

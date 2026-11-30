@@ -9,6 +9,7 @@ sidebar-activity-automations = 自动化
 sidebar-activity-ports = 端口
 sidebar-activity-usage = 用量
 sidebar-activity-traces = 运行记录
+sidebar-activity-memory = 记忆
 sidebar-activity-settings = 设置
 sidebar-activity-spoken = { $label }，{ $count } 项
 sidebar-activity-spoken-new = { $label }，{ $count } 项，有新活动

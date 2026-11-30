@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sheprd · Memory in the Activity Bar — Mockups</title>
+  <link rel="stylesheet" href="/.herdr/kit.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="/.herdr/kit.js"></script>
+</head>
+<body class="hk">
+<main class="hk-page mem-page">
+
+  <!-- ───────────── Header ───────────── -->
+  <header class="page-head">
+    <div class="page-eyebrow">DESIGN MOCKUPS · ACTIVITY BAR · REPOSITORY MEMORY</div>
+    <div class="page-title-row">
+      <h1>View, edit, and delete memory from the activity bar</h1>
+      <div class="head-actions">
+        <button class="hk-button" id="reset-data" type="button">Reset sample data</button>
+        <button class="hk-button" id="theme-toggle" type="button">Light / dark</button>
+      </div>
+    </div>
+    <p class="lede">
+      <code>crates/sheprd-memory</code> stores per-repository agent memories in SQLite (shared across worktrees, terminals, and chats),
+      with FTS5 search, 6 kinds, optional names, branch scoping, pins, and safety guardrails — today reachable only through
+      <code>sheprd memory</code> and MCP. Below are three interactive layout options for a native <strong>Memory</strong> section in the
+      44px activity bar, plus delete UX, safety validation, and icon choices.
+    </p>
+    <div class="review-tip">
+      <span class="tip-icon">✎</span>
+      <div>
+        <strong>Interactive mockups:</strong>
+        Search, filter, pin, edit, add, and forget entries inside each frame below (all three share live state).
+        Try typing a secret like <code>sk-123456789012345678901234</code> or <code>&lt;system&gt;</code> in an editor to test real
+        <code>safety.rs</code> validation. Click <b>Pick</b> on your preferred options or use <b>Annotate</b> in Sheprd's toolbar.
+      </div>
+    </div>
+  </header>
+
+  <!-- ───────────── Real Data Model Reference Strip ───────────── -->
+  <section class="model-strip" aria-label="Real sheprd-memory model">
+    <div class="model-card">
+      <div class="model-card-k">Storage &amp; Scope</div>
+      <div class="model-card-v">
+        One SQLite DB per repo (keyed by <code>git_common_dir</code>). Entries are <code>repo-wide</code> or scoped to one <code>branch</code>.
+      </div>
+    </div>
+    <div class="model-card">
+      <div class="model-card-k">6 Entry Kinds</div>
+      <div class="model-card-v">
+        <code>fact</code> · <code>gotcha</code> · <code>command</code> · <code>decision</code> · <code>preference</code> · <code>handoff</code>
+      </div>
+    </div>
+    <div class="model-card">
+      <div class="model-card-k">Fields &amp; Bounds</div>
+      <div class="model-card-v">
+        <code>text</code> ≤ 500 B, optional <code>details</code> ≤ 16 KB, optional slug <code>name</code> ≤ 64 B, max <code>50</code> pinned / <code>2,000</code> total.
+      </div>
+    </div>
+    <div class="model-card">
+      <div class="model-card-k">Edit Note (Backend)</div>
+      <div class="model-card-v">
+        Today <code>Memory</code> supports <code>add</code>, <code>pin</code>, <code>forget</code>. Editing in place will add <code>Memory::update(id, …)</code> keeping <code>#id</code> &amp; <code>uses</code>.
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SECTION 01: LAYOUT VARIANTS
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="layouts">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">01</span>
+        <h2>Activity bar section layouts</h2>
+      </div>
+      <p class="section-sub">
+        Like Security, Automations, Ports, Usage, and Traces, picking <strong>Memory</strong> in the left 44px activity bar takes the window body
+        while keeping the bar, title bar, and status bar. Every frame below is live — click entries, edit fields, pin, or forget them.
+      </p>
+    </div>
+
+    <div class="variants-stack" data-group="layout">
+
+      <!-- ── M1: Split List + Inspector Drawer ── -->
+      <article class="variant-card" data-variant="M1">
+        <div class="variant-head">
+          <div>
+            <h3>M1 · Split list + inspector drawer <span class="variant-tag">Matches Security &amp; Automations</span></h3>
+            <p>
+              Familiar Sheprd section layout: header with repo switcher &amp; capacity count, FTS5 search + scope/kind filters,
+              pinned-first list on the left, and a resizable right-hand inspector pane that toggles smoothly between <b>View</b> and <b>Edit / New</b>.
+            </p>
+          </div>
+          <button class="pick-btn" type="button" data-pick="M1">Pick M1</button>
+        </div>
+
+        <div class="sheprd-win" id="frame-m1"></div>
+
+        <div class="variant-foot">
+          <div class="pros-cons">
+            <span><strong>Pros:</strong> Reuses <code>security</code> / <code>orchestrator::pane</code> split &amp; resize patterns; plenty of room to scan long summaries when drawer is closed.</span>
+            <span><strong>Tradeoff:</strong> Switching repos uses a header dropdown rather than an always-visible tree.</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- ── M2: Three-Column Browser ── -->
+      <article class="variant-card" data-variant="M2">
+        <div class="variant-head">
+          <div>
+            <h3>M2 · Three-column browser (Repos &amp; branches · Entries · Live editor) <span class="variant-tag">Best for multi-repo &amp; power curation</span></h3>
+            <p>
+              Left rail lists every repository and its active branches (plus smart views like <b>Pinned</b> and <b>Branch handoffs</b>);
+              middle column filters entries; right pane is always ready to edit in place — with an <b>Agent index</b> tab previewing exact <code>sheprd memory index</code> lines.
+            </p>
+          </div>
+          <button class="pick-btn" type="button" data-pick="M2">Pick M2</button>
+        </div>
+
+        <div class="sheprd-win" id="frame-m2"></div>
+
+        <div class="variant-foot">
+          <div class="pros-cons">
+            <span><strong>Pros:</strong> Zero-click branch switching; fastest way to edit many entries in a row; built-in "What agents see" preview.</span>
+            <span><strong>Tradeoff:</strong> Denser on narrow windows (collapses rail below ~900px).</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- ── M3: Repo Cards + Inline Accordion & Bulk Cleanup ── -->
+      <article class="variant-card" data-variant="M3">
+        <div class="variant-head">
+          <div>
+            <h3>M3 · Repository cards + inline expand &amp; bulk cleanup <span class="variant-tag">Matches Ports &amp; Security cards</span></h3>
+            <p>
+              Single-column stream grouped by repository (including host badge like <code>Local</code> or <code>studio · SSH</code>).
+              Click any row to expand details or edit inline; turn on <b>Select</b> to bulk-forget stale branch handoffs or bulk-unpin entries.
+            </p>
+          </div>
+          <button class="pick-btn" type="button" data-pick="M3">Pick M3</button>
+        </div>
+
+        <div class="sheprd-win" id="frame-m3"></div>
+
+        <div class="variant-foot">
+          <div class="pros-cons">
+            <span><strong>Pros:</strong> Great on narrow windows; effortless multi-repo overview and bulk pruning of old branch handoffs.</span>
+            <span><strong>Tradeoff:</strong> Editing long <code>details</code> (up to 16 KB) feels more cramped inline than in a dedicated pane.</span>
+          </div>
+        </div>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SECTION 02: DELETE UX & SAFETY GUARDRAILS
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="interactions">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">02</span>
+        <h2>Delete flow &amp; live safety guardrails</h2>
+      </div>
+      <p class="section-sub">
+        Deleting a memory is permanent in SQLite (<code>DELETE FROM memories</code>, AUTOINCREMENT IDs never reused).
+        Try each delete pattern below, and test how <code>crates/sheprd-memory/src/safety.rs</code> rejects unsafe edits before saving.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <!-- Delete UX Playground -->
+      <div class="card-box">
+        <h3>Delete pattern comparison</h3>
+        <p class="sub">Click the action on each row to feel the friction vs. safety tradeoff, and pick your favorite.</p>
+        <div class="del-demo-list" id="delete-demos"></div>
+      </div>
+
+      <!-- Safety Validator Playground -->
+      <div class="card-box">
+        <h3>Live <code>safety.rs</code> validation preview</h3>
+        <p class="sub">Memory entries reach future agents' prompts, so edits run the same 4 checks as the CLI before writing.</p>
+        <div class="preset-row">
+          <button class="w-btn sm" type="button" data-safety-preset="clean">Valid gotcha</button>
+          <button class="w-btn sm" type="button" data-safety-preset="secret">API token (sk-…)</button>
+          <button class="w-btn sm" type="button" data-safety-preset="markup">&lt;system&gt; tag</button>
+          <button class="w-btn sm" type="button" data-safety-preset="override">Prompt override</button>
+          <button class="w-btn sm" type="button" data-safety-preset="bidi">Invisible bidi char</button>
+        </div>
+        <textarea class="w-textarea" id="safety-input" rows="3" placeholder="Type or pick a preset to test validation…">just test-core needs an absolute path to herdr-core; relative paths fail inside worktrees.</textarea>
+        <div id="safety-output"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SECTION 03: ACTIVITY BAR ICON & BADGE
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="icon-choice">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">03</span>
+        <h2>Activity bar icon &amp; placement</h2>
+      </div>
+      <p class="section-sub">
+        Shown in context inside the 44px bar between <strong>Usage</strong> / <strong>Traces</strong> and <strong>Settings</strong>.
+        Click a card to preview that icon across all three window mockups above.
+      </p>
+    </div>
+
+    <div class="icon-grid" id="icon-grid"></div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SECTION 04: IMPLEMENTATION DECISIONS
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="decisions">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">04</span>
+        <h2>Key decisions before building</h2>
+      </div>
+      <p class="section-sub">
+        Pick your defaults — clicking <strong>Send picks to agent</strong> below sends your layout, icon, delete flow, and these choices straight back.
+      </p>
+    </div>
+
+    <div class="decisions-grid">
+      <div class="dec-card" data-decision="repos">
+        <h4>Repositories listed</h4>
+        <p>How the Memory section discovers which SQLite stores to open.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="focused_first">Focused repo first + switcher</button>
+          <button type="button" data-val="all_local">All local repos</button>
+          <button type="button" data-val="local_and_ssh">Local + SSH/Cloud hosts</button>
+        </div>
+      </div>
+
+      <div class="dec-card" data-decision="delete_ux">
+        <h4>Delete behavior</h4>
+        <p>How forgetting an entry guards against accidental clicks.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="undo_toast">Deferred delete + Undo toast (5s)</button>
+          <button type="button" data-val="inline_confirm">Inline 2-click confirm</button>
+          <button type="button" data-val="modal_confirm">Confirmation dialog</button>
+        </div>
+      </div>
+
+      <div class="dec-card" data-decision="edit_backend">
+        <h4>Edit semantics</h4>
+        <p><code>Memory</code> currently updates only by slug <code>name</code>.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="update_by_id">Add Memory::update(id) (preserves #id &amp; uses)</button>
+          <button type="button" data-val="cli_only">Also expose `sheprd memory edit ID`</button>
+        </div>
+      </div>
+
+      <div class="dec-card" data-decision="index_preview">
+        <h4>Agent index preview</h4>
+        <p>Show the exact lines <code>sheprd memory index</code> gives new chats.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="yes">Include preview toggle</button>
+          <button type="button" data-val="no">Entries list only</button>
+        </div>
+      </div>
+
+      <div class="dec-card" data-decision="badge">
+        <h4>Activity bar count bubble</h4>
+        <p>Other sections show unseen counts; Memory changes mostly when agents write.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="none">None (calm)</button>
+          <button type="button" data-val="unseen">New entries since last open</button>
+          <button type="button" data-val="pinned">Pinned count</button>
+        </div>
+      </div>
+
+      <div class="dec-card" data-decision="bulk">
+        <h4>Bulk actions &amp; cleanup</h4>
+        <p>Pruning branch handoffs after merging PRs.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="branch_prune">One-click prune merged branches</button>
+          <button type="button" data-val="multi_select">Multi-select checkboxes</button>
+          <button type="button" data-val="single_only">Single-entry actions only</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- ───────────── Sticky Bottom Summary & Send Bar ───────────── -->
+<div class="sticky-bar" role="region" aria-label="Mockup selections">
+  <div class="sticky-summary" id="picks-summary"></div>
+  <button class="hk-button" data-primary id="send-picks" type="button">Send picks to agent</button>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
