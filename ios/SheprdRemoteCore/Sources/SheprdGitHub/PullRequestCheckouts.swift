@@ -8,9 +8,8 @@ public struct PullRequestCheckouts: Hashable, Sendable {
     /// Its head branch as GitHub named it: the branch and who owns it.
     public var head: GitHubBranch?
     /// The branch a workspace showing it on its badge is on, when GitHub
-    /// was not read. It finds the pull request's other workspaces; it is
-    /// its head unless it is the local `pr/NUMBER` a fork's pull request
-    /// is fetched into (see `source`).
+    /// was not read. It finds the pull request's other workspaces, but is a
+    /// local name, not necessarily its head (see `source`).
     public var seen: GitHubBranch?
 
     public init(target: PullRequestTarget, head: GitHubBranch?, seen: GitHubBranch? = nil) {
@@ -63,27 +62,14 @@ public struct PullRequestCheckouts: Hashable, Sendable {
         return same.first { $0.worktree?.linked == false } ?? same.first
     }
 
-    /// What creating a worktree of it on a computer sends; nil when
-    /// neither GitHub nor a computer said what its branch is.
-    ///
-    /// With its head known, or a workspace on its real branch, the computer
-    /// fetches that branch from its owner, and its badge finds the pull
-    /// request. A workspace on `pr/NUMBER` holds a fork's pull request
-    /// fetched through GitHub's pull ref: then no owner is named, and the
-    /// computer fetches that ref again. It is not sent for every unknown
-    /// head, as a same-repository pull request checked out on `pr/NUMBER`
-    /// would never show its badge.
+    /// What creating a worktree of it on a computer sends; nil until
+    /// GitHub named its head. A computer's branch is a local name, which
+    /// need not be the head's (a branch tracking another, or the `pr/NUMBER`
+    /// a fork's pull request is fetched into), so it is never sent.
     public var source: NewWorkspaceRequest.Source? {
-        guard let number = Int(exactly: target.number), let branch = head ?? seen else { return nil }
-        if head == nil, branch.branch == Self.pullRefBranch(number) {
-            return .pull(number: number, head: branch.branch, headOwner: nil)
-        }
-        return .pull(number: number, head: branch.branch, headOwner: branch.headOwner)
+        guard let number = Int(exactly: target.number), let head else { return nil }
+        return .pull(number: number, head: head.branch, headOwner: head.headOwner)
     }
-
-    /// The branch a computer names a fork's pull request it fetched
-    /// through GitHub's pull ref (`pull_refs` in `sheprd-remote-control`).
-    static func pullRefBranch(_ number: Int) -> String { "pr/\(number)" }
 
     private func badged(_ workspace: Home.Workspace) -> Bool {
         workspace.pullRequest?.number == target.number && inRepository(workspace)
