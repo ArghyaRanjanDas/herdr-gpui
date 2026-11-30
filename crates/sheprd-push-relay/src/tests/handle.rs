@@ -23,7 +23,7 @@ fn opens_what_the_phone_sealed() {
     assert_eq!(handle.credential.expose_secret(), "c");
     assert_eq!(handle.id, ID);
     assert_eq!(handle.kind, Kind::PushToStart);
-    assert_eq!(handle.token, token(9));
+    assert_eq!(handle.token, crate::PushToken::Apns(token(9)));
 }
 
 #[test]

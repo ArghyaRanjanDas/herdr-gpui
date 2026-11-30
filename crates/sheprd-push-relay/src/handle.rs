@@ -9,21 +9,120 @@
 //! { "credential": "…", "id": "5f1c…", "kind": "activity", "token": "80a1…" }
 //! ```
 //!
+//! Android handles carry `"platform": "fcm"` and an FCM registration token;
+//! iOS handles omit `"platform"` (defaulting to `"apns"`) and carry a hex
+//! APNs token.
+//!
 //! The key id says which relay key sealed it, so a handle outlives a change of
 //! key for as long as the old key is kept.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::SecretKey;
-use secrecy::SecretString;
-use serde::Deserialize;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sheprd_apns::{DeviceToken, PushType, seal};
+use std::hash::{Hash, Hasher};
 
-/// The longest handle taken: a 256-byte token as hex and a credential, sealed
-/// and in base64, are well within it.
+/// The longest handle taken: a 256-byte APNs token as hex or a 512-byte FCM
+/// registration token and a credential, sealed and in base64, fit well within it.
 pub const MAX_HANDLE: usize = 2048;
 const ID_LEN: usize = 32;
 const KEY_ID_BYTES: usize = 4;
+const MIN_FCM_TOKEN: usize = 16;
+const MAX_FCM_TOKEN: usize = 512;
+
+/// Which push service a handle and its credential belong to.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    /// Apple Push Notification service (iOS). Default when omitted in a handle.
+    #[default]
+    Apns,
+    /// Firebase Cloud Messaging HTTP v1 (Android).
+    Fcm,
+}
+
+impl Platform {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Apns => "apns",
+            Self::Fcm => "fcm",
+        }
+    }
+}
+
+/// An FCM registration token, checked before it reaches a request body.
+/// `Debug` hides the secret, and reading it takes [`ExposeSecret`].
+#[derive(Clone, Debug)]
+pub struct FcmToken(SecretString);
+
+impl FcmToken {
+    /// Parses a checked FCM registration token: bounded printable ASCII with
+    /// no whitespace or control characters.
+    #[must_use]
+    pub fn parse(token: &str) -> Option<Self> {
+        let token = token.trim();
+        let valid = (MIN_FCM_TOKEN..=MAX_FCM_TOKEN).contains(&token.len())
+            && token.bytes().all(|byte| byte.is_ascii_graphic());
+        valid.then(|| Self(token.to_owned().into()))
+    }
+}
+
+impl ExposeSecret<str> for FcmToken {
+    fn expose_secret(&self) -> &str {
+        self.0.expose_secret()
+    }
+}
+
+impl PartialEq for FcmToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.expose_secret() == other.expose_secret()
+    }
+}
+
+impl Eq for FcmToken {}
+
+impl Hash for FcmToken {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.expose_secret().hash(state);
+    }
+}
+
+/// The platform-specific token inside an opened handle. Both variants wrap
+/// redacted secrets, so `Debug` never prints raw token bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PushToken {
+    Apns(DeviceToken),
+    Fcm(FcmToken),
+}
+
+impl PushToken {
+    #[must_use]
+    pub const fn platform(&self) -> Platform {
+        match self {
+            Self::Apns(_) => Platform::Apns,
+            Self::Fcm(_) => Platform::Fcm,
+        }
+    }
+
+    #[must_use]
+    pub fn as_apns(&self) -> Option<&DeviceToken> {
+        match self {
+            Self::Apns(token) => Some(token),
+            Self::Fcm(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_fcm(&self) -> Option<&FcmToken> {
+        match self {
+            Self::Fcm(token) => Some(token),
+            Self::Apns(_) => None,
+        }
+    }
+}
 
 /// Which token a handle holds, which decides what it can send.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -45,16 +144,28 @@ impl Kind {
     }
 }
 
-/// An opened handle. It holds a token, so it has no `Debug`: nothing should
-/// be able to print one.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawHandle {
+    credential: SecretString,
+    id: String,
+    kind: Kind,
+    #[serde(default)]
+    platform: Platform,
+    token: SecretString,
+    group: Option<String>,
+    slot: Option<String>,
+}
+
+/// An opened handle. It holds a token, so it has no `Debug`: nothing should
+/// be able to print one.
 pub struct Handle {
     pub credential: SecretString,
     /// Random, chosen by the phone: what revokes this handle alone.
     pub id: String,
     pub kind: Kind,
-    pub token: DeviceToken,
+    pub platform: Platform,
+    pub token: PushToken,
     /// Random phone generation and pairing slot (or card nonce for a token bind).
     pub group: Option<String>,
     pub slot: Option<String>,
@@ -99,15 +210,27 @@ impl Keyring {
         let (_, key) = self.keys.iter().find(|(id, _)| id == key_id)?;
         let sealed = URL_SAFE_NO_PAD.decode(sealed).ok()?;
         let opened = seal::open(key, &sealed, seal::HANDLE_INFO).ok()?;
-        let handle: Handle = serde_json::from_slice(&opened).ok()?;
-        let scoped = match (&handle.group, &handle.slot) {
+        let raw: RawHandle = serde_json::from_slice(&opened).ok()?;
+        let token = match raw.platform {
+            Platform::Apns => PushToken::Apns(DeviceToken::parse(raw.token.expose_secret()).ok()?),
+            Platform::Fcm => PushToken::Fcm(FcmToken::parse(raw.token.expose_secret())?),
+        };
+        let scoped = match (&raw.group, &raw.slot) {
             (None, None) => true,
             (Some(group), Some(slot)) => {
-                handle.kind != Kind::Alert && valid_id(group) && valid_id(slot)
+                raw.kind != Kind::Alert && valid_id(group) && valid_id(slot)
             }
             _ => false,
         };
-        (valid_id(&handle.id) && scoped).then_some(handle)
+        (valid_id(&raw.id) && scoped).then_some(Handle {
+            credential: raw.credential,
+            id: raw.id,
+            kind: raw.kind,
+            platform: raw.platform,
+            token,
+            group: raw.group,
+            slot: raw.slot,
+        })
     }
 }
 
