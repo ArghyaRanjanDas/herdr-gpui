@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="talk"
+        android:enabled="true"
+        android:icon="@drawable/ic_sheprd_tile"
+        android:shortcutShortLabel="@string/shortcut_talk_short"
+        android:shortcutLongLabel="@string/shortcut_talk_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="herdr-remote://voice"
+            android:targetPackage="org.sheprd.remote"
+            android:targetClass="org.sheprd.remote.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_workspace"
+        android:enabled="true"
+        android:icon="@drawable/ic_sheprd_tile"
+        android:shortcutShortLabel="@string/shortcut_new_ws_short"
+        android:shortcutLongLabel="@string/shortcut_new_ws_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="herdr-remote://new-workspace"
+            android:targetPackage="org.sheprd.remote"
+            android:targetClass="org.sheprd.remote.MainActivity" />
+    </shortcut>
+</shortcuts>
