@@ -2,7 +2,7 @@
 use super::*;
 use crate::orchestrator::Look;
 use sheprd_control_protocol::protocol::app::{TaggedHost, TraceFilter};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 mod publish;
 pub(super) use publish::{Publisher, wanted};
@@ -24,7 +24,7 @@ impl SheprdWindow {
         let Some(service) = cx.try_global::<Service>() else {
             return;
         };
-        let path = service.index_path().map(PathBuf::from);
+        let readers = service.read_pool();
         if self.activity_section() != Some(ActivityPanel::Traces) {
             if let Some(page) = &mut self.traces.page {
                 page.activity_dirty = true;
@@ -51,15 +51,18 @@ impl SheprdWindow {
             .collect();
         page.activity_dirty = false;
         let read = cx.background_executor().spawn(async move {
-            let path = path.ok_or(sheprd_traces::Error::NoStateDirectory)?;
-            let store = sheprd_traces::Store::open_for_read(&path)?;
+            let readers = readers.ok_or(sheprd_traces::Error::NoStateDirectory)?;
             let until = chrono::Utc::now().timestamp_millis();
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-            store.activity_for(
-                until - service::HISTORY_DAYS * 86_400_000,
-                until,
-                Some(&ids),
-            )
+            Ok(readers
+                .with_read_only(|store| {
+                    store.activity_for(
+                        until - service::HISTORY_DAYS * 86_400_000,
+                        until,
+                        Some(&ids),
+                    )
+                })?
+                .unwrap_or_default())
         });
         page.activity_task = Some(cx.spawn(async move |this, cx| {
             let result = read.await.map_err(std::sync::Arc::new);

@@ -4,7 +4,7 @@ use super::{Page, Service, view};
 use crate::{SheprdWindow, config::corners, i18n::fl, orchestrator::Look};
 use gpui::{prelude::*, *};
 use sheprd_control_protocol::protocol::app::TraceFilter;
-use sheprd_traces::{Overlap, OverlapCache, OverlapPoint, Session, Store};
+use sheprd_traces::{Overlap, OverlapCache, OverlapPoint, Session};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -83,7 +83,7 @@ impl SheprdWindow {
         let Some(service) = cx.try_global::<Service>() else {
             return;
         };
-        let path = service.index_path().map(ToOwned::to_owned);
+        let readers = service.read_pool();
         let scope = &page.filter.scope;
         let hosts = self.trace_hosts();
         let ids = (!matches!(scope, TraceFilter::All)).then(|| {
@@ -106,26 +106,28 @@ impl SheprdWindow {
         };
         let mut cache = std::mem::take(&mut page.overlap.cache);
         let read = cx.background_executor().spawn(async move {
-            let store = Store::open_for_read(&path.ok_or(sheprd_traces::Error::NoStateDirectory)?)?;
+            let readers = readers.ok_or(sheprd_traces::Error::NoStateDirectory)?;
             let ids = ids
                 .as_ref()
                 .map(|ids| ids.iter().map(String::as_str).collect::<Vec<_>>());
-            let chart = match displayed {
-                Some(chart) => chart,
-                None => store.cached_overlap(
-                    &mut cache,
-                    chrono::Utc::now().timestamp_millis(),
-                    days,
-                    ids.as_deref(),
-                    agent,
-                )?,
-            };
-            let at = selection.and_then(|s| selected_at(&chart, s));
-            let sessions = match at {
-                Some(at) => store.active_sessions(at, ids.as_deref(), agent)?,
-                None => Vec::new(),
-            };
-            Ok((chart, sessions, cache))
+            readers.with_read_only(|store| {
+                let chart = match displayed {
+                    Some(chart) => chart,
+                    None => store.cached_overlap(
+                        &mut cache,
+                        chrono::Utc::now().timestamp_millis(),
+                        days,
+                        ids.as_deref(),
+                        agent,
+                    )?,
+                };
+                let at = selection.and_then(|s| selected_at(&chart, s));
+                let sessions = match at {
+                    Some(at) => store.active_sessions(at, ids.as_deref(), agent)?,
+                    None => Vec::new(),
+                };
+                Ok((chart, sessions, cache))
+            })
         });
         let task = cx.spawn(async move |this, cx| {
             let result = read.await;
@@ -137,11 +139,11 @@ impl SheprdWindow {
                 p.read = None;
                 if p.version == version {
                     p.selection_dirty = false;
-                    if refresh_chart || result.is_err() {
-                        p.refreshed = Some(Instant::now());
-                    }
                     match result {
-                        Ok((chart, sessions, cache)) => {
+                        Ok(Some((chart, sessions, cache))) => {
+                            if refresh_chart {
+                                p.refreshed = Some(Instant::now());
+                            }
                             if p.selection
                                 .is_some_and(|s| selected_at(&chart, s).is_none())
                             {
@@ -152,7 +154,15 @@ impl SheprdWindow {
                             p.sessions = sessions;
                             p.error = None;
                         }
-                        Err(error) => p.error = Some(error),
+                        Ok(None) => {
+                            // Index is not initialized yet; retry shortly without
+                            // taking a write lock from the UI.
+                            p.refreshed = Instant::now().checked_sub(Duration::from_secs(29));
+                        }
+                        Err(error) => {
+                            p.refreshed = Some(Instant::now());
+                            p.error = Some(error);
+                        }
                     }
                 }
                 cx.notify();
