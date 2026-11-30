@@ -13,6 +13,10 @@ included.
 - [Timeline](timeline.png): the running call is tinted and shows its time.
 - [Narrow window](narrow.png).
 
+Close-ups of the pane alone, cropped from the captures above:
+[before](pane-before.png), [light](pane-light.png), [dark](pane-dark.png),
+[Timeline](pane-timeline.png), and [narrow](pane-narrow.png).
+
 Build the fixture with:
 
 ```sh
