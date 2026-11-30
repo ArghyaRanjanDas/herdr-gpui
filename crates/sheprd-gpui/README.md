@@ -1249,6 +1249,12 @@ order then follows Herdr's `ui.agent_panel_sort` (`priority` or `grouped`)
 unless it was toggled earlier or a plugin sets the agent view, which keeps the
 header shown while that view is active.
 
+Spaces keeps a local Herdr 1 project in the list when its last terminal tab closes. Select the row to reopen its folder or use **Remove from list**. Explicitly closing a workspace through its menu forgets the project. App-kept workspaces continue to use their shared Spaces document.
+
+When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. List additional parent paths under `[sidebar] workspace_groups` to group their direct children. Linked worktrees stay with their checkout. A folded group shows the most urgent status among its members.
+
+Compact rows show local line counts when `[sidebar] change_counts = "local"`.
+
 Turn on **Show Changed panel** in **Settings > Sidebar** to keep the
 **Changed** file list beside the terminals. It follows the focused local Git
 checkout and shows its uncommitted files with added and removed line counts.

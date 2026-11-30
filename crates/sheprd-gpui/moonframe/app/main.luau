@@ -120,6 +120,7 @@ return mod {
 		local sheprd = app.sheprd or {}
 		-- The worktree and agent lists, unless a page or the rail takes
 		-- their place.
+		local details = not state.zen and sheprd.moonframe_tools == true and sheprd.details_visible == true
 		local lists = not sheprd.section and not state.sidebar_region and sheprd.sidebar_visible ~= false
 		return ui.column {
 			grow = true,
@@ -215,6 +216,7 @@ return mod {
 					ui.hsplit {
 						id = "body",
 						divider = false,
+						if details and sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
 						ui.pane {
 							ui.column {
 								grow = true,
@@ -245,7 +247,7 @@ return mod {
 							},
 						},
 						-- Opened by the toggle that ends Sheprd's title bar.
-						ui.pane { size = 300, min = 200, visible = not state.zen and sheprd.moonframe_tools == true and sheprd.details_visible == true, ui.mount "details" },
+						if details and not sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
 					},
 					ui.row { height = state.status_bar, shrink = false, gap = "none", style = { background = theme.surface }, ui.column { grow = true, gap = "none", ui.mount "status" } },
 				},

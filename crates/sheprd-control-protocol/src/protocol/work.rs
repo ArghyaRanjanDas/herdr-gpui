@@ -11,6 +11,7 @@ pub mod remote;
 pub enum WorkOp {
     /// List the app-kept worktrees on the caller's host.
     KeptList {},
+    ProjectGroups {},
     /// Open the new-worktree dialog; the user confirms creation.
     KeptCreate {
         branch: Option<String>,
@@ -26,11 +27,15 @@ pub enum WorkOp {
     /// The note on the caller's checkout.
     Note,
     /// Replace the caller's checkout's note; empty text clears it.
-    SetNote { text: String },
+    SetNote {
+        text: String,
+    },
     /// Whether the caller's workspace is muted.
     MuteStatus,
     /// Mute or unmute the caller's workspace.
-    Mute { muted: bool },
+    Mute {
+        muted: bool,
+    },
     /// Open the checkpoints of the caller's checkout, with `id` chosen to
     /// restore once the user confirms.
     Restore {
@@ -39,9 +44,13 @@ pub enum WorkOp {
     },
     /// Run one of the caller's repository's worktree scripts in a new tab.
     /// An untrusted script still asks the user first.
-    Script { kind: Script },
+    Script {
+        kind: Script,
+    },
     /// Open the teleport dialog for the caller's worktree, reviewing `host`.
-    Teleport { host: String },
+    Teleport {
+        host: String,
+    },
     /// Open the fan-out dialog with this prompt and these agents.
     FanOut(FanOutRequest),
     /// Read-only listing of tabs strictly in the caller's workspace and host.
@@ -80,6 +89,13 @@ pub struct NoteInfo {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectGroupInfo {
+    pub id: String,
+    pub name: String,
+    pub folded: bool,
+}
+
 /// The caller's workspace's mute.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuteInfo {
@@ -96,6 +112,9 @@ pub struct MuteInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    ProjectGroups {
+        groups: Vec<ProjectGroupInfo>,
+    },
     Worktrees {
         worktrees: Vec<WorktreeInfo>,
     },

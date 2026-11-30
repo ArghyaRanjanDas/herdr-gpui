@@ -56,6 +56,7 @@ fn roundtrip_and_reset_drain_after_drop() {
             notes_width: None,
             mod_panel_width: None,
             chat_rail_width: None,
+            details_position: Default::default(),
             review_files_width: None,
             device_order: Vec::new(),
         });
@@ -76,6 +77,7 @@ fn roundtrip_and_reset_drain_after_drop() {
             notes_width: None,
             mod_panel_width: None,
             chat_rail_width: None,
+            details_position: Default::default(),
             review_files_width: None,
             device_order: Vec::new(),
         }
@@ -103,6 +105,7 @@ fn only_a_toggled_sort_is_stored_and_older_files_migrate() {
         notes_width: None,
         mod_panel_width: None,
         chat_rail_width: None,
+        details_position: Default::default(),
         review_files_width: None,
         device_order: Vec::new(),
     };
@@ -180,6 +183,7 @@ fn drop_does_not_wait_for_blocked_worker_and_queued_saves_still_drain() {
             notes_width: None,
             mod_panel_width: None,
             chat_rail_width: None,
+            details_position: Default::default(),
             review_files_width: None,
             device_order: Vec::new(),
         },
@@ -192,6 +196,7 @@ fn drop_does_not_wait_for_blocked_worker_and_queued_saves_still_drain() {
             notes_width: Some(420.),
             mod_panel_width: None,
             chat_rail_width: None,
+            details_position: Default::default(),
             review_files_width: None,
             device_order: Vec::new(),
         },
@@ -253,6 +258,7 @@ fn malformed_and_invalid_widths_fall_back_to_default() {
                     notes_width: None,
                     mod_panel_width: None,
                     chat_rail_width: None,
+                    details_position: Default::default(),
                     review_files_width: None,
                     device_order: Vec::new(),
                 }
@@ -269,6 +275,7 @@ fn malformed_and_invalid_widths_fall_back_to_default() {
         notes_width: None,
         mod_panel_width: None,
         chat_rail_width: None,
+        details_position: Default::default(),
         review_files_width: None,
         device_order: Vec::new(),
     };
@@ -290,6 +297,7 @@ fn invalid_sidebar_splits_preserve_other_preferences() {
         notes_width: None,
         mod_panel_width: None,
         chat_rail_width: None,
+        details_position: Default::default(),
         review_files_width: None,
         device_order: Vec::new(),
     };
@@ -339,6 +347,7 @@ fn sidebar_split_roundtrips_including_boundaries_and_reset() {
             notes_width: None,
             mod_panel_width: None,
             chat_rail_width: None,
+            details_position: Default::default(),
             review_files_width: None,
             device_order: Vec::new(),
         };

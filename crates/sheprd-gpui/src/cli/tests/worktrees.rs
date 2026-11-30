@@ -4,6 +4,7 @@ use super::*;
 fn worktree_dialog_commands_keep_global_targeting_and_reject_extra_arguments() {
     for (verb, expected) in [
         ("list", control::WorktreeCommand::List),
+        ("groups", control::WorktreeCommand::Groups),
         ("open", control::WorktreeCommand::Open),
         ("delete", control::WorktreeCommand::Delete),
     ] {

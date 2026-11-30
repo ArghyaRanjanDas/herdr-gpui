@@ -5,7 +5,6 @@ use crate::{
     SheprdWindow,
     browser::{Location, Store},
     core_terminals::{WORKSPACE, panes::Panes},
-    reorder::Beside,
     sidebar::layout_tests::{SidebarFixture, fixture_window, snapshot},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext, prelude::*};
@@ -42,8 +41,8 @@ fn front(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
 }
 
 fn listed(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Vec<String> {
-    view.read_with(cx, |view, _| {
-        view.sidebar_workspaces()
+    view.read_with(cx, |view, cx| {
+        view.sidebar_workspaces(cx)
             .into_iter()
             .map(|(_, id)| id)
             .collect()
@@ -86,7 +85,7 @@ fn without_herdr_1_the_window_keeps_its_workspaces(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.rename_kept_workspace(&id, "backend", cx);
-            assert!(view.move_kept_workspace(&id, Beside::Before(WORKSPACE), cx));
+            assert!(view.move_kept_workspaces(std::slice::from_ref(&id), Some(WORKSPACE), cx));
         })
     });
     assert_eq!(listed(&view, cx), [id.as_str(), WORKSPACE]);
