@@ -37,8 +37,10 @@ The author must be one GitHub lists as `OWNER`, `MEMBER`, or `COLLABORATOR`
 on the pull request, so a fork's code never reaches our machines, nor does a
 bot's: Dependabot's branches live here too, but bring in new dependencies'
 build scripts. A member whose organization membership is private may be
-listed otherwise, and then runs hosted. Windows, Nix, the
-release workflow, and the iOS workflow stay hosted, as does x86_64 Linux.
+listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
+simulator build run here too, on the macOS 27 VMs with Xcode 27; its
+TestFlight upload stays hosted, since it imports signing keys. Windows, Nix,
+and the release workflow stay hosted, as does x86_64 Linux.
 
 A members' pull request runs its Linux checks on ARM64 rather than x86_64,
 so they land on our VMs too; x86_64 Linux runs on main and in the merge

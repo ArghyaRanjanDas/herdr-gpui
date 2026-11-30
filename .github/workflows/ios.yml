@@ -73,7 +73,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Shares the runner's checkout with CI's build jobs: keep target/.
+          clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-self-hosted.sh
       - name: Require the iOS 27 SDK
         # App Store Connect refuses builds made with an older SDK from April
         # 2027 (ITMS-90725). Fail here instead of uploading one it warns about.
