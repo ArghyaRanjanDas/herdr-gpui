@@ -173,7 +173,7 @@ pub(super) enum RowLift {
 
 /// Where a row sits in its worktree group, which decides whether the gutter
 /// carries a trunk through the row or ends in an elbow.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowTree {
     None,
     Child,

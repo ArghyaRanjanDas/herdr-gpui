@@ -123,6 +123,36 @@ impl ChangeCounts {
     }
 }
 
+/// Which open folders head a foldable group of the projects opened directly
+/// beneath them on disk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceGroups {
+    /// `workspace_groups`: folders that always group their direct children.
+    pub roots: Vec<String>,
+    /// `auto_workspace_groups`: whether other folders group themselves once
+    /// two Git projects, or two `<folder>_` names, are open beneath them.
+    /// On unless turned off; listed roots group either way.
+    pub automatic: bool,
+}
+
+impl Default for WorkspaceGroups {
+    fn default() -> Self {
+        Self {
+            roots: Vec::new(),
+            automatic: true,
+        }
+    }
+}
+
+impl From<Vec<String>> for WorkspaceGroups {
+    fn from(roots: Vec<String>) -> Self {
+        Self {
+            roots,
+            ..Self::default()
+        }
+    }
+}
+
 /// Sidebar styling the config file adds to a layout preset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SidebarStyle {
@@ -140,9 +170,7 @@ pub struct SidebarStyle {
     pub device_footer: DeviceFooter,
     /// A colour per host, keyed by the host's display name, as `0xRRGGBB`.
     pub hosts: BTreeMap<String, u32>,
-    /// Directories whose open workspace heads a fold containing the
-    /// workspaces opened directly beneath them on disk.
-    pub workspace_groups: Vec<String>,
+    pub workspace_groups: WorkspaceGroups,
     pub overrides: SidebarOverrides,
     /// `ports_count`: the number of the user's servers on the bar's Ports
     /// icon, which keeps a light scan of this computer's ports running.
@@ -161,7 +189,7 @@ impl Default for SidebarStyle {
             coordinator_suffix: None,
             device_footer: DeviceFooter::default(),
             hosts: BTreeMap::new(),
-            workspace_groups: Vec::new(),
+            workspace_groups: WorkspaceGroups::default(),
             overrides: SidebarOverrides::default(),
             select: SelectMode::default(),
         }
@@ -195,6 +223,7 @@ pub(super) struct SidebarSettings {
     pub(super) coordinator_suffix: Option<String>,
     pub(super) hosts: BTreeMap<String, String>,
     pub(super) workspace_groups: Vec<String>,
+    pub(super) auto_workspace_groups: Option<bool>,
     pub(super) activity_bar: Option<bool>,
     pub(super) automations: Option<bool>,
     pub(super) ports_count: Option<bool>,
@@ -229,12 +258,15 @@ impl SidebarSettings {
                 .map(str::to_owned),
             device_footer: self.device_footer,
             hosts,
-            workspace_groups: self
-                .workspace_groups
-                .iter()
-                .map(|root| root.trim().trim_end_matches(['/', '\\']).to_owned())
-                .filter(|root| !root.is_empty())
-                .collect(),
+            workspace_groups: WorkspaceGroups {
+                roots: self
+                    .workspace_groups
+                    .iter()
+                    .map(|root| root.trim().trim_end_matches(['/', '\\']).to_owned())
+                    .filter(|root| !root.is_empty())
+                    .collect(),
+                automatic: self.auto_workspace_groups.unwrap_or(true),
+            },
             overrides: self.overrides,
             select: self.select,
         })
@@ -280,6 +312,9 @@ impl<'de> Deserialize<'de> for SidebarSettings {
                         "ports_count" => settings.ports_count = Some(map.next_value()?),
                         "hosts" => settings.hosts = map.next_value()?,
                         "workspace_groups" => settings.workspace_groups = map.next_value()?,
+                        "auto_workspace_groups" => {
+                            settings.auto_workspace_groups = Some(map.next_value()?);
+                        }
                         _ => {
                             map.next_value::<serde::de::IgnoredAny>()?;
                         }

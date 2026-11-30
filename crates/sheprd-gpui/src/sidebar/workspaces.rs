@@ -13,7 +13,7 @@ use super::{
     agents::status_priority,
     row::{Counts, PrBadge, first_text},
 };
-use crate::config::{ChangeCounts, Theme};
+use crate::config::{ChangeCounts, Theme, WorkspaceGroups};
 use sheprd_client::protocol::AgentStatus;
 use sheprd_session::Workspace;
 use std::collections::{HashMap, HashSet};
@@ -71,7 +71,7 @@ fn trim_group_path(path: &str) -> &str {
 /// selectable, foldable head; the children are ordinary workspaces and keep
 /// their own daemon ids. A linked worktree is never a folder child: it stays
 /// under its own repository's row, inside the hub or out of it.
-fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup> {
+fn folder_groups(workspaces: &[Workspace], groups: &WorkspaceGroups) -> Vec<FolderGroup> {
     let mut by_parent: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, workspace) in workspaces.iter().enumerate() {
         if workspace.worktree.as_ref().is_some_and(|tree| tree.linked) {
@@ -84,7 +84,8 @@ fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup>
                 .push(index);
         }
     }
-    let configured: HashSet<_> = roots
+    let configured: HashSet<_> = groups
+        .roots
         .iter()
         .filter_map(|root| expand_group_root(root))
         .collect();
@@ -114,6 +115,8 @@ fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup>
         });
         let rule = if configured.contains(root) {
             FolderRule::All
+        } else if !groups.automatic {
+            continue;
         } else if let Some(prefix) = named {
             FolderRule::Prefix(prefix)
         } else if children
@@ -267,8 +270,23 @@ fn linked_by_parent(workspaces: &[Workspace]) -> HashMap<usize, Vec<usize>> {
 pub(super) fn visible_workspace_entries(
     workspaces: &[Workspace],
     collapsed: &HashSet<String>,
-    workspace_groups: &[String],
+    workspace_groups: &WorkspaceGroups,
 ) -> Vec<(usize, bool, Option<String>)> {
+    visible_workspace_rows(workspaces, collapsed, workspace_groups)
+        .into_iter()
+        .map(|(index, depth, group)| (index, depth > 0, group))
+        .collect()
+}
+
+/// [`visible_workspace_entries`] with each row's depth instead of whether it
+/// is a child: 0 for a top-level row, 1 for a child, and 2 for a linked
+/// worktree of a repository that is itself a folder hub's child, so it sits
+/// under its own checkout rather than beside it.
+pub(super) fn visible_workspace_rows(
+    workspaces: &[Workspace],
+    collapsed: &HashSet<String>,
+    workspace_groups: &WorkspaceGroups,
+) -> Vec<(usize, u8, Option<String>)> {
     let grouped = grouped_keys(workspaces);
     // The repository key a parent workspace folds, when it heads a group.
     let folded_group = |index: usize| {
@@ -315,12 +333,12 @@ pub(super) fn visible_workspace_entries(
     let mut placed = HashSet::new();
     let place_linked = |linked: &HashMap<usize, Vec<usize>>,
                         placed: &mut HashSet<usize>,
-                        parent: usize,
-                        entries: &mut Vec<(usize, bool, Option<String>)>| {
+                        (parent, depth): (usize, u8),
+                        entries: &mut Vec<(usize, u8, Option<String>)>| {
         if let Some(children) = linked.get(&parent) {
             for &child in children {
                 if placed.insert(child) {
-                    entries.push((child, true, None));
+                    entries.push((child, depth, None));
                 }
             }
         }
@@ -334,19 +352,19 @@ pub(super) fn visible_workspace_entries(
         }
         if let Some(&group) = folder_head.get(&index) {
             let folder = &folders[group];
-            entries.push((folder.head, false, Some(folder.key.clone())));
+            entries.push((folder.head, 0, Some(folder.key.clone())));
             if collapsed.contains(&folder.key) {
                 continue;
             }
             // The hub itself may parent a repository group.
             if folded_group(folder.head).is_some() {
-                place_linked(&linked, &mut placed, folder.head, &mut entries);
+                place_linked(&linked, &mut placed, (folder.head, 1), &mut entries);
             }
             for &child in &folder.children {
                 let key = folded_group(child);
-                entries.push((child, true, key.clone()));
+                entries.push((child, 1, key.clone()));
                 if key.is_none_or(|key| !collapsed.contains(&key)) {
-                    place_linked(&linked, &mut placed, child, &mut entries);
+                    place_linked(&linked, &mut placed, (child, 2), &mut entries);
                 }
             }
             continue;
@@ -360,7 +378,7 @@ pub(super) fn visible_workspace_entries(
             continue;
         }
         let group = key.filter(|_| !child).map(str::to_owned);
-        entries.push((index, child, group));
+        entries.push((index, u8::from(child), group));
     }
     entries
 }
@@ -557,7 +575,7 @@ impl FolderStatuses {
     pub(super) fn of(
         workspaces: &[Workspace],
         collapsed: &HashSet<String>,
-        workspace_groups: &[String],
+        workspace_groups: &WorkspaceGroups,
     ) -> Self {
         // Only a folded hub has a status to carry; repository keys are bare
         // paths, so no other collapse asks for this.

@@ -8,7 +8,7 @@ fn a_hubs_context_menu_folds_the_same_children_as_its_chevron(cx: &mut gpui::Tes
             let mut snapshot = sidebar::layout_tests::snapshot(7);
             snapshot.workspaces[3].new_workspace_cwd = "/hub".into();
             snapshot.workspaces[0].new_workspace_cwd = "/hub/project".into();
-            view.config.sidebar_style.workspace_groups = vec!["/hub".into()];
+            view.config.sidebar_style.workspace_groups = vec!["/hub".into()].into();
             view.live.snapshot = Some(snapshot.into());
             view.live.status = crate::state::ConnectionStatus::Connected;
             for collapsed in [true, false] {

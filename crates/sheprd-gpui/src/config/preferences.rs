@@ -118,6 +118,9 @@ pub(crate) enum Preference {
     /// `[sidebar] ports_count`: whether the bar counts the servers this
     /// computer's user runs on the Ports icon.
     SidebarPortsCount(bool),
+    /// `[sidebar] auto_workspace_groups`: whether open folders group the Git
+    /// projects open beneath them without being listed.
+    SidebarAutoWorkspaceGroups(bool),
     /// `[sidebar] device_footer`: when the sidebar draws its device footer.
     SidebarDeviceFooter(DeviceFooter),
     /// `[sidebar] change_counts`: whose line counts a worktree row shows.
@@ -381,6 +384,9 @@ impl Config {
                 }
                 Preference::SidebarPortsCount(value) => {
                     (Some("sidebar"), "ports_count", Some(value.into()))
+                }
+                Preference::SidebarAutoWorkspaceGroups(value) => {
+                    (Some("sidebar"), "auto_workspace_groups", Some(value.into()))
                 }
                 Preference::SidebarDeviceFooter(footer) => (
                     Some("sidebar"),

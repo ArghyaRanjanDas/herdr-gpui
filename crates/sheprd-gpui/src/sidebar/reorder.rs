@@ -15,6 +15,7 @@
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
+    config::WorkspaceGroups,
     reorder::{LIFT_DELAY, LIFT_DISTANCE, SETTLE_TIMEOUT, SLIDE, Slide, slot_for},
 };
 use gpui::{Context, Pixels, Point, Task};
@@ -177,7 +178,7 @@ impl Plan {
     pub(super) fn new(
         workspaces: &[Workspace],
         live_len: usize,
-        roots: &[String],
+        roots: &WorkspaceGroups,
         workspace: &str,
     ) -> Option<Self> {
         let pressed = workspaces[..live_len]
@@ -561,7 +562,7 @@ impl SheprdWindow {
 pub(super) fn landing(
     workspaces: &[Workspace],
     live_len: usize,
-    roots: &[String],
+    roots: &WorkspaceGroups,
     workspace: &str,
     target: &str,
     after: bool,
