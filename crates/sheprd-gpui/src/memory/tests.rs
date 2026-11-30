@@ -580,3 +580,161 @@ fn narrow_compact_nav_caps_height_with_many_long_branches(cx: &mut gpui::TestApp
         "entry list unreachable in short compact window: {short_list:?}"
     );
 }
+
+#[gpui::test]
+fn missing_entry_save_and_overlapping_refresh_preserve_edits(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = PathBuf::from("/repos/herdr-gpui/.git");
+    let db = sheprd_memory::path_in(dir.path(), &repo_dir);
+    let first_id = {
+        let mut store = Memory::open(&db).unwrap();
+        let id = store
+            .add(
+                &New {
+                    name: Some("ephemeral"),
+                    kind: Kind::Fact,
+                    text: "Original text before external delete",
+                    details: None,
+                    pinned: false,
+                    branch: None,
+                },
+                1_700_000_000,
+            )
+            .unwrap()
+            .id();
+        store
+            .add(
+                &New {
+                    name: Some("keeper"),
+                    kind: Kind::Command,
+                    text: "Keeper entry",
+                    details: None,
+                    pinned: false,
+                    branch: None,
+                },
+                1_700_000_010,
+            )
+            .unwrap();
+        id
+    };
+    let loaded = Memory::open(&db).unwrap().list_all().unwrap();
+    let repo = sample_repo("herdr-gpui", db.clone(), loaded);
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.sidebar_style.activity_bar = true;
+        view.show_activity_panel(ActivityPanel::Memory, window, cx);
+        view.ensure_memory_page(cx);
+        view.install_memory_repos(vec![repo.clone()], cx);
+        view
+    });
+    cx.run_until_parked();
+
+    // 1. Delete entry #1 externally while the user edits it in the UI.
+    assert!(Memory::open(&db).unwrap().forget(first_id).unwrap());
+
+    // Direct io::update_entry must return NotFound rather than silently succeeding.
+    let mut direct_draft = Draft::blank(repo_dir.clone(), None);
+    direct_draft.text = "Edited text".to_owned();
+    assert!(matches!(
+        io::update_entry(repo_dir.clone(), &db, first_id, &direct_draft),
+        Err(sheprd_memory::Error::NotFound { id }) if id == first_id
+    ));
+
+    // Saving from the UI shows an error, removes the vanished row from the list,
+    // and keeps the user's edited text open in Create mode so a retry saves it.
+    view.update(cx, |view, cx| {
+        view.select_memory_entry(
+            EntryRef {
+                repo: repo_dir.clone(),
+                id: first_id,
+            },
+            cx,
+        );
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Preserved edit after external delete".to_owned();
+        }
+        view.save_memory_draft(cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let page = view.memory.page.as_ref().unwrap();
+        assert!(page.error.is_some(), "expected NotFound error banner");
+        assert!(page.creating, "expected draft promoted to Create mode");
+        assert_eq!(
+            page.draft.as_ref().unwrap().text,
+            "Preserved edit after external delete"
+        );
+        assert!(
+            view.memory.repos[0]
+                .entries
+                .iter()
+                .all(|e| e.id != first_id),
+            "vanished entry should be removed from list"
+        );
+    });
+
+    // A refresh arriving now must NOT discard the preserved draft; clicking Save
+    // again writes it as a new row in SQLite.
+    let refreshed = sample_repo(
+        "herdr-gpui",
+        db.clone(),
+        Memory::open(&db).unwrap().list_all().unwrap(),
+    );
+    view.update(cx, |view, cx| {
+        view.install_memory_repos(vec![refreshed], cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        assert_eq!(
+            view.memory
+                .page
+                .as_ref()
+                .unwrap()
+                .draft
+                .as_ref()
+                .unwrap()
+                .text,
+            "Preserved edit after external delete"
+        );
+        view.save_memory_draft(cx);
+    });
+    cx.run_until_parked();
+    let stored = Memory::open(&db).unwrap().list_all().unwrap();
+    assert!(
+        stored
+            .iter()
+            .any(|e| e.text == "Preserved edit after external delete"),
+        "retry Save should persist the preserved draft: {stored:?}"
+    );
+
+    // 2. Refresh requested while a write is in flight defers until writes drain
+    //    rather than racing with the write.
+    let keeper_id = stored
+        .iter()
+        .find(|e| e.name.as_deref() == Some("keeper"))
+        .unwrap()
+        .id;
+    view.update(cx, |view, cx| {
+        let epoch_before = view.memory.write_epoch;
+        view.toggle_memory_pin(
+            EntryRef {
+                repo: repo_dir.clone(),
+                id: keeper_id,
+            },
+            cx,
+        );
+        assert_ne!(view.memory.write_epoch, epoch_before);
+        view.refresh_memory_for(Vec::new(), cx);
+        assert!(view.memory.load_task.is_none());
+        assert!(view.memory.pending_refresh);
+    });
+    cx.run_until_parked();
+    let after_pin = Memory::open(&db).unwrap().list_all().unwrap();
+    assert!(
+        after_pin.iter().find(|e| e.id == keeper_id).unwrap().pinned,
+        "overlapping refresh must not prevent pin commit"
+    );
+}

@@ -62,7 +62,7 @@ impl Checkout {
         let output = sheprd_client::new_command("git")
             .arg("--git-dir")
             .arg(&self.common_dir)
-            .args(["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+            .args(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()

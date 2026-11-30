@@ -68,6 +68,20 @@ fn every_worktree_finds_the_same_repository_and_its_own_branch() {
     assert_ne!(first.git_dir, second.git_dir);
     assert_eq!(first.branch().as_deref(), Some("main"));
     assert_eq!(second.branch().as_deref(), Some("feat/x"));
+    // A tag sharing a branch's name must not turn the branch into `heads/<name>`.
+    git(&main, &["branch", "release"]);
+    git(&main, &["tag", "release"]);
+    let branches = first.local_branches().unwrap();
+    assert!(branches.iter().any(|b| b == "main"));
+    assert!(branches.iter().any(|b| b == "feat/x"));
+    assert!(
+        branches.iter().any(|b| b == "release"),
+        "expected plain `release` branch even when tag `release` exists: {branches:?}"
+    );
+    assert!(
+        !branches.iter().any(|b| b == "heads/release"),
+        "ambiguous short ref leaked into local_branches: {branches:?}"
+    );
     assert!(matches!(
         Checkout::find(root.path()),
         Err(Error::NotInCheckout)

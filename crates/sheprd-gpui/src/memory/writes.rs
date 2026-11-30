@@ -123,6 +123,7 @@ impl super::State {
     /// accepted writes before exiting.
     pub(super) fn take_all_pending_writes(&mut self) -> (Option<Task<()>>, Vec<WriteOp>) {
         self.undo_task = None;
+        self.pending_refresh = false;
         let active = self.write_task.take();
         let mut remaining: Vec<WriteOp> = self.pending_writes.drain(..).collect();
         if let Some(pending) = self.pending_delete.take() {
@@ -336,6 +337,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn enqueue_memory_write(&mut self, op: WriteOp, cx: &mut Context<Self>) {
+        self.memory.write_epoch = self.memory.write_epoch.wrapping_add(1);
         if matches!(op, WriteOp::Save { .. }) {
             self.memory.in_flight_saves += 1;
             if let Some(page) = &mut self.memory.page {
@@ -351,32 +353,44 @@ impl SheprdWindow {
 
     fn drain_memory_writes(&mut self, cx: &mut Context<Self>) {
         let Some(op) = self.memory.pending_writes.pop_front() else {
+            if self.memory.pending_refresh && self.memory.load_task.is_none() {
+                self.memory.pending_refresh = false;
+                let candidates = self.memory.last_candidates.clone();
+                self.refresh_memory_for(candidates, cx);
+            }
             return;
         };
         enum Completion {
             Save {
+                common_dir: PathBuf,
                 expected_creating: bool,
                 expected_create_epoch: u64,
                 expected_selected: Option<EntryRef>,
                 saved_draft: Draft,
             },
-            Pin,
+            Pin {
+                common_dir: PathBuf,
+            },
             Forget,
         }
         let completion = match &op {
             WriteOp::Save {
+                common_dir,
                 expected_creating,
                 expected_create_epoch,
                 expected_selected,
                 draft,
                 ..
             } => Completion::Save {
+                common_dir: common_dir.clone(),
                 expected_creating: *expected_creating,
                 expected_create_epoch: *expected_create_epoch,
                 expected_selected: expected_selected.clone(),
                 saved_draft: draft.clone(),
             },
-            WriteOp::Pin { .. } => Completion::Pin,
+            WriteOp::Pin { common_dir, .. } => Completion::Pin {
+                common_dir: common_dir.clone(),
+            },
             WriteOp::Forget { .. } => Completion::Forget,
         };
         let work = cx
@@ -387,6 +401,7 @@ impl SheprdWindow {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.memory.write_task = None;
+                this.memory.write_epoch = this.memory.write_epoch.wrapping_add(1);
                 let is_save = matches!(completion, Completion::Save { .. });
                 if is_save {
                     this.memory.in_flight_saves = this.memory.in_flight_saves.saturating_sub(1);
@@ -401,6 +416,7 @@ impl SheprdWindow {
                             expected_create_epoch,
                             expected_selected,
                             saved_draft,
+                            ..
                         },
                         Ok(snapshot),
                     ) => {
@@ -413,7 +429,7 @@ impl SheprdWindow {
                             cx,
                         );
                     }
-                    (Completion::Pin | Completion::Forget, Ok(snapshot)) => {
+                    (Completion::Pin { .. } | Completion::Forget, Ok(snapshot)) => {
                         this.update_repo_snapshot(&snapshot);
                         this.reconcile_memory_selection(cx);
                     }
@@ -423,7 +439,55 @@ impl SheprdWindow {
                                 Some(fl!("memory-error-delete", error = error.to_string()));
                         }
                     }
-                    (Completion::Save { .. } | Completion::Pin, Err(error)) => {
+                    (
+                        Completion::Save {
+                            common_dir,
+                            expected_creating,
+                            expected_selected,
+                            ..
+                        },
+                        Err(error),
+                    ) => {
+                        let missing_id = match error {
+                            sheprd_memory::Error::NotFound { id } => Some(id),
+                            _ => None,
+                        };
+                        if let Some(id) = missing_id {
+                            this.remove_missing_entry(&common_dir, id);
+                        }
+                        if let Some(page) = &mut this.memory.page {
+                            page.error = Some(fl!("memory-error-save", error = error.to_string()));
+                            // Entry was deleted externally before Save ran: keep the
+                            // user's text in Create mode so refreshes do not discard it
+                            // and retrying Save recreates it cleanly.
+                            if missing_id.is_some()
+                                && !expected_creating
+                                && !page.creating
+                                && page.selected == expected_selected
+                                && page.draft.is_some()
+                            {
+                                page.creating = true;
+                                page.create_epoch = page.create_epoch.wrapping_add(1);
+                                page.selected = None;
+                                page.draft_base = None;
+                            }
+                        }
+                        if missing_id.is_some() && !this.memory.last_candidates.is_empty() {
+                            this.memory.pending_refresh = true;
+                        }
+                    }
+                    (Completion::Pin { common_dir }, Err(error)) => {
+                        let missing_id = match error {
+                            sheprd_memory::Error::NotFound { id } => Some(id),
+                            _ => None,
+                        };
+                        if let Some(id) = missing_id {
+                            this.remove_missing_entry(&common_dir, id);
+                            this.reconcile_memory_selection(cx);
+                            if !this.memory.last_candidates.is_empty() {
+                                this.memory.pending_refresh = true;
+                            }
+                        }
                         if let Some(page) = &mut this.memory.page {
                             page.error = Some(fl!("memory-error-save", error = error.to_string()));
                         }
@@ -524,6 +588,19 @@ impl SheprdWindow {
             repo.total = snapshot.total;
             repo.pinned = snapshot.pinned;
             repo.error = None;
+        }
+    }
+
+    fn remove_missing_entry(&mut self, common_dir: &std::path::Path, id: i64) {
+        if let Some(repo) = self
+            .memory
+            .repos
+            .iter_mut()
+            .find(|repo| repo.common_dir == common_dir)
+        {
+            repo.entries.retain(|entry| entry.id != id);
+            repo.total = repo.entries.len();
+            repo.pinned = repo.entries.iter().filter(|entry| entry.pinned).count();
         }
     }
 }

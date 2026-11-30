@@ -129,7 +129,9 @@ pub(crate) fn update_entry(
     draft: &Draft,
 ) -> Result<RepoSnapshot, sheprd_memory::Error> {
     let mut memory = Memory::open(db_path)?;
-    let _ = memory.update(id, &draft.as_new(), now_unix())?;
+    if !memory.update(id, &draft.as_new(), now_unix())? {
+        return Err(sheprd_memory::Error::NotFound { id });
+    }
     let entries = memory.list_all()?;
     let (total, pinned) = memory.counts()?;
     Ok(RepoSnapshot {
@@ -148,7 +150,9 @@ pub(crate) fn set_pin(
     pinned: bool,
 ) -> Result<RepoSnapshot, sheprd_memory::Error> {
     let mut memory = Memory::open(db_path)?;
-    let _ = memory.pin(id, pinned)?;
+    if !memory.pin(id, pinned)? {
+        return Err(sheprd_memory::Error::NotFound { id });
+    }
     let entries = memory.list_all()?;
     let (total, pinned_count) = memory.counts()?;
     Ok(RepoSnapshot {

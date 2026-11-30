@@ -94,6 +94,8 @@ pub(crate) struct State {
     pending_writes: VecDeque<WriteOp>,
     write_task: Option<Task<()>>,
     in_flight_saves: usize,
+    write_epoch: u64,
+    pending_refresh: bool,
     last_refresh: Option<Instant>,
     last_candidates: Vec<io::Candidate>,
     shown: bool,
@@ -319,9 +321,28 @@ impl SheprdWindow {
     }
 
     /// Reloads discovered repositories and their memory stores off the UI thread.
+    ///
+    /// Reads never overwrite the result of an overlapping write: if writes are
+    /// queued/in flight when refresh is requested (or run while the read is in
+    /// flight), the stale read is discarded and a fresh reload runs once the
+    /// write queue drains.
     pub(crate) fn refresh_memory(&mut self, cx: &mut Context<Self>) {
         let candidates = self.memory_candidates();
+        self.refresh_memory_for(candidates, cx);
+    }
+
+    pub(super) fn refresh_memory_for(
+        &mut self,
+        candidates: Vec<io::Candidate>,
+        cx: &mut Context<Self>,
+    ) {
         self.memory.last_candidates = candidates.clone();
+        if self.memory.write_task.is_some() || !self.memory.pending_writes.is_empty() {
+            self.memory.pending_refresh = true;
+            return;
+        }
+        let start_epoch = self.memory.write_epoch;
+        self.memory.pending_refresh = false;
         self.memory.last_refresh = Some(Instant::now());
         self.memory.loading = true;
         let work = cx
@@ -332,6 +353,19 @@ impl SheprdWindow {
             let _ = this.update(cx, |this, cx| {
                 this.memory.loading = false;
                 this.memory.load_task = None;
+                let overlapped_write = this.memory.write_epoch != start_epoch
+                    || this.memory.write_task.is_some()
+                    || !this.memory.pending_writes.is_empty();
+                if overlapped_write {
+                    if this.memory.write_task.is_none() && this.memory.pending_writes.is_empty() {
+                        let candidates = this.memory.last_candidates.clone();
+                        this.refresh_memory_for(candidates, cx);
+                    } else {
+                        this.memory.pending_refresh = true;
+                    }
+                    cx.notify();
+                    return;
+                }
                 this.install_memory_repos(repos, cx);
             });
         }));
@@ -349,6 +383,7 @@ impl SheprdWindow {
         self.memory.shown = true;
         self.memory.loading = false;
         self.memory.load_task = None;
+        self.memory.pending_refresh = false;
         self.memory.last_candidates = self.memory_candidates();
         self.memory.last_refresh = Some(Instant::now());
         self.ensure_memory_page(cx);
@@ -395,9 +430,15 @@ impl SheprdWindow {
         if page.creating {
             return;
         }
-        let still_exists = page.selected.as_ref().is_some_and(|sel| {
-            !hidden.contains(&(sel.repo.clone(), sel.id)) && self.memory.find_entry(sel).is_some()
-        });
+        let hidden_selected = page
+            .selected
+            .as_ref()
+            .is_some_and(|sel| hidden.contains(&(sel.repo.clone(), sel.id)));
+        let still_exists = !hidden_selected
+            && page
+                .selected
+                .as_ref()
+                .is_some_and(|sel| self.memory.find_entry(sel).is_some());
         if still_exists {
             if let Some(sel) = page.selected.clone()
                 && let Some((repo, entry)) = self.memory.find_entry(&sel)
@@ -415,6 +456,17 @@ impl SheprdWindow {
                         self.set_memory_draft(Some(fresh.clone()), Some(fresh), cx);
                     }
                 }
+            }
+            return;
+        }
+        // If an entry vanished externally while the user had unsaved edits open,
+        // keep their text available as a new draft instead of overwriting it.
+        if !hidden_selected && page.is_locally_dirty() && page.draft.is_some() {
+            if let Some(page) = &mut self.memory.page {
+                page.creating = true;
+                page.create_epoch = page.create_epoch.wrapping_add(1);
+                page.selected = None;
+                page.draft_base = None;
             }
             return;
         }
