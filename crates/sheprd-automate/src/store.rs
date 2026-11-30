@@ -146,13 +146,28 @@ impl Store {
             .map_err(crate::Error::io(path))?;
         let connection = Connection::open(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
-        connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
-        connection.execute_batch(SCHEMA)?;
-        let version = connection
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        let existing = connection
             .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |row| {
                 row.get::<_, String>(0)
             })
-            .optional()?;
+            .optional();
+        if let Ok(Some(version)) = &existing
+            && version.parse::<i64>() == Ok(SCHEMA_VERSION)
+        {
+            return Ok(Self { connection });
+        }
+        connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        connection.execute_batch(SCHEMA)?;
+        let version = match existing {
+            Ok(Some(version)) => Some(version),
+            _ => connection
+                .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .optional()?,
+        };
         match version.map(|version| version.parse::<i64>()) {
             None => {
                 connection.execute(

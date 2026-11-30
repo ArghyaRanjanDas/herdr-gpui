@@ -8,6 +8,7 @@ use crate::{
 use sheprd_client::herdr::AgentKind;
 use std::{fs, io::Write, path::Path};
 
+mod concurrency;
 mod fixtures;
 mod overlap;
 mod pi;

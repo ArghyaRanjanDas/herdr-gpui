@@ -38,6 +38,10 @@ pub(super) fn grouped_keys(workspaces: &[Workspace]) -> HashSet<&str> {
 /// sits: all its parents first, in daemon order, then its linked worktrees.
 pub(crate) fn workspace_entries(workspaces: &[Workspace]) -> Vec<(usize, bool)> {
     let grouped = grouped_keys(workspaces);
+    workspace_entries_with(workspaces, &grouped)
+}
+
+fn workspace_entries_with(workspaces: &[Workspace], grouped: &HashSet<&str>) -> Vec<(usize, bool)> {
     let mut members = HashMap::<&str, (Vec<usize>, Vec<usize>)>::new();
     for (index, workspace) in workspaces.iter().enumerate() {
         if let Some(tree) = workspace
@@ -79,7 +83,7 @@ pub(super) fn visible_workspace_entries(
     collapsed: &HashSet<String>,
 ) -> Vec<(usize, bool, Option<String>)> {
     let grouped = grouped_keys(workspaces);
-    workspace_entries(workspaces)
+    workspace_entries_with(workspaces, &grouped)
         .into_iter()
         .filter_map(|(index, child)| {
             let key = workspaces[index]

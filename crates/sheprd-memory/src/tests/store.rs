@@ -256,3 +256,82 @@ fn kinds_parse_from_their_names() {
     }
     assert!(matches!("note".parse::<Kind>(), Err(Error::Kind(name)) if name == "note"));
 }
+
+#[test]
+fn wal_mode_supports_concurrent_writer_and_multiple_readers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct SetOnDrop<'a>(&'a AtomicBool);
+    impl Drop for SetOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("memory/memory.sqlite3");
+    let mut mem = Memory::open(&path).unwrap();
+    let mode: String = mem
+        .connection()
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode.to_ascii_lowercase(), "wal");
+    mem.add(
+        &New {
+            branch: None,
+            name: Some("seed"),
+            kind: Kind::Fact,
+            text: "sqlite wal concurrency seed entry",
+            details: None,
+            pinned: false,
+        },
+        100,
+    )
+    .unwrap();
+    drop(mem);
+
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let writer_path = path.clone();
+        let done_ref = &done;
+        scope.spawn(move || {
+            let _finish = SetOnDrop(done_ref);
+            let mut writer = Memory::open(&writer_path).unwrap();
+            for i in 0..40 {
+                let text = format!("sqlite wal concurrent fact number {i}");
+                writer
+                    .add(
+                        &New {
+                            branch: None,
+                            name: None,
+                            kind: Kind::Fact,
+                            text: &text,
+                            details: None,
+                            pinned: false,
+                        },
+                        200 + i,
+                    )
+                    .unwrap();
+            }
+        });
+        for _ in 0..4 {
+            let reader_path = path.clone();
+            let done_ref = &done;
+            scope.spawn(move || {
+                let mut reads = 0usize;
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while !done_ref.load(Ordering::Acquire) || reads < 15 {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "concurrent memory reader timed out after {reads} reads"
+                    );
+                    let mut reader = Memory::open(&reader_path).unwrap();
+                    let hits = reader.search(Scope::All, "sqlite wal", 20, None).unwrap();
+                    assert!(!hits.is_empty());
+                    let listed = reader.list(Scope::All, 20).unwrap();
+                    assert!(!listed.is_empty());
+                    reads += 1;
+                }
+            });
+        }
+    });
+}
