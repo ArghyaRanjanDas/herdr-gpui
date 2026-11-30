@@ -277,9 +277,16 @@ impl Picker {
 
     /// Offer only the chats `allowed` names, as `[chat] agents` says.
     pub(crate) fn allowing(mut self, allowed: ChatAgents) -> Self {
+        self.allow(allowed);
+        self
+    }
+
+    /// Follow a changed `[chat] agents` while the dialog is open. A chosen
+    /// chat the list leaves out lands in the terminal at once, even before
+    /// the host has answered which agents it has.
+    pub(crate) fn allow(&mut self, allowed: ChatAgents) {
         self.allowed = allowed;
         self.reconcile_chosen();
-        self
     }
 
     fn available_chats(&self) -> Option<Vec<Agent>> {
@@ -310,9 +317,10 @@ impl Picker {
                                 .is_none_or(|installed| installed.contains(kind))
                         })
                         .map_or(Landing::Terminal, Landing::Agent);
-                } else if self
-                    .available_chats()
-                    .is_some_and(|agents| !agents.contains(&agent))
+                } else if !self.allowed.allows(agent)
+                    || self
+                        .available_chats()
+                        .is_some_and(|agents| !agents.contains(&agent))
                 {
                     self.chosen = Landing::Terminal;
                 }
@@ -567,11 +575,14 @@ impl SheprdWindow {
     }
 
     /// Brings the open dialog's chat row up to date with whether a chat can
-    /// start and which chat agents `herdr-acp agents` found on the host.
+    /// start, the agents `[chat] agents` offers, and which chat agents
+    /// `herdr-acp agents` found on the host.
     pub(crate) fn refresh_landing_chats(&mut self) {
         let chats = self.may_start_chat();
         let agents = self.probed_chat_agents();
+        let allowed = self.config.chat.agents.clone();
         if let Some(picker) = &mut self.menu.landing {
+            picker.allow(allowed);
             picker.allow_chats(chats);
             if let Some(agents) = agents {
                 picker.offer_chats(agents);
