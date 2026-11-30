@@ -79,4 +79,5 @@ workspace-dialog-removing = Removing the checkout…
 workspace-dialog-removing-elapsed = { $seconds }s
 workspace-dialog-removing-note = Other workspace actions wait until Git finishes. Dismissing does not cancel it.
 workspace-dialog-backend = Backend
+workspace-dialog-backend-t3 = T3 Code
 workspace-dialog-t3-pair = T3 Code opens a thread in this checkout. Pair on the selected host with sheprd-t3 pair --token-file ~/.sheprd-t3-token.

@@ -50,6 +50,12 @@ impl SheprdWindow {
             .role(Role::RadioGroup)
             .aria_label(fl!("workspace-dialog-backend"));
         for choice in [Backend::HERDR, Backend::CORE, Backend::TMUX, Backend::T3] {
+            let label = match choice {
+                Backend::HERDR => fl!("settings-tabs-backend-herdr"),
+                Backend::CORE => fl!("settings-tabs-backend-core"),
+                Backend::TMUX => fl!("settings-tabs-backend-tmux"),
+                Backend::T3 => fl!("workspace-dialog-backend-t3"),
+            };
             let on = selected == choice;
             let enabled = !busy
                 && (choice != Backend::TMUX || cfg!(feature = "tmux"))
@@ -60,7 +66,7 @@ impl SheprdWindow {
                         .id(choice.label())
                         .debug_selector(move || format!("worktree-backend-{}", choice.label()))
                         .role(Role::RadioButton)
-                        .aria_label(choice.label())
+                        .aria_label(label.clone())
                         .aria_toggled(if on { Toggled::True } else { Toggled::False }),
                     !enabled,
                 )
@@ -83,7 +89,7 @@ impl SheprdWindow {
                             }
                         }))
                 })
-                .child(choice.label()),
+                .child(label),
             );
         }
         row
