@@ -132,7 +132,7 @@ impl SheprdWindow {
             self.locate_chat_program(cx);
             self.probe_chat_agents(cx);
         }
-        self.poll_chat_restore(enabled, route.as_ref());
+        self.poll_chat_restore(enabled, route.as_ref(), cx);
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);

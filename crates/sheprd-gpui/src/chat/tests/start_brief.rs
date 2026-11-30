@@ -13,7 +13,6 @@ use crate::{
 };
 use serde_json::json;
 use sheprd_chat_protocol::Agent;
-use sheprd_client::protocol::{ClientMessage as DaemonMessage, ClientPaneInputEvent};
 
 fn brief() -> Brief {
     Brief {
@@ -33,9 +32,13 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
     };
     let mut peer = MockPeer::advertising(&["tab.create"]);
     let (view, cx) = cx.add_window_view(fixture_window);
-    cx.update(|_, cx| {
+    let requests = cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             super::start::local_window(view, &peer, cx);
+            let requests = start_background::mock_api_server(
+                view,
+                r#"{"id":"sheprd","result":{"type":"ok"}}"#,
+            );
             view.chats.brief = Some(Brief {
                 parent: Some(parent.clone()),
                 ..brief()
@@ -43,6 +46,7 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
             view.start_chat_with_focus(Agent::Codex, None, None, false)
                 .unwrap();
             view.chats.brief = None;
+            requests
         })
     });
     let tab = peer.request();
@@ -64,20 +68,15 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
             assert!(view.flash.is_none(), "{:?}", view.flash);
         })
     });
-    let typed = std::iter::repeat_with(|| peer.receive())
-        .take(8)
-        .find(|message| matches!(message, DaemonMessage::ClientShellPaneInput { .. }));
+    cx.run_until_parked();
     let line = command_line(Agent::Codex, AgentChoice::Fixed, Some(&brief()));
-    assert_eq!(
-        typed.unwrap(),
-        DaemonMessage::ClientShellPaneInput {
-            pane_id: "w1:p9".into(),
-            events: vec![
-                ClientPaneInputEvent::TextCommit(line.clone()),
-                crate::menu::enter_key(),
-            ],
-        }
-    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["method"], "pane.send_input");
+    assert_eq!(requests[0]["params"]["pane_id"], "w1:p9");
+    assert_eq!(requests[0]["params"]["text"], line);
+    assert_eq!(requests[0]["params"]["keys"], json!(["Enter"]));
+    start_background::assert_no_shell_pane_input(&mut peer);
     // The line names the variable, never the file.
     assert!(!line.contains("sheprd-brief-1"), "{line}");
     if cfg!(unix) {

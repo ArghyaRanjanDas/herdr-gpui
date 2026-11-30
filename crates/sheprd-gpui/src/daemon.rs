@@ -179,6 +179,32 @@ pub(crate) enum UntrustedEndpoint {
     DirectoryPermissions,
 }
 
+/// The process ID of the peer at the other end of a local Unix socket, used to
+/// ensure a sibling API socket connection reaches the same Herdr daemon process
+/// rather than a replacement started after a restart.
+#[cfg(target_os = "macos")]
+pub(crate) fn peer_pid(stream: &Stream) -> Option<u32> {
+    use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
+    getsockopt(stream, LocalPeerPid)
+        .ok()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn peer_pid(stream: &Stream) -> Option<u32> {
+    use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+    getsockopt(stream, PeerCredentials)
+        .ok()
+        .and_then(|credentials| u32::try_from(credentials.pid()).ok())
+        .filter(|pid| *pid > 0)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn peer_pid(_stream: &Stream) -> Option<u32> {
+    None
+}
+
 /// The user ID of the process at the other end of the socket.
 #[cfg(target_os = "macos")]
 fn peer_uid(stream: &Stream) -> nix::Result<nix::unistd::Uid> {
