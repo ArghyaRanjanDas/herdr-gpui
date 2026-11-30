@@ -21,13 +21,28 @@ object BiometricGuard {
         return status == BiometricManager.BIOMETRIC_SUCCESS
     }
 
+    /** Human-readable explanation when device authentication is unavailable. */
+    fun availabilityMessage(activity: FragmentActivity): String? =
+        when (BiometricManager.from(activity).canAuthenticate(ALLOWED)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> null
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                "Set up a screen lock (PIN, pattern, password, or biometrics) in Android Settings to unlock."
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
+                "Biometric or device credential hardware is currently unavailable. Check Android Security settings and try again."
+            BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED ->
+                "A system security update is required before authentication can proceed."
+            else ->
+                "Device authentication is currently unavailable. Check your Android lock screen settings and try again."
+        }
+
     suspend fun confirm(
         activity: FragmentActivity,
         title: String,
         subtitle: String,
     ): Boolean = suspendCancellableCoroutine { cont ->
         if (!isAvailable(activity)) {
-            cont.resume(true)
+            cont.resume(false)
             return@suspendCancellableCoroutine
         }
         val executor = ContextCompat.getMainExecutor(activity)

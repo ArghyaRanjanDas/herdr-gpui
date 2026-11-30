@@ -9,6 +9,7 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -167,10 +168,13 @@ data class ChatLink(
     val pane: String,
 ) {
     fun toUriString(): String = buildString {
-        append("herdr-remote://chat?pane=").append(pane)
-        if (!fingerprintPrefix.isNullOrEmpty()) append("&id=").append(fingerprintPrefix)
-        if (!computer.isNullOrEmpty()) append("&computer=").append(computer)
+        append("herdr-remote://chat?pane=").append(encodeQuery(pane))
+        if (!fingerprintPrefix.isNullOrEmpty()) append("&id=").append(encodeQuery(fingerprintPrefix))
+        if (!computer.isNullOrEmpty()) append("&computer=").append(encodeQuery(computer))
     }
+
+    private fun encodeQuery(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     companion object {
         fun parse(raw: String): ChatLink? {

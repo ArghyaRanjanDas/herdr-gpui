@@ -102,6 +102,9 @@ impl FcmConfig {
         {
             return Err(Error::Config { path: config_path });
         }
+        if raw.signature_digests.is_empty() {
+            return Err(Error::Config { path: config_path });
+        }
         let mut signature_digests = Vec::with_capacity(raw.signature_digests.len());
         for hex in &raw.signature_digests {
             signature_digests.push(parse_sha256_hex(hex).ok_or_else(|| Error::Config {

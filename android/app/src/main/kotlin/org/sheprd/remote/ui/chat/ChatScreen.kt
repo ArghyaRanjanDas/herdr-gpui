@@ -282,6 +282,7 @@ fun ChatScreen(
                                         activity = activity,
                                         onOpenChat = {},
                                         onAnswer = { opt -> fleet.sendChatCommand(key, ChatCommand.Answer(perm.id, opt.id)) },
+                                        onAnswerQuestion = { answers -> fleet.sendChatCommand(key, ChatCommand.AnswerQuestion(perm.id, answers)) },
                                     )
                                 }
                             }

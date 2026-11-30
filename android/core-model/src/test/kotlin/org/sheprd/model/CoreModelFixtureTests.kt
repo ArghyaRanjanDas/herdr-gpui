@@ -137,4 +137,87 @@ class CoreModelFixtureTests {
         assertNotNull(DemoData.transcript("c2"))
         assertNotNull(DemoData.screen("p3"))
     }
+
+    @Test
+    fun decodesCreationFixturesAndEncodesDaemonFields() {
+        val newOpts = SheprdJson.decodeFromString<NewOptions>(v2Fixture("new.json").readText())
+        assertTrue(newOpts.agents.any { it.id == "claude" })
+        assertEquals(listOf("/Users/me/code/herdr-gpui"), newOpts.recent)
+        assertEquals(listOf("/Users/me/code"), newOpts.rootPaths)
+        assertEquals(listOf("/Users/me/code/herdr-gpui", "/Users/me/code/moltis"), newOpts.folders)
+
+        val sources = SheprdJson.decodeFromString<NewSources>(v2Fixture("new_sources.json").readText())
+        assertEquals(listOf("fix-menus", "release/2"), sources.branches)
+        assertEquals(2, sources.checkouts.size)
+        assertEquals("acme", sources.repository?.owner)
+
+        val created = SheprdJson.decodeFromString<Created>(v2Fixture("created.json").readText())
+        assertNotNull(created.workspace)
+
+        val projectJson = SheprdJson.encodeToString(NewProjectRequest.serializer(), NewProjectRequest(root = "/Users/me/code", name = "demo"))
+        assertTrue(projectJson.contains("\"root\":\"/Users/me/code\""))
+        assertTrue(!projectJson.contains("\"parent\""))
+
+        val wsJson = SheprdJson.encodeToString(
+            NewWorkspaceRequest.serializer(),
+            NewWorkspaceRequest(cwd = "/Users/me/code/app", branch = "worktree/calm-river-1a2b", agent = "claude", prompt = "Hi"),
+        )
+        assertTrue(wsJson.contains("\"cwd\":\"/Users/me/code/app\""))
+        assertTrue(wsJson.contains("\"branch\":\"worktree/calm-river-1a2b\""))
+        assertTrue(!wsJson.contains("\"folder\""))
+    }
+
+    @Test
+    fun decodesDaemonChangesDiffLinesAndCheckStates() {
+        val changesJson = """
+            {"total":2,"base":"main","files":[
+              {"path":"src/main.rs","status":"modified","added":12,"removed":3,"shown":"text"},
+              {"path":"assets/logo.png","status":"added","shown":"binary"}
+            ]}
+        """.trimIndent()
+        val changes = SheprdJson.decodeFromString<ChangeList>(changesJson)
+        assertEquals(2, changes.total)
+        assertEquals(12, changes.files[0].added)
+        assertEquals(3, changes.files[0].removed)
+        assertEquals(DiffShown.TEXT, changes.files[0].shown)
+        assertEquals(DiffShown.BINARY, changes.files[1].shown)
+
+        val diffJson = """
+            {"path":"src/main.rs","shown":"text","truncated":false,"lines":[
+              {"kind":"hunk","text":"@@ -1,2 +1,3 @@"},
+              {"kind":"context","old":1,"new":1,"text":"fn main() {"},
+              {"kind":"removed","old":2,"text":"    old();"},
+              {"kind":"added","new":2,"text":"    new();"}
+            ]}
+        """.trimIndent()
+        val diff = SheprdJson.decodeFromString<FileDiff>(diffJson)
+        assertEquals(4, diff.lines.size)
+        assertEquals(DiffLine.Kind.ADDED, diff.lines[3].kind)
+        assertEquals("+", diff.lines[3].mark)
+        assertEquals(2, diff.lines[3].new)
+
+        val checksJson = """
+            {"number":42,"checks":[
+              {"name":"CI / Linux","state":"passed","url":"https://github.com/a/b/runs/1"},
+              {"name":"CI / Windows","state":"failed","job":999,"url":"https://github.com/a/b/runs/2"},
+              {"name":"CI / macOS","state":"pending"}
+            ]}
+        """.trimIndent()
+        val checks = SheprdJson.decodeFromString<PullRequestChecks>(checksJson)
+        assertEquals(42L, checks.number)
+        assertTrue(checks.checks[0].passed)
+        assertTrue(checks.checks[1].failed)
+        assertEquals(1, checks.failing.size)
+        assertTrue(checks.checks[2].running)
+    }
+
+    @Test
+    fun chatLinkEncodesAndDecodesSpacesInComputerName() {
+        val link = ChatLink(fingerprintPrefix = "9e92a0df1ce0967e", computer = "MacBook Air (M4)", pane = "w1:p2")
+        val uri = link.toUriString()
+        assertTrue(!uri.contains(" "))
+        val parsed = ChatLink.parse(uri)
+        assertNotNull(parsed)
+        assertEquals(link, parsed)
+    }
 }

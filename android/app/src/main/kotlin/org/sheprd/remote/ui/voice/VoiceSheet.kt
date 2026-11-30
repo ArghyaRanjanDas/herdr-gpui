@@ -235,7 +235,12 @@ fun VoiceCommandSheet(
                                                 val folder = plan.draft.repo ?: catalog.repositories.firstOrNull { it.device == dev }?.cwd ?: return@launch
                                                 fleet.createWorkspace(
                                                     dev,
-                                                    NewWorkspaceRequest(folder = folder, agent = plan.draft.agent, prompt = plan.draft.task),
+                                                    NewWorkspaceRequest(
+                                                        cwd = folder,
+                                                        branch = NewWorkspaceRequest.proposedBranch(),
+                                                        agent = plan.draft.agent ?: "claude",
+                                                        prompt = plan.draft.task.orEmpty(),
+                                                    ),
                                                 ).onSuccess { pane -> if (pane != null) onOpenChat(pane, plan.draft.agent ?: "Chat") }
                                                 onDismiss()
                                             }

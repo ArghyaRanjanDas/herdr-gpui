@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +19,6 @@ import org.sheprd.model.PushApiPayloads
 import org.sheprd.model.PushRelayCredential
 import org.sheprd.model.PushRelayEnvironment
 import org.sheprd.model.PushRelayKind
-import org.sheprd.model.PushRelayOutcome
 import org.sheprd.model.PushRelayPlatform
 import org.sheprd.model.SeenAlerts
 import org.sheprd.model.SelfTestPush
@@ -56,9 +56,10 @@ data class PushUiState(
 /**
  * Coordinates Android sealed push notifications end-to-end:
  * - Persists the FCM registration token & attested [PushRelayCredential]
- * - Mints fresh sealed handles locally per computer (with per-computer [NotifyKeyStore] keys)
+ * - Reuses each computer's current handle while the FCM token and credential are unchanged
+ * - Retains replaced handles in a bounded pending-revocation queue and revokes them with bounded retries
  * - Registers handles with paired computers via `POST /api/apns`
- * - Revokes handles at `POST /v1/revoke` and clears computers via `pushRelayOff` on opt-out/unpair
+ * - Clears computers via `pushRelayOff` and revokes every retained handle on opt-out/unpair
  * - Drives computer test pushes (`POST /api/apns/test`) and phone self-tests (`POST /v1/push`)
  */
 class PushCoordinator(
@@ -73,10 +74,19 @@ class PushCoordinator(
     private val stateFile = File(context.filesDir, "push_relay_state.json")
 
     @Serializable
+    private data class ActiveHandle(
+        val handle: String,
+        val fcmToken: String,
+        val credential: String,
+        val environment: PushRelayEnvironment,
+    )
+
+    @Serializable
     private data class PersistedState(
         val fcmToken: String? = null,
         val credential: PushRelayCredential? = null,
-        val handlesByDevice: Map<String, String> = emptyMap(),
+        val activeHandles: Map<String, ActiveHandle> = emptyMap(),
+        val pendingRevocations: List<String> = emptyList(),
     )
 
     private var persisted: PersistedState = loadPersisted()
@@ -114,11 +124,13 @@ class PushCoordinator(
                     }
                 }
         }
+        scope.launch { drainPendingRevocations() }
     }
 
     /**
      * Registers this phone's sealed FCM alert handle and per-computer `notify_key` on [computer]
-     * via `POST /api/apns`. When [pushRelayEnabled] is false, clears the computer instead.
+     * via `POST /api/apns`. Reuses the current handle when the token and credential are unchanged;
+     * when rotating to a new handle, queues and revokes the replaced handle with bounded retries.
      */
     suspend fun syncComputerRegistration(
         computer: Computer,
@@ -131,7 +143,7 @@ class PushCoordinator(
             runCatching {
                 client.registerPush(PushApiPayloads.pushRelayOffJson(), bearer)
             }
-            revokeStoredHandleFor(computer.device)
+            revokeDeviceHandles(computer.device)
             _ui.update { it.copy(perComputerDelivery = it.perComputerDelivery + (computer.device to "off")) }
             return
         }
@@ -142,16 +154,32 @@ class PushCoordinator(
         }
 
         val credential = ensureCredential() ?: return
-        val notifyKey = notifyKeys.publicKeyBase64Url(computer.device)
-        val handle = runCatching {
-            credential.handle(
-                token = token,
-                kind = PushRelayKind.ALERT,
-                platform = PushRelayPlatform.FCM,
-            )
+        val notifyKey = runCatching {
+            notifyKeys.publicKeyBase64Url(computer.device)
         }.getOrElse { err ->
-            _ui.update { it.copy(lastError = err.message) }
+            _ui.update { it.copy(lastError = err.message ?: "Notification key store error") }
             return
+        }
+
+        val existing = synchronized(this) { persisted.activeHandles[computer.device] }
+        val reuseExisting = existing != null &&
+            existing.fcmToken == token &&
+            existing.credential == credential.credential &&
+            existing.environment == credential.environment
+
+        val handle = if (reuseExisting) {
+            existing!!.handle
+        } else {
+            runCatching {
+                credential.handle(
+                    token = token,
+                    kind = PushRelayKind.ALERT,
+                    platform = PushRelayPlatform.FCM,
+                )
+            }.getOrElse { err ->
+                _ui.update { it.copy(lastError = err.message) }
+                return
+            }
         }
 
         val body = PushApiPayloads.registerJson(
@@ -162,11 +190,32 @@ class PushCoordinator(
         )
         runCatching {
             val answer = client.registerPush(body, bearer)
+            var replacedHandle: String? = null
             synchronized(this) {
+                val previous = persisted.activeHandles[computer.device]
+                if (previous != null && previous.handle != handle) {
+                    replacedHandle = previous.handle
+                }
+                val updatedPending = if (replacedHandle != null) {
+                    (persisted.pendingRevocations + replacedHandle!!).distinct().takeLast(MAX_PENDING_REVOCATIONS)
+                } else {
+                    persisted.pendingRevocations
+                }
                 persisted = persisted.copy(
-                    handlesByDevice = persisted.handlesByDevice + (computer.device to handle),
+                    activeHandles = persisted.activeHandles + (
+                        computer.device to ActiveHandle(
+                            handle = handle,
+                            fcmToken = token,
+                            credential = credential.credential,
+                            environment = credential.environment,
+                        )
+                    ),
+                    pendingRevocations = updatedPending,
                 )
                 savePersisted(persisted)
+            }
+            if (replacedHandle != null) {
+                scope.launch { drainPendingRevocations() }
             }
             _ui.update {
                 it.copy(
@@ -179,28 +228,29 @@ class PushCoordinator(
         }
     }
 
-    /** Disables Push Relay everywhere: clears every online computer and revokes every handed-out handle. */
+    /** Disables Push Relay everywhere: clears every online computer and revokes every retained handle. */
     suspend fun disablePushRelay(onlineComputers: List<Triple<Computer, RemoteClient, String>>) {
         for ((pc, client, bearer) in onlineComputers) {
             runCatching { client.registerPush(PushApiPayloads.pushRelayOffJson(), bearer) }
             _ui.update { it.copy(perComputerDelivery = it.perComputerDelivery + (pc.device to "off")) }
         }
-        val handles = synchronized(this) {
-            val copy = persisted.handlesByDevice.values.toList()
-            persisted = persisted.copy(handlesByDevice = emptyMap())
+        synchronized(this) {
+            val allToRevoke = (persisted.pendingRevocations + persisted.activeHandles.values.map { it.handle })
+                .distinct()
+                .takeLast(MAX_PENDING_REVOCATIONS)
+            persisted = persisted.copy(
+                activeHandles = emptyMap(),
+                pendingRevocations = allToRevoke,
+            )
             savePersisted(persisted)
-            copy
         }
-        val env = PushUiState.defaultEnvironment()
-        for (h in handles) {
-            relayClient.revoke(env, h)
-        }
+        drainPendingRevocations()
     }
 
     /** Cleans up notify key and revokes handle when a computer is unpaired. */
     fun onComputerRemoved(deviceId: String) {
         notifyKeys.removeComputer(deviceId)
-        scope.launch { revokeStoredHandleFor(deviceId) }
+        scope.launch { revokeDeviceHandles(deviceId) }
         _ui.update { it.copy(perComputerDelivery = it.perComputerDelivery - deviceId) }
     }
 
@@ -257,6 +307,19 @@ class PushCoordinator(
             return
         }
         val credential = ensureCredential() ?: return
+        val ownKey = runCatching { notifyKeys.ownKeyPair() }.getOrElse { err ->
+            _ui.update {
+                it.copy(
+                    testStatus = PushTestStatus(
+                        id = "",
+                        source = "This phone",
+                        sentAtMs = System.currentTimeMillis(),
+                        error = err.message ?: "Notification key store error",
+                    ),
+                )
+            }
+            return
+        }
         val testId = UUID.randomUUID().toString().uppercase()
         val nowMs = System.currentTimeMillis()
         _ui.update {
@@ -273,7 +336,6 @@ class PushCoordinator(
             kind = PushRelayKind.ALERT,
             platform = PushRelayPlatform.FCM,
         )
-        val ownKey = notifyKeys.ownKeyPair()
         val req = SelfTestPush.request(
             id = testId,
             handle = handle,
@@ -332,16 +394,48 @@ class PushCoordinator(
         }
     }
 
-    private suspend fun revokeStoredHandleFor(deviceId: String) {
-        val handle = synchronized(this) {
-            val old = persisted.handlesByDevice[deviceId]
-            if (old != null) {
-                persisted = persisted.copy(handlesByDevice = persisted.handlesByDevice - deviceId)
+    private suspend fun revokeDeviceHandles(deviceId: String) {
+        synchronized(this) {
+            val active = persisted.activeHandles[deviceId]?.handle
+            val updatedPending = if (active != null) {
+                (persisted.pendingRevocations + active).distinct().takeLast(MAX_PENDING_REVOCATIONS)
+            } else {
+                persisted.pendingRevocations
+            }
+            persisted = persisted.copy(
+                activeHandles = persisted.activeHandles - deviceId,
+                pendingRevocations = updatedPending,
+            )
+            savePersisted(persisted)
+        }
+        drainPendingRevocations()
+    }
+
+    /** Revokes all queued handles with bounded retries; keeps any unreachable ones for a later attempt. */
+    private suspend fun drainPendingRevocations() {
+        val snapshot = synchronized(this) { persisted.pendingRevocations }
+        if (snapshot.isEmpty()) return
+        val env = PushUiState.defaultEnvironment()
+        val revoked = HashSet<String>()
+        for (handle in snapshot) {
+            var ok = false
+            for (delayMs in REVOKE_RETRY_DELAYS_MS) {
+                if (delayMs > 0L) delay(delayMs)
+                if (relayClient.revoke(env, handle)) {
+                    ok = true
+                    break
+                }
+            }
+            if (ok) revoked.add(handle)
+        }
+        if (revoked.isNotEmpty()) {
+            synchronized(this) {
+                persisted = persisted.copy(
+                    pendingRevocations = persisted.pendingRevocations.filterNot { it in revoked },
+                )
                 savePersisted(persisted)
             }
-            old
-        } ?: return
-        relayClient.revoke(PushUiState.defaultEnvironment(), handle)
+        }
     }
 
     private fun clearCredential() {
@@ -365,5 +459,10 @@ class PushCoordinator(
         runCatching {
             stateFile.writeText(SheprdJson.encodeToString(PersistedState.serializer(), state))
         }
+    }
+
+    companion object {
+        private const val MAX_PENDING_REVOCATIONS = 64
+        private val REVOKE_RETRY_DELAYS_MS = longArrayOf(0L, 400L, 1200L)
     }
 }

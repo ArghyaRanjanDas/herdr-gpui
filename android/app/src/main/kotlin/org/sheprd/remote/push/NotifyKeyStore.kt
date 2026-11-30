@@ -4,8 +4,6 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.Base64Url
 import org.sheprd.model.Computer
 import org.sheprd.model.NotificationSeal
@@ -27,10 +25,14 @@ import javax.crypto.spec.GCMParameterSpec
  *    matches the paired computer's CA fingerprint whose key opened the ciphertext).
  * 2. Neither the push relay nor Google FCM can correlate two computers by key digest.
  *
- * Private key scalars are wrapped at rest with an Android Keystore AES-256-GCM key.
+ * Private key scalars are always encrypted at rest with an Android Keystore AES-256-GCM key.
+ * If the Keystore or file read fails while `notify_keys.enc` already exists, the existing
+ * file is preserved (never overwritten with fresh keys) and the failure is surfaced.
  */
 class NotifyKeyStore(private val context: Context) {
     private val storeFile = File(context.filesDir, "notify_keys.enc")
+
+    class KeyStoreStorageException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     @Serializable
     private data class StoredKeys(
@@ -47,9 +49,8 @@ class NotifyKeyStore(private val context: Context) {
     fun ownKeyPair(): NotificationSeal.P256KeyPair {
         val stored = loadOrCreate()
         val scalar = Base64Url.decode(stored.ownPrivateScalarB64)
-            ?: return NotificationSeal.P256KeyPair.generate().also { fresh ->
-                save(stored.copy(ownPrivateScalarB64 = fresh.privateBase64Url))
-            }
+            ?.takeIf { it.size == 32 }
+            ?: throw KeyStoreStorageException("Corrupted own notification key")
         return NotificationSeal.P256KeyPair.fromPrivateScalar(scalar)
     }
 
@@ -67,31 +68,36 @@ class NotifyKeyStore(private val context: Context) {
 
     @Synchronized
     fun removeComputer(deviceId: String) {
-        val stored = loadOrCreate()
+        if (!storeFile.exists()) return
+        val stored = runCatching { loadExisting() }.getOrNull() ?: return
         if (deviceId in stored.computers) {
-            save(stored.copy(computers = stored.computers - deviceId))
+            runCatching { save(stored.copy(computers = stored.computers - deviceId)) }
         }
     }
 
     /**
      * Attempts to open [sealedBase64Url] with either the phone's own self-test key
      * or one of [pairedComputers]' keys, enforcing fingerprint binding so a computer
-     * cannot impersonate another computer's alerts.
+     * cannot impersonate another computer's alerts. Never overwrites the key file on read error.
      */
     @Synchronized
     fun openSealedAlert(
         sealedBase64Url: String,
         pairedComputers: List<Computer>,
     ): OpenedAlert? {
-        val stored = loadOrCreate()
+        if (!storeFile.exists()) return null
+        val stored = runCatching { loadExisting() }.getOrNull() ?: return null
 
         // 1. Try phone's own key for SelfTestPush (strictly validated as test-only)
-        val own = ownKeyPair()
-        val selfTest = runCatching {
-            SelfTestPush.open(sealedBase64Url, own.publicSec1) { eph -> own.agree(eph) }
-        }.getOrNull()
-        if (selfTest != null) {
-            return OpenedAlert.SelfTest(selfTest)
+        val ownScalar = Base64Url.decode(stored.ownPrivateScalarB64)?.takeIf { it.size == 32 }
+        if (ownScalar != null) {
+            val own = NotificationSeal.P256KeyPair.fromPrivateScalar(ownScalar)
+            val selfTest = runCatching {
+                SelfTestPush.open(sealedBase64Url, own.publicSec1) { eph -> own.agree(eph) }
+            }.getOrNull()
+            if (selfTest != null) {
+                return OpenedAlert.SelfTest(selfTest)
+            }
         }
 
         // 2. Try each paired computer's dedicated notify key
@@ -112,31 +118,34 @@ class NotifyKeyStore(private val context: Context) {
     }
 
     private fun loadOrCreate(): StoredKeys {
-        val loaded = load()
-        if (loaded != null) return loaded
+        if (storeFile.exists()) {
+            return loadExisting()
+        }
         val fresh = StoredKeys(ownPrivateScalarB64 = NotificationSeal.P256KeyPair.generate().privateBase64Url)
         save(fresh)
         return fresh
     }
 
-    private fun load(): StoredKeys? {
-        if (!storeFile.exists()) return null
-        return runCatching {
-            val bytes = storeFile.readBytes()
-            val plaintext = unwrap(bytes)
-            SheprdJson.decodeFromString(StoredKeys.serializer(), plaintext.decodeToString())
-        }.getOrNull()
+    private fun loadExisting(): StoredKeys = try {
+        val bytes = storeFile.readBytes()
+        val plaintext = unwrap(bytes)
+        SheprdJson.decodeFromString(StoredKeys.serializer(), plaintext.decodeToString())
+    } catch (e: Exception) {
+        throw KeyStoreStorageException("Could not read encrypted notification keys", e)
     }
 
     private fun save(keys: StoredKeys) {
-        runCatching {
-            val plaintext = SheprdJson.encodeToString(StoredKeys.serializer(), keys).encodeToByteArray()
-            val wrapped = wrap(plaintext)
+        val plaintext = SheprdJson.encodeToString(StoredKeys.serializer(), keys).encodeToByteArray()
+        val wrapped = wrap(plaintext)
+        val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
+        tmp.writeBytes(wrapped)
+        if (!tmp.renameTo(storeFile)) {
             storeFile.writeBytes(wrapped)
+            tmp.delete()
         }
     }
 
-    private fun wrappingKey(): SecretKey? = runCatching {
+    private fun wrappingKey(): SecretKey = try {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         (ks.getKey(WRAP_KEY_ALIAS, null) as? SecretKey) ?: run {
             val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
@@ -152,36 +161,38 @@ class NotifyKeyStore(private val context: Context) {
             )
             kg.generateKey()
         }
-    }.getOrNull()
+    } catch (e: Exception) {
+        throw KeyStoreStorageException("Android Keystore wrapping key unavailable", e)
+    }
 
     private fun wrap(plaintext: ByteArray): ByteArray {
-        val key = wrappingKey() ?: return byteArrayOf(0) + plaintext
+        val key = wrappingKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
         val ciphertext = cipher.doFinal(plaintext)
-        return byteArrayOf(1, iv.size.toByte()) + iv + ciphertext
+        return byteArrayOf(FORMAT_AES_GCM, iv.size.toByte()) + iv + ciphertext
     }
 
     private fun unwrap(blob: ByteArray): ByteArray {
-        if (blob.isEmpty()) error("Empty notify keystore blob")
-        return when (blob[0].toInt()) {
-            0 -> blob.copyOfRange(1, blob.size)
-            1 -> {
-                val ivLen = blob[1].toInt() and 0xff
-                val iv = blob.copyOfRange(2, 2 + ivLen)
-                val ct = blob.copyOfRange(2 + ivLen, blob.size)
-                val key = wrappingKey() ?: error("Keystore wrapping key unavailable")
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-                cipher.doFinal(ct)
-            }
-            else -> error("Unknown notify keystore format")
+        if (blob.size < 3 || blob[0] != FORMAT_AES_GCM) {
+            throw KeyStoreStorageException("Invalid encrypted notification key format")
         }
+        val ivLen = blob[1].toInt() and 0xff
+        if (blob.size <= 2 + ivLen) {
+            throw KeyStoreStorageException("Truncated encrypted notification key blob")
+        }
+        val iv = blob.copyOfRange(2, 2 + ivLen)
+        val ct = blob.copyOfRange(2 + ivLen, blob.size)
+        val key = wrappingKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return cipher.doFinal(ct)
     }
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val WRAP_KEY_ALIAS = "sheprd_notify_wrap_v1"
+        private const val FORMAT_AES_GCM: Byte = 1
     }
 }

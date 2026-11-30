@@ -62,8 +62,8 @@ fun NewWorkspaceSheet(
         if (selectedDevice.isNotEmpty()) {
             fleet.newOptions(selectedDevice).onSuccess { opt ->
                 options = opt
-                if (folder.isEmpty()) folder = opt.folders.firstOrNull()?.path.orEmpty()
-                opt.agents.firstOrNull()?.id?.let { if (selectedAgent.isEmpty()) selectedAgent = it }
+                if (folder.isEmpty()) folder = opt.folders.firstOrNull().orEmpty()
+                opt.agent(selectedAgent)?.id?.let { selectedAgent = it }
             }
         }
     }
@@ -97,11 +97,11 @@ fun NewWorkspaceSheet(
 
             options?.folders?.take(5)?.takeIf { it.isNotEmpty() }?.let { folders ->
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    folders.forEach { f ->
+                    folders.forEach { path ->
                         FilterChip(
-                            selected = folder == f.path,
-                            onClick = { folder = f.path },
-                            label = { Text(f.name) },
+                            selected = folder == path,
+                            onClick = { folder = path },
+                            label = { Text(path.substringAfterLast('/').ifEmpty { path }) },
                         )
                     }
                 }
@@ -155,14 +155,20 @@ fun NewWorkspaceSheet(
                         busy = true
                         error = null
                         scope.launch {
+                            val trimmedName = name.trim()
+                            val branchName = when {
+                                !worktree -> ""
+                                trimmedName.isNotEmpty() -> trimmedName
+                                else -> NewWorkspaceRequest.proposedBranch()
+                            }
                             fleet.createWorkspace(
                                 selectedDevice,
                                 NewWorkspaceRequest(
-                                    folder = folder.trim(),
-                                    name = name.trim().takeIf { it.isNotEmpty() },
-                                    worktree = worktree,
-                                    agent = selectedAgent.takeIf { it.isNotEmpty() },
-                                    prompt = prompt.trim().takeIf { it.isNotEmpty() },
+                                    cwd = folder.trim(),
+                                    branch = branchName,
+                                    agent = selectedAgent.ifBlank { "claude" },
+                                    prompt = prompt.trim(),
+                                    title = trimmedName.takeIf { !worktree && it.isNotEmpty() },
                                 ),
                             ).onSuccess { pane ->
                                 onCreated(pane)
@@ -196,7 +202,7 @@ fun NewProjectSheet(
 
     LaunchedEffect(device) {
         fleet.newOptions(device).onSuccess { opt ->
-            if (parent.isEmpty()) parent = opt.parents.firstOrNull().orEmpty()
+            if (parent.isEmpty()) parent = opt.rootPaths.firstOrNull().orEmpty()
         }
     }
 
@@ -206,7 +212,7 @@ fun NewProjectSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("New Project", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(value = parent, onValueChange = { parent = it }, label = { Text("Parent folder") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = parent, onValueChange = { parent = it }, label = { Text("Project root folder") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Repository name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = cloneUrl, onValueChange = { cloneUrl = it }, label = { Text("Clone URL (optional — leave blank for empty Git repo)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -219,7 +225,11 @@ fun NewProjectSheet(
                         scope.launch {
                             fleet.createProject(
                                 device,
-                                NewProjectRequest(parent.trim(), name.trim(), cloneUrl.trim().takeIf { it.isNotEmpty() }),
+                                NewProjectRequest(
+                                    root = parent.trim(),
+                                    name = name.trim(),
+                                    clone = cloneUrl.trim().takeIf { it.isNotEmpty() },
+                                ),
                             ).onSuccess { onDismiss() }
                                 .onFailure { error = it.message; busy = false }
                         }

@@ -359,6 +359,9 @@ fun HomeScreen(
                                         onAnswer = { opt ->
                                             fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
                                         },
+                                        onAnswerQuestion = { answers ->
+                                            fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
+                                        },
                                     )
                                 } else {
                                     ChatListCard(

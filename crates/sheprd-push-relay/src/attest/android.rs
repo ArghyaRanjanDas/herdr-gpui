@@ -165,13 +165,11 @@ impl AndroidVerifier {
         if !parsed.packages.contains(&self.package_name.as_bytes()) {
             return Err(Error::App);
         }
-        if !self.signature_digests.is_empty()
-            && !parsed.signature_digests.iter().any(|sig| {
-                self.signature_digests
-                    .iter()
-                    .any(|want| *sig == want.as_slice())
-            })
-        {
+        if !parsed.signature_digests.iter().any(|sig| {
+            self.signature_digests
+                .iter()
+                .any(|want| *sig == want.as_slice())
+        }) {
             return Err(Error::App);
         }
         Ok(AndroidAttested {

@@ -616,23 +616,38 @@ fun SettingsScreen(
 
             SettingsPage.PRIVACY -> {
                 var cacheBytes by remember { mutableStateOf(fleet.repository.cacheSizeBytes()) }
+                var authError by remember { mutableStateOf<String?>(null) }
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SettingsGroupCard {
                         ListItem(
                             headlineContent = { Text("Require Biometric Lock") },
-                            supportingContent = { Text("Locks Sheprd with Fingerprint/Face/PIN on open and hides content in Android Recents (FLAG_SECURE). \"Always\" approvals ask either way.") },
+                            supportingContent = {
+                                Text(
+                                    authError
+                                        ?: "Locks Sheprd with Fingerprint/Face/PIN on open and hides content in Android Recents (FLAG_SECURE). \"Always\" approvals ask either way.",
+                                    color = if (authError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
                             trailingContent = {
                                 Switch(
                                     checked = settings.requireBiometricLock,
                                     onCheckedChange = { on ->
                                         scope.launch {
-                                            val ok = if (activity != null) {
-                                                BiometricGuard.confirm(
-                                                    activity,
-                                                    if (on) "Lock Sheprd" else "Disable App Lock",
-                                                    "Confirm your identity to change app lock.",
-                                                )
-                                            } else true
+                                            if (activity == null) {
+                                                authError = "Device authentication is unavailable right now."
+                                                return@launch
+                                            }
+                                            val unavailable = BiometricGuard.availabilityMessage(activity)
+                                            if (unavailable != null) {
+                                                authError = unavailable
+                                                return@launch
+                                            }
+                                            authError = null
+                                            val ok = BiometricGuard.confirm(
+                                                activity,
+                                                if (on) "Lock Sheprd" else "Disable App Lock",
+                                                "Confirm your identity to change app lock.",
+                                            )
                                             if (ok) update { it.copy(requireBiometricLock = on) }
                                         }
                                     },

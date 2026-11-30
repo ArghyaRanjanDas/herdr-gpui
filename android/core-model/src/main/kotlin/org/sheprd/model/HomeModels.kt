@@ -292,70 +292,115 @@ data class AgentChoice(
 )
 
 @Serializable
-data class FolderChoice(
-    val path: String,
-    val name: String,
-    @SerialName("is_repo") val isRepo: Boolean = false,
-)
-
-@Serializable
 data class NewOptions(
     val agents: List<AgentChoice> = emptyList(),
-    val folders: List<FolderChoice> = emptyList(),
-    val parents: List<String> = emptyList(),
-    val sessions: List<String> = emptyList(),
-)
+    val recent: List<String> = emptyList(),
+    val roots: List<Root> = emptyList(),
+) {
+    @Serializable
+    data class Root(
+        val path: String,
+        val folders: List<String> = emptyList(),
+    )
+
+    /** Every folder offered, recent ones first, deduplicated (matches iOS `NewOptions.folders`). */
+    val folders: List<String>
+        get() {
+            val seen = LinkedHashSet<String>()
+            seen.addAll(recent)
+            roots.forEach { seen.addAll(it.folders) }
+            return seen.toList()
+        }
+
+    /** Project root directories offered for `POST /api/v2/projects`. */
+    val rootPaths: List<String> get() = roots.map { it.path }
+
+    fun agent(preferring: String): AgentChoice? =
+        agents.firstOrNull { it.id == preferring } ?: agents.firstOrNull()
+}
 
 @Serializable
 data class NewSources(
     val branches: List<String> = emptyList(),
-    val pulls: List<SourcePull> = emptyList(),
-    @SerialName("default_branch") val defaultBranch: String? = null,
+    val checkouts: List<Checkout> = emptyList(),
+    val repository: Repository? = null,
 ) {
     @Serializable
-    data class SourcePull(
-        val number: Long,
-        val title: String,
-        val branch: String,
-        val author: String? = null,
+    data class Checkout(
+        val path: String,
+        val branch: String? = null,
+    )
+
+    @Serializable
+    data class Repository(
+        val host: String,
+        val owner: String,
+        val repo: String,
     )
 }
 
+/** `POST /api/v2/projects`: initialize or clone a project under an offered [root]. */
 @Serializable
 data class NewProjectRequest(
-    val parent: String,
+    val root: String,
     val name: String,
     val clone: String? = null,
-    val agent: String? = null,
-    val prompt: String? = null,
 )
 
+/** `POST /api/v2/workspaces`: open a workspace in [cwd], on a worktree when [branch] is non-empty or [source] is set. */
 @Serializable
 data class NewWorkspaceRequest(
-    val folder: String,
-    val name: String? = null,
-    val worktree: Boolean = true,
-    val agent: String? = null,
-    val prompt: String? = null,
+    val cwd: String,
+    val branch: String = "",
+    val agent: String,
+    val prompt: String = "",
     val session: String? = null,
-    val branch: String? = null,
-    val pull: Long? = null,
-)
+    val title: String? = null,
+    val source: Source? = null,
+    val opens: String? = null,
+) {
+    @Serializable
+    data class Source(
+        val kind: String,
+        val number: Int? = null,
+        val head: String? = null,
+        @SerialName("head_owner") val headOwner: String? = null,
+        val path: String? = null,
+    ) {
+        companion object {
+            fun pull(number: Int, head: String, headOwner: String? = null) =
+                Source(kind = "pull", number = number, head = head, headOwner = headOwner)
+
+            fun checkout(path: String) = Source(kind = "checkout", path = path)
+        }
+    }
+
+    companion object {
+        private val adjectives = listOf("brave", "calm", "clear", "green", "lucky", "quiet", "rapid", "silver")
+        private val nouns = listOf("river", "cloud", "field", "forest", "harbor", "meadow", "stone", "valley")
+
+        fun proposedBranch(seed: Long = System.currentTimeMillis() * 1000L): String {
+            val u = seed.coerceAtLeast(0L)
+            val adj = adjectives[(u % adjectives.size).toInt()]
+            val noun = nouns[((u / adjectives.size) % nouns.size).toInt()]
+            val suffix = (u and 0xffffL).toString(16).padStart(4, '0')
+            return "worktree/$adj-$noun-$suffix"
+        }
+    }
+}
 
 @Serializable
 data class NewChatRequest(
     val agent: String,
-    val prompt: String? = null,
-    val label: String? = null,
-    val mode: String? = null,
-    val model: String? = null,
+    val prompt: String = "",
 )
 
 @Serializable
 data class Created(
     val workspace: String? = null,
     val pane: String? = null,
-    val tab: String? = null,
+    val prompted: Boolean = false,
+    val started: Boolean? = null,
 )
 
 /** Git changes & diff models (`GET /api/v2/workspaces/{id}/changes`). */
@@ -364,13 +409,39 @@ enum class ChangeScope(val wire: String, val label: String) {
     BRANCH("branch", "Branch"),
 }
 
+@Serializable(with = DiffShown.Serializer::class)
+enum class DiffShown(val wire: String) {
+    TEXT("text"),
+    BINARY("binary"),
+    TOO_LARGE("too_large"),
+    UNREADABLE("unreadable");
+
+    val note: String?
+        get() = when (this) {
+            TEXT -> null
+            BINARY -> "This is a binary file, so there are no lines to show."
+            TOO_LARGE -> "This file's change is too large to show on a phone."
+            UNREADABLE -> "Sheprd could not read this file's change."
+        }
+
+    object Serializer : KSerializer<DiffShown> {
+        override val descriptor = PrimitiveSerialDescriptor("DiffShown", PrimitiveKind.STRING)
+        override fun serialize(encoder: Encoder, value: DiffShown) = encoder.encodeString(value.wire)
+        override fun deserialize(decoder: Decoder): DiffShown {
+            val raw = decoder.decodeString()
+            return entries.firstOrNull { it.wire == raw } ?: UNREADABLE
+        }
+    }
+}
+
 @Serializable
 data class ChangedFile(
     val path: String,
+    @SerialName("old_path") val oldPath: String? = null,
     val status: String = "modified",
-    val additions: Int = 0,
-    val deletions: Int = 0,
-    val binary: Boolean = false,
+    val added: Int? = null,
+    val removed: Int? = null,
+    val shown: DiffShown = DiffShown.TEXT,
 )
 
 @Serializable
@@ -381,32 +452,86 @@ data class ChangeList(
 )
 
 @Serializable
+data class DiffLine(
+    val kind: Kind = Kind.CONTEXT,
+    val old: Int? = null,
+    val new: Int? = null,
+    val text: String = "",
+) {
+    @Serializable(with = Kind.Serializer::class)
+    enum class Kind(val wire: String) {
+        HUNK("hunk"),
+        CONTEXT("context"),
+        ADDED("added"),
+        REMOVED("removed"),
+        META("meta");
+
+        object Serializer : KSerializer<Kind> {
+            override val descriptor = PrimitiveSerialDescriptor("DiffLineKind", PrimitiveKind.STRING)
+            override fun serialize(encoder: Encoder, value: Kind) = encoder.encodeString(value.wire)
+            override fun deserialize(decoder: Decoder): Kind {
+                val raw = decoder.decodeString()
+                return entries.firstOrNull { it.wire == raw } ?: META
+            }
+        }
+    }
+
+    val mark: String
+        get() = when (kind) {
+            Kind.ADDED -> "+"
+            Kind.REMOVED -> "-"
+            Kind.CONTEXT -> " "
+            Kind.HUNK, Kind.META -> ""
+        }
+}
+
+@Serializable
 data class FileDiff(
     val path: String,
-    val diff: String = "",
-    val binary: Boolean = false,
+    val shown: DiffShown = DiffShown.TEXT,
+    val lines: List<DiffLine> = emptyList(),
     val truncated: Boolean = false,
-)
+) {
+    val note: String?
+        get() = shown.note ?: when {
+            truncated -> "This change is too large to show in full. The rest is on the computer."
+            lines.isEmpty() -> "Nothing to show: only the file's name or mode changed."
+            else -> null
+        }
+}
 
 @Serializable
 data class PullRequestCheck(
     val name: String,
-    val status: String = "pending",
-    val conclusion: String? = null,
-    val url: String? = null,
+    val state: State = State.PENDING,
     val job: Long? = null,
+    val url: String? = null,
 ) {
-    val failed: Boolean get() = conclusion in setOf("failure", "timed_out", "cancelled", "action_required")
-    val passed: Boolean get() = conclusion in setOf("success", "neutral", "skipped")
-    val running: Boolean get() = conclusion == null
+    @Serializable(with = State.Serializer::class)
+    enum class State(val wire: String) {
+        PASSED("passed"),
+        FAILED("failed"),
+        PENDING("pending"),
+        SKIPPED("skipped");
+
+        object Serializer : KSerializer<State> {
+            override val descriptor = PrimitiveSerialDescriptor("PullRequestCheckState", PrimitiveKind.STRING)
+            override fun serialize(encoder: Encoder, value: State) = encoder.encodeString(value.wire)
+            override fun deserialize(decoder: Decoder): State {
+                val raw = decoder.decodeString()
+                return entries.firstOrNull { it.wire == raw } ?: PENDING
+            }
+        }
+    }
+
+    val failed: Boolean get() = state == State.FAILED
+    val passed: Boolean get() = state == State.PASSED || state == State.SKIPPED
+    val running: Boolean get() = state == State.PENDING
 }
 
 @Serializable
 data class PullRequestChecks(
     val number: Long? = null,
-    val title: String? = null,
-    val url: String? = null,
-    val state: String? = null,
     val checks: List<PullRequestCheck> = emptyList(),
 ) {
     val failing: List<PullRequestCheck> get() = checks.filter { it.failed }

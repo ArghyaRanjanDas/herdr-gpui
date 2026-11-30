@@ -377,6 +377,19 @@ fn android_key_attestation_verifies_and_rejects_tampered_fields() {
         Err(AttestError::App)
     );
 
+    // Empty signer list must refuse every attestation (never treat empty as wildcard).
+    let empty_sig_verifier = AndroidVerifier::new(
+        ANDROID_PKG.to_owned(),
+        Vec::new(),
+        vec![pki.root_der.clone()],
+        false,
+    );
+    let (chain, key_id) = pki.attest_chain(1, &challenge, ANDROID_PKG, &ANDROID_SIG);
+    assert_eq!(
+        empty_sig_verifier.verify(&chain, &key_id, &hash, NOW_S),
+        Err(AttestError::App)
+    );
+
     // Wrong key_id -> Key error.
     let (chain, _) = pki.attest_chain(1, &challenge, ANDROID_PKG, &ANDROID_SIG);
     assert_eq!(
@@ -641,5 +654,23 @@ fn secrets_load_supports_dual_apns_and_fcm_and_fcm_only() {
     assert!(matches!(
         Secrets::load(dir3.path()),
         Err(Error::EnvironmentMismatch)
+    ));
+
+    // 4. Empty signature_digests in fcm/config.json is refused.
+    let dir4 = tempfile::tempdir().unwrap();
+    write_common(dir4.path());
+    write_fcm(dir4.path(), false);
+    write_priv(
+        &dir4.path().join("fcm/config.json"),
+        &json!({
+            "package_name": ANDROID_PKG,
+            "signature_digests": [],
+            "sandbox": false,
+        })
+        .to_string(),
+    );
+    assert!(matches!(
+        Secrets::load(dir4.path()),
+        Err(Error::Fcm(crate::fcm::Error::Config { .. }))
     ));
 }

@@ -336,8 +336,8 @@ data class TermPrompt(
 object ApiModels {
     @Serializable
     data class RelayKeys(
-        @SerialName("dial_key") val dialKey: String,
-        @SerialName("tunnel_key") val tunnelKey: String,
+        val dial: String,
+        val tunnel: String,
     )
 
     @Serializable

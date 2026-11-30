@@ -54,6 +54,7 @@ import org.sheprd.model.Transcript
 import org.sheprd.model.applyChange
 import org.sheprd.remote.net.DeviceKey
 import org.sheprd.remote.net.NearbyDiscovery
+import org.sheprd.remote.net.RelayManager
 import org.sheprd.remote.net.RemoteClient
 import org.sheprd.remote.net.UnauthorizedDeviceException
 import org.sheprd.remote.push.PushCoordinator
@@ -160,6 +161,7 @@ class FleetController(
     val nearby = NearbyDiscovery(context)
     val github = GitHubClient()
     val push = PushCoordinator(context)
+    val relayManager = RelayManager(context)
 
     val settings: StateFlow<UserSettings> = repository.settingsFlow
         .stateIn(scope, SharingStarted.Eagerly, UserSettings())
@@ -239,6 +241,7 @@ class FleetController(
                 val link = PairingLink.parse(rawLink)
                 _pairing.value = PairingState.Claiming(link.origin)
                 val key = DeviceKey.create()
+                val relayKeys = relayManager.createEphemeralKeys()
                 val client = RemoteClient(link.origin, link.fingerprint)
                 val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercaseChar() }} ${Build.MODEL}"
                 val claim = client.claim(
@@ -246,6 +249,7 @@ class FleetController(
                         token = link.token,
                         name = deviceName,
                         publicKey = key.publicKeyBase64Url,
+                        relay = relayKeys.wirePublic(),
                     ),
                 )
                 _pairing.value = PairingState.WaitingApproval("Computer", claim.code)
@@ -256,8 +260,10 @@ class FleetController(
                     val status = client.claimStatus(claim.claim)
                     when (status.state) {
                         "approved" -> {
+                            val deviceId = status.device ?: error("Missing device id")
+                            runCatching { relayManager.saveKeys(deviceId, relayKeys) }
                             val pc = Computer(
-                                device = status.device ?: error("Missing device id"),
+                                device = deviceId,
                                 name = status.computer ?: "Computer",
                                 origins = status.origins?.ifEmpty { listOf(link.origin) } ?: listOf(link.origin),
                                 fingerprint = status.fingerprint ?: link.fingerprint,
@@ -306,6 +312,7 @@ class FleetController(
         cachedSessions.remove(computer.device)
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
+        relayManager.removeComputer(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         _state.update { st -> st.copy(machines = st.machines.filterNot { it.computer.device == computer.device }) }
@@ -521,7 +528,8 @@ class FleetController(
             return Result.success(
                 NewOptions(
                     agents = VoiceCatalog.defaultAgents,
-                    parents = listOf("/Users/demo"),
+                    recent = listOf("/Users/demo/sheprd"),
+                    roots = listOf(NewOptions.Root(path = "/Users/demo", folders = listOf("/Users/demo/sheprd"))),
                 ),
             )
         }
@@ -532,7 +540,7 @@ class FleetController(
     }
 
     suspend fun newSources(device: String, cwd: String): NewSources? {
-        if (DemoData.owns(device)) return NewSources(branches = listOf("main", "feat/chart-legend"), defaultBranch = "main")
+        if (DemoData.owns(device)) return NewSources(branches = listOf("main", "feat/chart-legend"))
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.newSources(cwd, bearer)
@@ -580,8 +588,8 @@ class FleetController(
                     total = 2,
                     base = "main",
                     files = listOf(
-                        org.sheprd.model.ChangedFile("app/src/main/kotlin/NeedsYouWidget.kt", "modified", 48, 12),
-                        org.sheprd.model.ChangedFile("app/src/test/kotlin/WidgetTest.kt", "added", 44, 2),
+                        org.sheprd.model.ChangedFile(path = "app/src/main/kotlin/NeedsYouWidget.kt", status = "modified", added = 48, removed = 12),
+                        org.sheprd.model.ChangedFile(path = "app/src/test/kotlin/WidgetTest.kt", status = "added", added = 44, removed = 2),
                     ),
                 ),
             )
@@ -597,16 +605,14 @@ class FleetController(
             return Result.success(
                 FileDiff(
                     path = path,
-                    diff = """
-                        @@ -12,6 +12,10 @@ class NeedsYouWidget : GlanceAppWidget() {
-                             override suspend fun provideGlance(context: Context, id: GlanceId) {
-                        -        val count = 0
-                        +        val state = SheprdApp.from(context).fleet.state.value
-                        +        val count = state.waitingCount
-                                 provideContent { WidgetBody(count) }
-                             }
-                         }
-                    """.trimIndent(),
+                    lines = listOf(
+                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.HUNK, text = "@@ -12,6 +12,10 @@ class NeedsYouWidget : GlanceAppWidget() {"),
+                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.CONTEXT, old = 12, new = 12, text = "    override suspend fun provideGlance(context: Context, id: GlanceId) {"),
+                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.REMOVED, old = 13, text = "        val count = 0"),
+                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.ADDED, new = 13, text = "        val state = SheprdApp.from(context).fleet.state.value"),
+                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.ADDED, new = 14, text = "        val count = state.waitingCount"),
+                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.CONTEXT, old = 14, new = 15, text = "        provideContent { WidgetBody(count) }"),
+                    ),
                 ),
             )
         }
@@ -697,7 +703,9 @@ class FleetController(
             ?: error("Unknown computer")
         val key = DeviceKey.load(machine.computer)
         var lastError: Exception = IllegalStateException("Computer is offline")
-        for (origin in machine.computer.sessionOrigins(machine.activeOrigin)) {
+        val directOrigins = machine.computer.sessionOrigins(machine.activeOrigin)
+        val fallbackOrigins = if (machine.computer.relay != null) relayManager.proxyOrigins(machine.computer) else emptyList()
+        for (origin in (directOrigins + fallbackOrigins).distinct()) {
             try {
                 val client = RemoteClient(origin, machine.computer.fingerprint)
                 val session = client.startSession(machine.computer.device, key)
@@ -725,6 +733,7 @@ class FleetController(
         activeLinks.values.forEach { it.stop() }
         activeLinks.clear()
         cachedSessions.clear()
+        relayManager.closeAll()
     }
 
     private fun subscribe(device: String, view: LiveView, size: TermSize? = null) {
@@ -915,6 +924,10 @@ class FleetController(
                                             pushRelayEnabled = cfg.pushRelayEnabled,
                                             liveStyle = cfg.liveStyle,
                                         )
+                                        val updatedRelay = relayManager.syncRelayEnrollment(computer, client, bearer)
+                                        if (updatedRelay != null && updatedRelay != computer.relay) {
+                                            updateComputer(computer.device) { it.copy(relay = updatedRelay) }
+                                        }
                                     }
                                 }
 

@@ -60,15 +60,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -117,7 +124,8 @@ fun TerminalScreen(
     var fontScale by remember { mutableFloatStateOf(1f) }
     var ctrlSticky by remember { mutableStateOf(false) }
     var altSticky by remember { mutableStateOf(false) }
-    var inputBuffer by remember { mutableStateOf("") }
+    val sentinel = "\u200B"
+    var inputBuffer by remember { mutableStateOf(TextFieldValue(text = sentinel, selection = TextRange(1))) }
     var showPlusMenu by remember { mutableStateOf(false) }
     var showActionsMenu by remember { mutableStateOf(false) }
     var showWriteDialog by remember { mutableStateOf(false) }
@@ -286,22 +294,35 @@ fun TerminalScreen(
                     OutlinedTextField(
                         value = inputBuffer,
                         onValueChange = { next ->
-                            if (next.length > inputBuffer.length) {
-                                val added = next.substring(inputBuffer.length)
+                            val raw = next.text
+                            if (!raw.startsWith(sentinel)) {
+                                // Software keyboard Backspace deleted the leading sentinel character.
                                 scope.launch {
-                                    if (ctrlSticky || altSticky) {
-                                        val keys = added.map { TermKeyEncoder.encodeChar(it, ctrlSticky, altSticky) }
-                                        fleet.sendTermKeys(key, keys)
-                                        ctrlSticky = false
-                                        altSticky = false
-                                    } else {
-                                        fleet.sendTermPaste(key, added)
+                                    val encoded = TermKeyEncoder.applyModifiers("Backspace", ctrlSticky, altSticky)
+                                    ctrlSticky = false
+                                    altSticky = false
+                                    fleet.sendTermKeys(key, listOf(encoded))
+                                }
+                                val remaining = raw.replace(sentinel, "")
+                                if (remaining.isNotEmpty()) {
+                                    scope.launch { fleet.sendTermPaste(key, remaining) }
+                                }
+                            } else {
+                                val added = raw.removePrefix(sentinel)
+                                if (added.isNotEmpty()) {
+                                    scope.launch {
+                                        if (ctrlSticky || altSticky) {
+                                            val keys = added.map { TermKeyEncoder.encodeChar(it, ctrlSticky, altSticky) }
+                                            fleet.sendTermKeys(key, keys)
+                                            ctrlSticky = false
+                                            altSticky = false
+                                        } else {
+                                            fleet.sendTermPaste(key, added)
+                                        }
                                     }
                                 }
-                            } else if (next.length < inputBuffer.length) {
-                                scope.launch { fleet.sendTermKeys(key, listOf("Backspace")) }
                             }
-                            inputBuffer = ""
+                            inputBuffer = TextFieldValue(text = sentinel, selection = TextRange(1))
                         },
                         placeholder = { Text("Type into terminal…", color = Color(0xFF8B949E), fontSize = 13.sp) },
                         singleLine = true,
@@ -309,7 +330,21 @@ fun TerminalScreen(
                         keyboardActions = KeyboardActions(onSend = {
                             scope.launch { fleet.sendTermKeys(key, listOf("Enter")) }
                         }),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace) {
+                                    scope.launch {
+                                        val encoded = TermKeyEncoder.applyModifiers("Backspace", ctrlSticky, altSticky)
+                                        ctrlSticky = false
+                                        altSticky = false
+                                        fleet.sendTermKeys(key, listOf(encoded))
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                     )
                     Button(onClick = { scope.launch { fleet.sendTermKeys(key, listOf("Enter")) } }) {
                         Text("↵")

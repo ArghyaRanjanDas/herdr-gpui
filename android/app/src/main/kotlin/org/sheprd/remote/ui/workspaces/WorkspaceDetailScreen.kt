@@ -78,6 +78,7 @@ import org.sheprd.model.AgentChoice
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChangedFile
+import org.sheprd.model.DiffLine
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
@@ -433,26 +434,48 @@ fun ChangesScreen(
             if (diffLoading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else {
-                val lines = fileDiff?.diff.orEmpty().lines()
+                val diff = fileDiff
+                val lines = diff?.lines.orEmpty()
+                val note = diff?.note
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().background(SheprdColors.TerminalBackground).horizontalScroll(rememberScrollState()),
                     contentPadding = PaddingValues(12.dp),
                 ) {
+                    if (note != null) {
+                        item {
+                            Text(
+                                text = note,
+                                color = Color(0xFF8B949E),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                        }
+                    }
                     items(lines) { line ->
-                        val bg = when {
-                            line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF133A23)
-                            line.startsWith("-") && !line.startsWith("---") -> Color(0xFF44181E)
-                            line.startsWith("@@") -> Color(0xFF1A2A42)
-                            else -> Color.Transparent
+                        val bg = when (line.kind) {
+                            DiffLine.Kind.ADDED -> Color(0xFF133A23)
+                            DiffLine.Kind.REMOVED -> Color(0xFF44181E)
+                            DiffLine.Kind.HUNK -> Color(0xFF1A2A42)
+                            DiffLine.Kind.CONTEXT, DiffLine.Kind.META -> Color.Transparent
                         }
-                        val fg = when {
-                            line.startsWith("+") -> Color(0xFF7EE787)
-                            line.startsWith("-") -> Color(0xFFFF7B72)
-                            line.startsWith("@@") -> Color(0xFF79C0FF)
-                            else -> SheprdColors.TerminalForeground
+                        val fg = when (line.kind) {
+                            DiffLine.Kind.ADDED -> Color(0xFF7EE787)
+                            DiffLine.Kind.REMOVED -> Color(0xFFFF7B72)
+                            DiffLine.Kind.HUNK -> Color(0xFF79C0FF)
+                            DiffLine.Kind.META -> Color(0xFF8B949E)
+                            DiffLine.Kind.CONTEXT -> SheprdColors.TerminalForeground
                         }
+                        val numPrefix = when (line.kind) {
+                            DiffLine.Kind.HUNK, DiffLine.Kind.META -> ""
+                            else -> {
+                                val oldCol = line.old?.toString()?.padStart(4) ?: "    "
+                                val newCol = line.new?.toString()?.padStart(4) ?: "    "
+                                "$oldCol $newCol "
+                            }
+                        }
+                        val rendered = "$numPrefix${line.mark}${line.text}"
                         Text(
-                            text = line.ifEmpty { " " },
+                            text = rendered.ifEmpty { " " },
                             color = fg,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
@@ -513,7 +536,7 @@ fun ChangesScreen(
                                 Icon(icon, contentDescription = null, tint = tint)
                                 Column(Modifier.weight(1f)) {
                                     Text(check.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(check.conclusion ?: check.status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(check.state.wire, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (check.failed && check.job != null && workspace?.chats?.isNotEmpty() == true) {
                                     IconButton(onClick = {
@@ -549,8 +572,13 @@ fun ChangesScreen(
                                 Text(file.path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (file.additions > 0) Text("+${file.additions}", color = SheprdColors.PrReady, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
-                                if (file.deletions > 0) Text("-${file.deletions}", color = SheprdColors.PrAttention, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                                val added = file.added ?: 0
+                                val removed = file.removed ?: 0
+                                if (added > 0) Text("+$added", color = SheprdColors.PrReady, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                                if (removed > 0) Text("-$removed", color = SheprdColors.PrAttention, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                                if (file.shown != org.sheprd.model.DiffShown.TEXT) {
+                                    Text(file.shown.wire, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }

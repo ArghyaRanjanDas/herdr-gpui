@@ -160,7 +160,7 @@ class RemoteClient(
             "/api/v2/workspaces",
             bodyJson = SheprdJson.encodeToString(NewWorkspaceRequest.serializer(), req),
             bearer = bearer,
-            timeoutSec = if (req.pull != null) 100 else 30,
+            timeoutSec = if (req.source?.kind == "pull") 100 else 30,
         )
 
     suspend fun startChat(req: NewChatRequest, workspace: String, bearer: String): Created =

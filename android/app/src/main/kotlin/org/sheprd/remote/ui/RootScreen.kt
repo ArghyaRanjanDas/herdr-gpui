@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,8 +47,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
@@ -115,6 +120,19 @@ fun RootScreen(
     var newWorkspaceTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) }
     var newProjectDevice by remember { mutableStateOf<String?>(null) }
     var unlocked by remember(settings.requireBiometricLock) { mutableStateOf(!settings.requireBiometricLock) }
+    var lockMessage by remember { mutableStateOf<String?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Re-lock whenever Sheprd leaves the foreground while app lock is enabled.
+    DisposableEffect(lifecycleOwner, settings.requireBiometricLock) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && settings.requireBiometricLock) {
+                unlocked = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun push(route: DetailRoute) {
         detailStack = detailStack + route
@@ -140,9 +158,15 @@ fun RootScreen(
 
     // Biometric lock screen
     if (settings.requireBiometricLock && !unlocked) {
-        LaunchedEffect(Unit) {
+        LaunchedEffect(settings.requireBiometricLock, unlocked) {
             if (activity != null) {
-                unlocked = BiometricGuard.confirm(activity, "Unlock Sheprd", "Verify your identity to access your computers.")
+                val unavailable = BiometricGuard.availabilityMessage(activity)
+                if (unavailable != null) {
+                    lockMessage = unavailable
+                } else {
+                    lockMessage = null
+                    unlocked = BiometricGuard.confirm(activity, "Unlock Sheprd", "Verify your identity to access your computers.")
+                }
             }
         }
         Surface(modifier = Modifier.fillMaxSize()) {
@@ -154,11 +178,26 @@ fun RootScreen(
                 Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(16.dp))
                 Text("Sheprd is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                lockMessage?.let { msg ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
                 Button(onClick = {
                     scope.launch {
                         if (activity != null) {
-                            unlocked = BiometricGuard.confirm(activity, "Unlock Sheprd", "Verify your identity to access your computers.")
+                            val unavailable = BiometricGuard.availabilityMessage(activity)
+                            if (unavailable != null) {
+                                lockMessage = unavailable
+                            } else {
+                                lockMessage = null
+                                unlocked = BiometricGuard.confirm(activity, "Unlock Sheprd", "Verify your identity to access your computers.")
+                            }
                         }
                     }
                 }) { Text("Unlock") }

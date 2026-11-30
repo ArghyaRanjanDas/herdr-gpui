@@ -45,9 +45,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -347,10 +349,13 @@ fun AnswerCard(
     activity: FragmentActivity?,
     onOpenChat: () -> Unit,
     onAnswer: suspend (PermissionOption) -> String?,
+    onAnswerQuestion: suspend (List<String>) -> String? = { "This question cannot be answered here." },
 ) {
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var chosenOptions by remember(question.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var customAnswer by remember(question.id) { mutableStateOf("") }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -388,42 +393,114 @@ fun AnswerCard(
                 }
             }
 
-            Text(
-                text = question.title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                modifier = Modifier.clickable(onClick = onOpenChat),
-            )
-
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                question.options.forEach { opt ->
-                    val onClickOpt = {
-                        if (!sending) {
-                            sending = true
-                            problem = null
-                            scope.launch {
-                                val allowed = if (opt.kind == PermissionKind.ALLOW_ALWAYS && activity != null) {
-                                    BiometricGuard.confirm(
-                                        activity = activity,
-                                        title = "Always allow?",
-                                        subtitle = "Confirm to let this chat approve \"${question.title}\" automatically.",
-                                    )
-                                } else true
-                                if (allowed) {
-                                    problem = onAnswer(opt)
-                                }
-                                sending = false
-                            }
+            val asked = question.question
+            if (asked != null) {
+                asked.header?.takeIf { it.isNotBlank() }?.let { hdr ->
+                    Text(hdr, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Text(
+                    text = asked.text.ifBlank { question.title },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    modifier = Modifier.clickable(onClick = onOpenChat),
+                )
+                if (asked.options.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        asked.options.forEach { opt ->
+                            val selected = opt.label in chosenOptions
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    chosenOptions = if (asked.multiple) {
+                                        if (selected) chosenOptions - opt.label else chosenOptions + opt.label
+                                    } else {
+                                        if (selected) emptySet() else setOf(opt.label)
+                                    }
+                                },
+                                label = {
+                                    Column {
+                                        Text(opt.label, maxLines = 2)
+                                        opt.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                                            Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                                        }
+                                    }
+                                },
+                            )
                         }
                     }
-                    if (opt.kind == PermissionKind.ALLOW_ONCE) {
-                        Button(
-                            onClick = onClickOpt,
-                            enabled = !sending,
-                            colors = ButtonDefaults.buttonColors(containerColor = SheprdColors.StatusBlocked),
-                        ) { Text(opt.name, maxLines = 1) }
-                    } else {
-                        FilledTonalButton(onClick = onClickOpt, enabled = !sending) {
-                            Text(opt.name, maxLines = 1)
+                }
+                OutlinedTextField(
+                    value = customAnswer,
+                    onValueChange = { customAnswer = it },
+                    label = { Text(if (asked.options.isEmpty()) "Your answer" else "Or type your own answer") },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val readyAnswers = asked.answers(chosenOptions, customAnswer)
+                Button(
+                    enabled = !sending && readyAnswers.isNotEmpty(),
+                    onClick = {
+                        sending = true
+                        problem = null
+                        scope.launch {
+                            problem = onAnswerQuestion(readyAnswers)
+                            sending = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SheprdColors.StatusBlocked),
+                ) {
+                    Text(if (sending) "Sending…" else "Send Answer")
+                }
+            } else {
+                Text(
+                    text = question.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    modifier = Modifier.clickable(onClick = onOpenChat),
+                )
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    question.options.forEach { opt ->
+                        val onClickOpt = {
+                            if (!sending) {
+                                sending = true
+                                problem = null
+                                scope.launch {
+                                    val needsAuth = opt.kind == PermissionKind.ALLOW_ALWAYS || opt.kind == PermissionKind.REJECT_ALWAYS
+                                    val allowed = if (needsAuth) {
+                                        if (activity == null) {
+                                            problem = "Device authentication is required for permanent approvals."
+                                            false
+                                        } else {
+                                            val unavailable = BiometricGuard.availabilityMessage(activity)
+                                            if (unavailable != null) {
+                                                problem = unavailable
+                                                false
+                                            } else {
+                                                BiometricGuard.confirm(
+                                                    activity = activity,
+                                                    title = if (opt.kind == PermissionKind.ALLOW_ALWAYS) "Always allow?" else "Always deny?",
+                                                    subtitle = "Confirm to apply \"${opt.name}\" for \"${question.title}\".",
+                                                )
+                                            }
+                                        }
+                                    } else true
+                                    if (allowed) {
+                                        problem = onAnswer(opt)
+                                    }
+                                    sending = false
+                                }
+                            }
+                        }
+                        if (opt.kind == PermissionKind.ALLOW_ONCE) {
+                            Button(
+                                onClick = onClickOpt,
+                                enabled = !sending,
+                                colors = ButtonDefaults.buttonColors(containerColor = SheprdColors.StatusBlocked),
+                            ) { Text(opt.name, maxLines = 1) }
+                        } else {
+                            FilledTonalButton(onClick = onClickOpt, enabled = !sending) {
+                                Text(opt.name, maxLines = 1)
+                            }
                         }
                     }
                 }
