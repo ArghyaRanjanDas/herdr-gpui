@@ -15,7 +15,9 @@ use super::{
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
     visible_workspace_entries,
-    workspaces::{displayed_workspace_status, workspace_badge, workspace_label, workspace_note},
+    workspaces::{
+        displayed_workspace_status, workspace_badge_with_saved_pr, workspace_label, workspace_note,
+    },
 };
 use crate::direction::Logical;
 use crate::i18n::fl;
@@ -369,7 +371,11 @@ impl SheprdWindow {
                     }
                     space_rows += 1;
                     let id = workspace.id.clone();
-                    let closed_project = self.is_closed_project_row(&endpoint_id, &id, cx);
+                    let closed_record = self.closed_project(&endpoint_id, &id, cx);
+                    let closed_project = closed_record.is_some();
+                    let saved_pr = closed_record
+                        .as_ref()
+                        .and_then(|project| project.pr.as_ref());
                     let press_id = id.clone();
                     let context_id = id.clone();
                     let hover_id = id.clone();
@@ -556,9 +562,10 @@ impl SheprdWindow {
                             },
                             fold,
                             grouped,
-                            badge: workspace_badge(
+                            badge: workspace_badge_with_saved_pr(
                                 workspace,
                                 pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+                                saved_pr,
                                 (
                                     (endpoint_index == 0).then_some(&self.git),
                                     self.config.sidebar_style.change_counts,
@@ -568,6 +575,7 @@ impl SheprdWindow {
                                 theme,
                             ),
                             removing: removing_row,
+                            closed: closed_project,
                             status: shown_status,
                             lines,
                         }),
@@ -626,6 +634,7 @@ impl SheprdWindow {
                         let name = super::accessibility::workspace_name(
                             label,
                             linked,
+                            closed_project,
                             shown_status,
                             muted,
                             row_cx.host,

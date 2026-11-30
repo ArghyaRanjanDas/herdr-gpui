@@ -49,6 +49,7 @@ sidebar-status-unknown = unknown
 # A row's name for screen readers is its parts joined by this separator.
 sidebar-spoken-separator = {", "}
 sidebar-spoken-linked-worktree = linked worktree
+sidebar-spoken-closed-folder = closed folder
 sidebar-spoken-connected = connected
 sidebar-spoken-disconnected = disconnected
 # How many of a device's agents work; $count reads like "2/5".

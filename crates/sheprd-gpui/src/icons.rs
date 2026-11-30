@@ -351,6 +351,7 @@ embedded_icons! {
     "star-full.svg",
     "star.svg",
     "status-bar.svg",
+    "status-closed.svg",
     "status-orbit.svg",
     "status-orca-blocked.svg",
     "status-orca-working.svg",

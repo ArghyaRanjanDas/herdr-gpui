@@ -179,6 +179,7 @@ fn cells_hand_their_state_and_data_to_the_layout() {
             grouped: false,
             badge: None,
             removing: false,
+            closed: false,
             status: snapshot.workspaces[0].status,
             lines: vec![],
         })

@@ -54,12 +54,17 @@ impl SheprdWindow {
 pub(super) fn workspace_name(
     label: &str,
     linked: bool,
+    closed: bool,
     status: AgentStatus,
     muted: bool,
     host: Option<&str>,
 ) -> String {
     let linked = linked.then(|| fl!("sidebar-spoken-linked-worktree"));
-    let status = status_word(status);
+    let status = if closed {
+        Some(fl!("sidebar-spoken-closed-folder"))
+    } else {
+        status_word(status)
+    };
     join([
         Some(label),
         linked.as_deref(),

@@ -80,6 +80,8 @@ pub(super) struct WorkspaceRow<'a> {
     pub(super) badge: Option<RowBadge>,
     /// The checkout is being deleted.
     pub(super) removing: bool,
+    /// A retained folder whose last terminal tab closed; clicking reopens it.
+    pub(super) closed: bool,
     /// Status the row shows. A collapsed group's head takes its most urgent member.
     pub(super) status: AgentStatus,
     /// Daemon token rows, painted in the layout's own frame. Empty keeps its native lines.

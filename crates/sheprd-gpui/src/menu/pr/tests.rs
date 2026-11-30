@@ -229,6 +229,106 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
     assert!(panel - header - tiles < px(35. * rows as f32), "{panel:?}");
 }
 
+#[gpui::test]
+fn closed_folder_renders_closed_mark_and_keeps_clickable_merged_pr_link(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let url = "https://github.com/org/repo/pull/1742";
+    let closed_id = cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            if let Some(snapshot) = view.live.snapshot.as_mut() {
+                std::sync::Arc::make_mut(snapshot).workspaces.truncate(1);
+            }
+        });
+        let scope = crate::browser::scope(&view.read(cx).endpoints[0]);
+        let workspace = sheprd_session::Workspace {
+            ahead_behind: None,
+            branch: Some("worktree/memory".into()),
+            cwd: std::env::temp_dir()
+                .join("sheprd-closed-memory")
+                .to_string_lossy()
+                .into_owned(),
+            custom_label: true,
+            id: "w_closed".into(),
+            keeper: sheprd_session::Keeper::Herdr1,
+            label: "memory".into(),
+            status: sheprd_client::protocol::AgentStatus::Idle,
+            tabs: Vec::new(),
+            tokens: Vec::new(),
+            worktree: Some(sheprd_session::Worktree {
+                key: "/repo/.git".into(),
+                label: "repo".into(),
+                linked: true,
+            }),
+        };
+        let saved_pr = crate::pull_request::SavedPullRequest {
+            number: 1742,
+            url: url.into(),
+            title: "feat(memory): keep merged PR link".into(),
+            state: crate::pull_request::State::Merged,
+            is_draft: false,
+            head_ref_name: "worktree/memory".into(),
+            base_ref_name: "main".into(),
+            additions: 120,
+            deletions: 14,
+            changed_files: 4,
+        };
+        crate::browser::Store::update(cx, |store| {
+            store.remember_closed_project(&scope, "boot", &workspace, Some(saved_pr));
+        });
+        view.update(cx, |_, cx| cx.notify());
+        cx.global::<crate::browser::Store>()
+            .closed_projects(&scope)
+            .next()
+            .unwrap()
+            .id
+            .clone()
+    });
+
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds("workspace-closed").is_some(),
+        "closed folder row must draw the dashed closed-folder mark"
+    );
+    let pr_link = cx
+        .debug_bounds("pr-link-memory")
+        .expect("closed folder row must draw a clickable PR link badge")
+        .center();
+    cx.simulate_click(pr_link, Default::default());
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+
+    // Opening the closed folder's right-click popover also shows the merged PR card.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_closed_project_menu(
+                crate::endpoint::LOCAL,
+                &closed_id,
+                Default::default(),
+                window,
+                cx,
+            );
+            assert!(
+                view.workspace_menu_actions()
+                    .contains(&crate::menu::WorkspaceMenuAction::PullRequest)
+            );
+            assert_eq!(
+                view.menu.pr.value.as_ref().map(|pr| pr.url.as_str()),
+                Some(url)
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    let card = cx
+        .debug_bounds("workspace-pr-card")
+        .expect("closed folder popover must render its kept PR card")
+        .center();
+    cx.simulate_click(card, Default::default());
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+}
+
 /// Explicitly selected running daemon only: no start, focus, resize, input,
 /// credential writes, or terminal surface subscription. Do not log metadata.
 #[cfg(all(feature = "integration-test", target_os = "macos"))]

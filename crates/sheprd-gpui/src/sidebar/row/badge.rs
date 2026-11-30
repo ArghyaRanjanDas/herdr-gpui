@@ -146,6 +146,7 @@ impl RowBadge {
         theme: &Theme,
         layout: &SidebarMetrics,
         details: bool,
+        closed: bool,
     ) -> Div {
         let chipped = self.chipped(layout);
         let shown_counts = self.shown_counts(layout).is_some();
@@ -204,13 +205,27 @@ impl RowBadge {
                         )
                     })
                     .when_some(pr.as_ref(), |line, badge| {
-                        line.child(
-                            div()
-                                .flex_none()
-                                .truncate()
-                                .text_color(rgb(badge.color))
-                                .child(label_text(&badge.label)),
-                        )
+                        let label = div()
+                            .flex_none()
+                            .truncate()
+                            .text_color(rgb(badge.color))
+                            .child(label_text(&badge.label));
+                        if closed && let Some(url) = badge.url.clone() {
+                            let id = format!("pr-link-{key}-{url}");
+                            line.child(
+                                label
+                                    .id(SharedString::from(id))
+                                    .debug_selector(|| format!("pr-link-{key}"))
+                                    .cursor_pointer()
+                                    .hover(|style| style.underline())
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.open_url(&url);
+                                    }),
+                            )
+                        } else {
+                            line.child(label)
+                        }
                     })
                     .when_some(counts.as_ref().filter(|_| inline_counts), |line, badge| {
                         line.child(counts_element(
@@ -279,6 +294,9 @@ pub(in crate::sidebar) struct PrBadge {
     /// What the row shows: the number, and its layer of a GitHub stack.
     pub(in crate::sidebar) label: String,
     pub(in crate::sidebar) color: u32,
+    /// Verified pull request URL, used by closed-folder rows so clicking the
+    /// badge opens the merged PR directly without reopening the folder.
+    pub(in crate::sidebar) url: Option<String>,
 }
 
 impl PrBadge {
@@ -297,6 +315,7 @@ impl PrBadge {
             number,
             label,
             color: crate::pull_request::color(pr, theme),
+            url: (!pr.url.is_empty()).then(|| pr.url.clone()),
         }
     }
 
@@ -308,6 +327,7 @@ impl PrBadge {
             label: number.clone(),
             number,
             color: crate::pull_request::unopened_color(theme),
+            url: None,
         }
     }
 }

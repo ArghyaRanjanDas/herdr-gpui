@@ -321,6 +321,9 @@ impl SheprdWindow {
             for (action, label) in items {
                 panel = panel.child(self.render_workspace_row(action, label, cx));
             }
+            if self.menu.pr.value.is_some() || self.pr_signed_in() {
+                panel = panel.child(self.render_workspace_pr(pr_width, cx));
+            }
             return panel;
         }
         let (tiles, rest) = layout(&items);

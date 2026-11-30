@@ -11,8 +11,8 @@ use crate::{
     endpoint::Endpoint,
     session_model::Sessions,
     sidebar::workspaces::{
-        displayed_workspace_status, visible_workspace_entries, workspace_badge, workspace_entries,
-        workspace_label, workspace_note,
+        displayed_workspace_status, visible_workspace_entries, workspace_badge_with_saved_pr,
+        workspace_entries, workspace_label, workspace_note,
     },
     window::SheprdWindow,
 };
@@ -279,16 +279,19 @@ impl SheprdWindow {
                     "title": origin.title,
                 })
             });
-        let retained = self.is_closed_project_row(&place.endpoint.id, &workspace.id, cx);
+        let closed = self.closed_project(&place.endpoint.id, &workspace.id, cx);
+        let retained = closed.is_some();
+        let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,
             crate::worktree_notes::Notes::of(cx),
             &place.endpoint.id,
         );
         let pr_view = self.endpoint_pr_view(place.index);
-        let badge = workspace_badge(
+        let badge = workspace_badge_with_saved_pr(
             workspace,
             pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+            saved_pr,
             // Only this computer's checkouts are probed; a remote one with
             // the same repository and branch is another checkout.
             (

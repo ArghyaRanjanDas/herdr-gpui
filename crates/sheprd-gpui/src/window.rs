@@ -791,7 +791,7 @@ impl SheprdWindow {
         if self.poll_gitlab_avatars() {
             cx.notify();
         }
-        if self.update_workspace_pr() {
+        if self.update_workspace_pr() | self.sync_closed_project_prs(cx) {
             cx.notify();
         }
         self.publish_remote_pull_requests(cx);

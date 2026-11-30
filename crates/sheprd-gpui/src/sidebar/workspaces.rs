@@ -404,6 +404,18 @@ pub(super) fn workspace_badge(
     (note, muted): (Option<&str>, bool),
     theme: &Theme,
 ) -> Option<RowBadge> {
+    workspace_badge_with_saved_pr(workspace, pr, None, git, marks, (note, muted), theme)
+}
+
+pub(super) fn workspace_badge_with_saved_pr(
+    workspace: &Workspace,
+    pr: Option<(&crate::pull_request::Cache, &crate::pull_request::View)>,
+    saved_pr: Option<&crate::pull_request::SavedPullRequest>,
+    git: (Option<&crate::git::Git>, ChangeCounts),
+    marks: (&crate::teleport::Marks, &str),
+    (note, muted): (Option<&str>, bool),
+    theme: &Theme,
+) -> Option<RowBadge> {
     let input = workspace_git_input(workspace);
     let tracked = git.0.and_then(|git| git.tracked());
     // The live status belongs to the tracked checkout. A row reads it only
@@ -442,13 +454,19 @@ pub(super) fn workspace_badge(
         .map(|tree| tree.key.as_str())
         .zip(workspace.branch.as_deref());
     let Some((key, branch)) = checkout else {
-        return RowBadge::new(
-            None,
-            (git.1 == ChangeCounts::Local)
-                .then(|| focused_counts.or(cached_counts))
-                .flatten()
+        let pr = saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request);
+        let counts = match git.1 {
+            ChangeCounts::PullRequest => pr
+                .as_ref()
+                .map(|pr| Counts::new(pr.additions, pr.deletions)),
+            ChangeCounts::Local => focused_counts
+                .or(cached_counts)
                 .filter(|status| status.additions > 0 || status.deletions > 0)
                 .map(|status| Counts::local(status.additions, status.deletions)),
+        };
+        return RowBadge::new(
+            pr.map(|pr| PrBadge::new(&pr, theme)),
+            counts,
             focused_dirty.or(cached_dirty).unwrap_or(false),
             false,
             false,
@@ -472,8 +490,9 @@ pub(super) fn workspace_badge(
     let ahead = git.and_then(|git| git.ahead(key, branch));
     // Commits past a merged pull request need a new one, so its number and
     // counts give way rather than read as covering them.
-    let unopened =
-        pr.zip(ahead)
+    let unopened = saved_pr.is_none()
+        && pr
+            .zip(ahead)
             .zip(input.as_ref())
             .is_some_and(|(((cache, view), ahead), input)| {
                 cache.unopened_input(view, input, &ahead.head)
@@ -481,7 +500,8 @@ pub(super) fn workspace_badge(
     let pr = pr
         .filter(|_| !unopened)
         .zip(input.as_ref())
-        .and_then(|((cache, view), input)| cache.peek_input(view, input));
+        .and_then(|((cache, view), input)| cache.peek_input(view, input).map(|pr| pr.clone()))
+        .or_else(|| saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request));
     let counts = match counts {
         ChangeCounts::PullRequest => pr
             .as_ref()

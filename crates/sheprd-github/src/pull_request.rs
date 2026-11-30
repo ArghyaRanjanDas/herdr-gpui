@@ -21,9 +21,9 @@ pub use {
     fetch::{fetch, local_checkout, run, run_bytes},
     lookup::Lookup,
     model::{
-        CheckDetail, Input, MergeMethod, Origin, Outcome, PullRequest, ReviewDecision, Standing,
-        State, Tone, clean, fork_branch_number, key_input, key_input_on, repository_input,
-        workspace_input,
+        CheckDetail, Input, MergeMethod, Origin, Outcome, PullRequest, ReviewDecision,
+        SavedPullRequest, Standing, State, Tone, clean, fork_branch_number, key_input,
+        key_input_on, repository_input, workspace_input,
     },
     remote::{Base, Remote, base_repository, remote_repository},
     stack::{Blocker, LAYER_LIMIT, Layer, QueueEntry, QueueState, Stack, Verdict},
