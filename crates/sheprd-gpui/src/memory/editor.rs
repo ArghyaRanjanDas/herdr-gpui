@@ -33,6 +33,8 @@ impl SheprdWindow {
             fl!("memory-tab-new")
         } else if let Some((_, entry)) = selected {
             fl!("memory-tab-entry", id = entry.id)
+        } else if let Some(sel) = &page.selected {
+            fl!("memory-tab-entry", id = sel.id)
         } else {
             fl!("memory-title")
         };
@@ -195,7 +197,8 @@ impl SheprdWindow {
         let validation = draft.validate();
         let has_typed =
             !draft.text.is_empty() || !draft.details.is_empty() || !draft.name.is_empty();
-        let dirty = page.creating || selected.is_some_and(|(_, entry)| draft.differs_from(entry));
+        let dirty =
+            page.is_locally_dirty() || selected.is_some_and(|(_, entry)| draft.differs_from(entry));
         let can_save = !page.saving && dirty && validation.is_ok();
         let repo_label = self
             .memory

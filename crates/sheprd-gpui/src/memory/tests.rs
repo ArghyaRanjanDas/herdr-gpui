@@ -737,4 +737,92 @@ fn missing_entry_save_and_overlapping_refresh_preserve_edits(cx: &mut gpui::Test
         after_pin.iter().find(|e| e.id == keeper_id).unwrap().pinned,
         "overlapping refresh must not prevent pin commit"
     );
+
+    // 3. A failed refresh (empty entries + repo.error) while editing an unnamed
+    //    entry must preserve the original selected ID and NOT switch to Create
+    //    mode, so a later Save updates in place instead of inserting a duplicate.
+    let unnamed_id = {
+        let mut store = Memory::open(&db).unwrap();
+        store
+            .add(
+                &New {
+                    name: None,
+                    kind: Kind::Fact,
+                    text: "Unnamed original note",
+                    details: None,
+                    pinned: false,
+                    branch: None,
+                },
+                1_700_000_020,
+            )
+            .unwrap()
+            .id()
+    };
+    let with_unnamed = sample_repo(
+        "herdr-gpui",
+        db.clone(),
+        Memory::open(&db).unwrap().list_all().unwrap(),
+    );
+    let count_before = with_unnamed.entries.len();
+    view.update(cx, |view, cx| {
+        view.install_memory_repos(vec![with_unnamed.clone()], cx);
+        view.select_memory_entry(
+            EntryRef {
+                repo: repo_dir.clone(),
+                id: unnamed_id,
+            },
+            cx,
+        );
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Unnamed edited across transient read failure".to_owned();
+        }
+    });
+    cx.run_until_parked();
+
+    // Simulate a failed database read returning empty entries and an error.
+    let mut failed_read = sample_repo("herdr-gpui", db.clone(), Vec::new());
+    failed_read.error = Some("database is locked".to_owned());
+    view.update(cx, |view, cx| {
+        view.install_memory_repos(vec![failed_read], cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let page = view.memory.page.as_ref().unwrap();
+        assert!(!page.creating, "failed read must not switch to Create mode");
+        assert_eq!(
+            page.selected,
+            Some(EntryRef {
+                repo: repo_dir.clone(),
+                id: unnamed_id,
+            })
+        );
+        assert_eq!(
+            page.draft.as_ref().unwrap().text,
+            "Unnamed edited across transient read failure"
+        );
+    });
+
+    // Subsequent successful refresh keeps the edit bound to the same ID; Save
+    // updates that row in place with no duplicate inserted.
+    view.update(cx, |view, cx| {
+        view.install_memory_repos(vec![with_unnamed], cx);
+        view.save_memory_draft(cx);
+    });
+    cx.run_until_parked();
+    let final_entries = Memory::open(&db).unwrap().list_all().unwrap();
+    assert_eq!(
+        final_entries.len(),
+        count_before,
+        "saving after a transient failed read must update in place, not duplicate"
+    );
+    assert_eq!(
+        final_entries
+            .iter()
+            .find(|e| e.id == unnamed_id)
+            .unwrap()
+            .text,
+        "Unnamed edited across transient read failure"
+    );
 }

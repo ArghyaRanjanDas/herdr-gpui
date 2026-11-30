@@ -459,10 +459,18 @@ impl SheprdWindow {
             }
             return;
         }
-        // If an entry vanished externally while the user had unsaved edits open,
-        // keep their text available as a new draft instead of overwriting it.
+        // If the user has unsaved edits open and the entry is not currently in
+        // `repos`, never discard their draft. Only promote to Create mode once a
+        // successful read of that repository confirms the entry is gone; a failed
+        // or missing read keeps the original selected ID so a later Save updates
+        // in place instead of inserting a duplicate.
         if !hidden_selected && page.is_locally_dirty() && page.draft.is_some() {
-            if let Some(page) = &mut self.memory.page {
+            let confirmed_gone = page.selected.as_ref().is_some_and(|sel| {
+                self.memory
+                    .repo(&sel.repo)
+                    .is_some_and(|repo| repo.error.is_none())
+            });
+            if confirmed_gone && let Some(page) = &mut self.memory.page {
                 page.creating = true;
                 page.create_epoch = page.create_epoch.wrapping_add(1);
                 page.selected = None;
