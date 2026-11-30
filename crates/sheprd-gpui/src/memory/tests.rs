@@ -520,3 +520,63 @@ fn cancel_new_refresh_save_pin_narrow_and_quit_flush_invariants(cx: &mut gpui::T
     assert_eq!(saved_on_quit.text, "Queued save before quit");
     assert!(final_entries.iter().all(|e| e.id != 2));
 }
+
+#[gpui::test]
+fn narrow_compact_nav_caps_height_with_many_long_branches(cx: &mut gpui::TestAppContext) {
+    let entries: Vec<Entry> = (1..=40)
+        .map(|i| {
+            let branch = format!("feature/very-long-branch-name-for-worktree-{i:02}-verification");
+            sample_entry(
+                i,
+                Kind::Handoff,
+                Some(&branch),
+                None,
+                &format!("Branch note {i}"),
+                false,
+            )
+        })
+        .collect();
+    let repo = sample_repo("herdr-gpui", PathBuf::from("/tmp/many.sqlite3"), entries);
+
+    let (_view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.sidebar_style.activity_bar = true;
+        view.show_activity_panel(ActivityPanel::Memory, window, cx);
+        view.ensure_memory_page(cx);
+        view.install_memory_repos(vec![repo.clone()], cx);
+        view
+    });
+
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(740.)));
+    cx.run_until_parked();
+
+    let nav = cx.debug_bounds("memory-compact-nav").unwrap();
+    assert!(
+        f32::from(nav.size.height) <= 128.5,
+        "compact nav grew unboundedly with 40 branches: {nav:?}"
+    );
+    let list = cx.debug_bounds("memory-list").unwrap();
+    assert!(
+        f32::from(list.size.height) >= 400.,
+        "entry list squeezed out by compact nav: {list:?}"
+    );
+    let save = cx.debug_bounds("memory-save-button").unwrap();
+    assert!(
+        f32::from(save.right()) <= 640. && f32::from(save.bottom()) <= 740.,
+        "Save button pushed out of viewport: {save:?}"
+    );
+
+    // Also check a short compact window (500x400): nav caps at 30% (120px).
+    cx.simulate_resize(gpui::size(gpui::px(500.), gpui::px(400.)));
+    cx.run_until_parked();
+    let short_nav = cx.debug_bounds("memory-compact-nav").unwrap();
+    assert!(
+        f32::from(short_nav.size.height) <= 120.5,
+        "compact nav exceeded 30% of short viewport: {short_nav:?}"
+    );
+    let short_list = cx.debug_bounds("memory-list").unwrap();
+    assert!(
+        f32::from(short_list.size.height) >= 200.,
+        "entry list unreachable in short compact window: {short_list:?}"
+    );
+}
