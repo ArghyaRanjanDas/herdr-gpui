@@ -28,6 +28,7 @@ pub(crate) mod selection;
 mod sent;
 mod settings;
 mod shortcuts;
+mod spoken;
 mod summary;
 mod text;
 mod uploads;
@@ -495,13 +496,15 @@ impl SheprdWindow {
                                     .map(|content| self.chat_column(content)),
                             )
                             .when(chat.input() != ChatInput::Terminal, |view| {
-                                view.child(self.chat_column(self.render_chat_composer(chat, cx)))
+                                view.pb(self.backend_label_height())
+                                    .child(self.chat_column(self.render_chat_composer(chat, cx)))
                             }),
                     )
                     .children(self.render_chat_rail(chat, bounds, cx)),
             )
             .children(self.render_chat_screen(chat, cx))
             .children(self.render_chat_viewer(chat, bounds, cx))
+            .children(self.render_chat_voice(chat, cx))
             .into_any_element()
     }
 

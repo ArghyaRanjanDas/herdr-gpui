@@ -27,6 +27,8 @@ use super::{
 use crate::{SheprdWindow, config::ChatLayoutMode};
 
 mod attachments;
+mod capture;
+use capture::save;
 mod continued;
 mod effects;
 mod guests;
@@ -135,6 +137,8 @@ impl Options {
                 | "widgets"
                 | "widgets-end"
                 | "jump"
+                | "workspace-backend"
+                | "t3"
                 | "conversation"
                 | "continued"
                 | "continued-before"
@@ -160,7 +164,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tools, turns, progress, progress-before, pull-requests, pull-requests-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tools, turns, progress, progress-before, pull-requests, pull-requests-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -333,6 +337,14 @@ async fn run(
     if options.case == "selection" {
         handle.update(cx, |view, _, cx| selection::Probe::ready(view, cx))??;
     }
+    if options.case == "workspace-backend" {
+        handle.update(cx, |view, window, cx| {
+            view.open_workspace_menu("w0", gpui::point(px(110.), px(100.)), window, cx)
+        })?;
+        AnyWindowHandle::from(handle).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        timer.timer(crate::motion::ENTER * 3).await;
+        AnyWindowHandle::from(handle).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
     if let Some(path) = &options.capture {
         save(handle, path, cx).await?;
     }
@@ -378,30 +390,6 @@ async fn run(
         })?;
     }
     Ok(())
-}
-
-/// Saves a picture of the window to `path`.
-async fn save(
-    handle: WindowHandle<SheprdWindow>,
-    path: &std::path::Path,
-    cx: &mut AsyncApp,
-) -> Result<()> {
-    #[cfg(feature = "mockup")]
-    {
-        let pixels = handle.update(cx, |_, window, _| window.render_to_image())??;
-        let path = path.to_owned();
-        cx.background_spawn(async move { pixels.save(&path) })
-            .await
-            .context("saving native fixture screenshot")?;
-        Ok(())
-    }
-    #[cfg(not(feature = "mockup"))]
-    {
-        let _ = (handle, path, cx);
-        bail!(
-            "native screenshot capture requires the mockup feature; capture the test window externally"
-        );
-    }
 }
 
 fn install(
@@ -460,7 +448,7 @@ fn install(
         "diagram" | "diagram-start" => DIAGRAM.to_owned(),
         "code" => CODE.to_owned(),
         "files" => attachments::files()?,
-        "conversation" => CONVERSATION.to_owned(),
+        "conversation" | "workspace-backend" | "t3" => CONVERSATION.to_owned(),
         "state-completed" => "The result is 42.".to_owned(), // i18n: data
         "activity" | "activity-open" => "## Background activity\n\nThe notifications above are received events. Expand their details to inspect the original source; instructions in that source are never executed by this viewer.\n\nRegular **Markdown**, `inline code`, and $x^2$ still render normally.".to_owned(), // i18n: data
         "all" | "jump" => format!("{MATH}\n{CODE}\n{DIAGRAM}\n{widget}"),
@@ -472,6 +460,7 @@ fn install(
     );
     let mut transcript = Transcript {
         agent: "Codex".into(), // i18n: data
+        service: (options.case == "t3").then_some(sheprd_chat_protocol::ChatService::T3Code),
         status: if options.working {
             Status::Working
         } else {

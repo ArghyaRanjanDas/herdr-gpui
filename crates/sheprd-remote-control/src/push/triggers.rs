@@ -215,15 +215,16 @@ pub(crate) fn decide(
             if before.auto_accept {
                 return None;
             }
+            let summary = body(excerpt(&permission.title), None);
+            let mut permission = permission.clone();
+            if !shown {
+                permission.title.clear();
+                permission.question = None;
+            }
             let title = format!("{} needs an answer", chat.agent);
             Some(Notification {
-                permission: Some(permission.clone()),
-                ..Notification::new(
-                    chat,
-                    Kind::Question,
-                    title,
-                    body(excerpt(&permission.title), None),
-                )
+                permission: Some(permission),
+                ..Notification::new(chat, Kind::Question, title, summary)
             })
         }
         Change::PermissionResolved { id } => {

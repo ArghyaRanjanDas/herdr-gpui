@@ -37,6 +37,12 @@ pub enum ChatCommand {
     /// The pull requests the caller's chat lists in its rail, as the agent
     /// of that chat.
     PullRequests(ChatPrCommand),
+    /// Open voice mode over a pane's chat (`On`), or end it (`Off`).
+    Voice {
+        switch: Switch,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
     /// Show the chat view over a pane (`On`), or its terminal (`Off`).
     View {
         switch: Switch,
@@ -101,6 +107,10 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("unread") => {
             let (switch, pane) = pane_switch(args, "chat unread")?;
             return Ok(ChatCommand::Unread { switch, pane });
+        }
+        Some("voice") => {
+            let (switch, pane) = pane_switch(args, "chat voice")?;
+            return Ok(ChatCommand::Voice { switch, pane });
         }
         Some("convert") => {
             return Ok(ChatCommand::Convert {

@@ -14,6 +14,7 @@ fn finished_tab_operations_and_replies_round_trip() {
         caller: false,
         mirror: false,
         panes: vec![TabPaneInfo {
+            backend: Some("herdr-core".into()),
             id: "t2".into(),
             caller: false,
             agent: Some("claude".into()),

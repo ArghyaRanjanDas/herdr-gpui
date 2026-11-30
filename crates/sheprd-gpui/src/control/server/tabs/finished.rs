@@ -55,6 +55,11 @@ fn pane_info(
         None => (PaneLifecycle::Unknown, None),
     };
     TabPaneInfo {
+        backend: Some(
+            sheprd_backend::TerminalBackend::owner(terminal)
+                .name()
+                .into(),
+        ),
         id: terminal.as_str().to_owned(),
         caller: caller_terminal == Some(terminal),
         agent: info.and_then(sheprd_core_client::agent_name),

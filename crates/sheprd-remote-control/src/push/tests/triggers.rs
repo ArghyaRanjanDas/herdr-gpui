@@ -1,8 +1,8 @@
 use super::*;
 use crate::push::triggers::{EXCERPT_CHARS, excerpt, sentences, tag};
 use sheprd_chat_protocol::{
-    Change, Cost, Entry, EntryId, EntryKind, NoticeLevel, Permission, PermissionId, Status,
-    Transcript, TurnEnd, TurnSummary, Usage,
+    Change, Cost, Entry, EntryId, EntryKind, NoticeLevel, Permission, PermissionId, Question,
+    QuestionOption, Status, Transcript, TurnEnd, TurnSummary, Usage,
 };
 
 const CHAT: Chat<'static> = Chat {
@@ -70,8 +70,18 @@ fn turn(end: TurnEnd) -> Change {
 #[test]
 fn a_permission_is_an_urgent_question() {
     let before = Transcript::new("Claude");
+    let mut asked = permission(1, "Run rm -rf target");
+    asked.question = Some(Question {
+        header: Some("Cleanup".to_owned()),
+        multiple: false,
+        options: vec![QuestionOption {
+            description: Some("Remove build outputs".to_owned()),
+            label: "Clean".to_owned(),
+        }],
+        text: "Run rm -rf target".to_owned(),
+    });
     let change = Change::PermissionAsked {
-        permission: permission(1, "Run rm -rf target"),
+        permission: asked.clone(),
     };
     let generic = decide(&CHAT, &before, &change, Privacy::Generic).unwrap();
     assert_eq!(generic.kind, Kind::Question);
@@ -81,9 +91,13 @@ fn a_permission_is_an_urgent_question() {
     assert_eq!(generic.body, "");
     assert_eq!(generic.subtitle, "herdr-gpui \u{b7} remote plan");
     assert_eq!(generic.tag, "chat-w1-p3");
+    let generic_permission = generic.permission.as_ref().unwrap();
+    assert_eq!(generic_permission.title, "");
+    assert_eq!(generic_permission.question, None);
 
     let excerpt = decide(&CHAT, &before, &change, Privacy::Excerpt).unwrap();
     assert_eq!(excerpt.body, "Run rm -rf target");
+    assert_eq!(excerpt.permission, Some(asked));
 }
 
 #[test]

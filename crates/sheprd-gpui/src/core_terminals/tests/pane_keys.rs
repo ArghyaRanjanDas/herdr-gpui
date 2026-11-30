@@ -84,3 +84,26 @@ fn a_drag_held_through_equalize_never_moves_another_split() {
     let now = SplitDrag::at(tab, panes.root(), &[true]).unwrap();
     assert_ne!(held, now);
 }
+
+#[gpui::test]
+fn backend_overlay_tracks_the_focused_split_in_one_corner(cx: &mut TestAppContext) {
+    use crate::sidebar::layout_tests::full_draw;
+    use gpui::{px, size};
+
+    let (view, cx, tab) =
+        window_with_split(cx, &["t1", "tmux-00000000-0000-4000-8000-000000000001"]);
+    cx.simulate_resize(size(px(580.), px(470.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.show_browser_tab(tab, window, cx));
+        full_draw(window, cx).clear(cx);
+    });
+    let first = cx.debug_bounds("tab-backend").unwrap();
+    let group = cx.debug_bounds("group").unwrap();
+    assert!(group.contains(&first.center()));
+    run(&view, cx, Command::NextPane);
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let next = cx.debug_bounds("tab-backend").unwrap();
+    assert!(next.size.width < first.size.width, "tmux replaces Herdr 2");
+    assert_eq!(first.right(), next.right());
+    assert_eq!(first.bottom(), next.bottom());
+}

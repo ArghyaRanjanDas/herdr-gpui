@@ -92,6 +92,23 @@ fn phone_target_comes_from_authentication_and_is_cleared_for_web_clients() {
     }
 }
 
+#[test]
+fn a_prompt_keeps_only_spoken_from_what_the_phone_claims() {
+    let device = DeviceId("authenticated-phone".into());
+    let typed = Origin::new(Device::PhoneApp, Via::Relay);
+    let mut claimed = Origin::new(Device::Desktop, Via::Local);
+    claimed.phone = Some("another-phone".into());
+    claimed.spoken = true;
+    let origin = TypedFrom::prompt(typed.clone(), Some(&claimed), &device);
+    assert_eq!(origin.device, Device::PhoneApp);
+    assert_eq!(origin.via, Via::Relay);
+    assert_eq!(origin.phone.as_deref(), Some("authenticated-phone"));
+    assert!(origin.spoken);
+    assert!(!TypedFrom::prompt(typed.clone(), None, &device).spoken);
+    claimed.spoken = false;
+    assert!(!TypedFrom::prompt(typed, Some(&claimed), &device).spoken);
+}
+
 #[tokio::test]
 async fn two_authenticated_phones_get_distinct_prompt_targets() {
     let dir = tempfile::tempdir().unwrap();

@@ -759,6 +759,7 @@ impl Render for SheprdWindow {
                 },
                 _ => self.render_stand_in(slot, &shown, owns_keyboard, cx),
             };
+            let body = self.with_backend_label(body, &shown, slot, terminal_slot == Some(slot), cx);
             let ends = merged.then(|| crate::titlebar::Ends::of(slot.index, count));
             let reach = Reach::of(&pages, slot.index);
             groups.push(self.render_group(slot, body, ends, reach, window, cx));

@@ -76,7 +76,7 @@ fn config() -> Config {
         cwd: PathBuf::from("/work"),
         exit_with_agent: false,
         gemini_auth_method: None,
-        given: crate::thread_mcp::Given::Not,
+        given: crate::mcp::Given::Not,
         harness: Some(Agent::Claude),
         history: None,
         known: Default::default(),

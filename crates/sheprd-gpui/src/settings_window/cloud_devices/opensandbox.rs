@@ -83,6 +83,16 @@ fn texts(values: &OpenSandboxFields) -> [&str; 4] {
 }
 
 impl OpenSandboxCard {
+    pub(super) fn sync_appearance(
+        &self,
+        config: &Config,
+        theme: &crate::config::Theme,
+        cx: &mut App,
+    ) {
+        super::sync_inputs(&self.fields, config, theme, cx);
+        super::sync_inputs(std::slice::from_ref(&self.token), config, theme, cx);
+    }
+
     fn new(
         config: &Config,
         theme: &crate::config::Theme,

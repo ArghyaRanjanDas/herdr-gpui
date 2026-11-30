@@ -262,17 +262,10 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// The MCP servers an ACP agent's session gets: the one reading the
-    /// chat's thread, when the agent takes it in its session.
+    /// chat's thread and those the chat was started with, when the agent
+    /// takes them in its session.
     fn mcp_servers(&self) -> Vec<wire::McpServer> {
-        match &self.config.given {
-            crate::thread_mcp::Given::InSession(server) => {
-                vec![wire::McpServer::Stdio(
-                    wire::McpServerStdio::new(crate::thread_mcp::NAME, &server.program)
-                        .args(server.args.clone()),
-                )]
-            }
-            _ => Vec::new(),
-        }
+        self.config.given.in_session()
     }
 
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {

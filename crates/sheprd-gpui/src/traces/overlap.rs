@@ -106,7 +106,7 @@ impl SheprdWindow {
         };
         let mut cache = std::mem::take(&mut page.overlap.cache);
         let read = cx.background_executor().spawn(async move {
-            let store = Store::open(&path.ok_or(sheprd_traces::Error::NoStateDirectory)?)?;
+            let store = Store::open_for_read(&path.ok_or(sheprd_traces::Error::NoStateDirectory)?)?;
             let ids = ids
                 .as_ref()
                 .map(|ids| ids.iter().map(String::as_str).collect::<Vec<_>>());

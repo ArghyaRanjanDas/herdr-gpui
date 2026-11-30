@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::{
+    FcmToken,
     attest::Verifier,
     credential::{DeviceId, Issuer},
     handle::{Keyring, key_id},
@@ -27,6 +28,7 @@ mod counters;
 mod credential;
 mod dashboard;
 mod devices;
+mod fcm;
 mod handle;
 mod handle_fixture;
 mod limit;
@@ -100,11 +102,13 @@ fn request(handle: String, push_type: PushType) -> PushRequest {
     }
 }
 
-/// Stands in for APNs: records pushes, and answers from a script, then with
-/// success.
+/// Stands in for APNs and FCM: records pushes, and answers from a script, then
+/// with success.
 #[derive(Clone, Default)]
 struct Apple {
     answers: Arc<Mutex<VecDeque<sheprd_apns::Result<Outcome>>>>,
+    fcm_answers: Arc<Mutex<VecDeque<crate::fcm::Result<Outcome>>>>,
+    fcm_sent: Arc<Mutex<Vec<(FcmToken, Push)>>>,
     sent: Arc<Mutex<Vec<(DeviceToken, Push)>>>,
 }
 
@@ -113,8 +117,16 @@ impl Apple {
         self.answers.lock().unwrap().push_back(answer);
     }
 
+    fn answer_fcm(&self, answer: crate::fcm::Result<Outcome>) {
+        self.fcm_answers.lock().unwrap().push_back(answer);
+    }
+
     fn sent(&self) -> Vec<(DeviceToken, Push)> {
         self.sent.lock().unwrap().clone()
+    }
+
+    fn fcm_sent(&self) -> Vec<(FcmToken, Push)> {
+        self.fcm_sent.lock().unwrap().clone()
     }
 }
 
@@ -130,6 +142,23 @@ impl Gateway for Apple {
             .unwrap()
             .push((token.clone(), push.clone()));
         self.answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Ok(Outcome::Delivered))
+    }
+
+    async fn post_fcm(
+        &self,
+        token: &FcmToken,
+        push: &Push,
+        _now_s: u64,
+    ) -> crate::fcm::Result<Outcome> {
+        self.fcm_sent
+            .lock()
+            .unwrap()
+            .push((token.clone(), push.clone()));
+        self.fcm_answers
             .lock()
             .unwrap()
             .pop_front()

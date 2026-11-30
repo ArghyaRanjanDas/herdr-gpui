@@ -328,6 +328,18 @@ ios-testflight: ios-fleet-ffi
 ios-mockups appearance="dark" round="2":
     ios/Mockups/render.sh {{appearance}} {{round}}
 
+# The Android app (android/README.md).
+android-fleet-ffi:
+    bash android/tools/build-fleet-ffi.sh
+
+# Pure-JVM Kotlin module tests against the daemon's Rust fixtures and vectors.
+android-test:
+    cd android && ./gradlew :core-tunnel:test :core-model:test :core-nearby:test :core-relay:test :core-terminal:test :core-github:test :core-voice:test :core-fleet-log:test
+
+# Assemble the Android debug APK.
+android-build:
+    cd android && ./gradlew :app:assembleDebug
+
 test-mockup-wait:
     python3 .claude/skills/gpui-mockup/scripts/test_wait.py
 

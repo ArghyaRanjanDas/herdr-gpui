@@ -111,7 +111,7 @@ fn a_whole_turn_reaches_the_transcript_through_the_bridge() {
         cwd: PathBuf::from("/work"),
         exit_with_agent: false,
         gemini_auth_method: None,
-        given: crate::thread_mcp::Given::Not,
+        given: crate::mcp::Given::Not,
         harness: Some(crate::agents::Agent::Claude),
         history: None,
         known: Default::default(),

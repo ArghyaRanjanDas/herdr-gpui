@@ -52,6 +52,14 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+    /// Opens voice mode over a pane's chat (`on`), which listens on the
+    /// microphone and reads the answers aloud, or ends it (`off`).
+    Voice {
+        switch: Switch,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default)]
+        pane: Option<String>,
+    },
 }
 
 /// The longest brief `chat new` carries, in bytes: one of newlines, which
@@ -80,6 +88,10 @@ pub enum InputMode {
 /// One chat pane of the window's selected host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     pub pane_id: String,
     pub agent: String,
     /// "starting", "idle", "working", "blocked", "failed", or "exited".
@@ -123,6 +135,11 @@ pub enum Reply {
     Unread {
         pane_id: String,
         unread: bool,
+    },
+    /// Whether voice mode is open over the pane's chat now.
+    Voice {
+        pane_id: String,
+        on: bool,
     },
     /// The chat's tab was asked for; it attaches once its program reports.
     Started {

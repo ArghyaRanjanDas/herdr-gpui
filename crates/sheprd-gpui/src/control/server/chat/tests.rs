@@ -6,6 +6,7 @@ mod core_routing;
 mod favorite;
 mod like;
 mod unread;
+mod voice;
 use crate::{
     control::protocol::{Caller, chat::Reply},
     sidebar::layout_tests::fixture_window,

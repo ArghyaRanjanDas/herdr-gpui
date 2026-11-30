@@ -254,7 +254,7 @@ impl SheprdWindow {
             }
             let live = if selected { &self.live } else { &endpoint.live };
             // Herdr 1's workspaces, then those the app keeps for Herdr 2.
-            let sessions = self.sessions(endpoint_index);
+            let sessions = self.sidebar_sessions(endpoint_index, cx);
             if sessions.is_empty() {
                 continue;
             }
@@ -276,18 +276,40 @@ impl SheprdWindow {
                     .then(|| crate::session_model::Sessions::front_of(keeper, session, kept_front))
                     .flatten();
                 let workspaces = &session.workspaces;
-                let entries = visible_workspace_entries(workspaces, collapsed_repos);
-                let drag = self.workspace_drag.as_ref().filter(|drag| {
-                    selected && drag.keeper == keeper && drag.previewing(workspaces)
-                });
+                let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
+                    workspaces,
+                    collapsed_repos,
+                    &self.config.sidebar_style.workspace_groups,
+                );
+                let entries = visible_workspace_entries(
+                    workspaces,
+                    collapsed_repos,
+                    &self.config.sidebar_style.workspace_groups,
+                );
+                // Retained rows follow all live rows and have no daemon reorder target.
+                let live_rows = &workspaces[..workspaces
+                    .iter()
+                    .position(|row| self.is_closed_project_row(&endpoint_id, &row.id, cx))
+                    .unwrap_or(workspaces.len())];
+                let drag = self
+                    .workspace_drag
+                    .as_ref()
+                    .filter(|drag| selected && drag.keeper == keeper && drag.previewing(live_rows));
                 let floating = drag.is_some_and(|drag| drag.floating());
-                let plan = drag.and_then(|drag| Plan::new(workspaces, &drag.workspace));
+                let plan = drag.and_then(|drag| {
+                    Plan::new(
+                        workspaces,
+                        live_rows.len(),
+                        &self.config.sidebar_style.workspace_groups,
+                        &drag.workspace,
+                    )
+                });
                 // Each unit's shift for the drop in preview, from the heights the
                 // last frame laid out: shifting moves rows, never resizes them.
                 let base = space_rows;
                 let shifts = plan.as_ref().map_or_else(Vec::new, |plan| {
                     drop_requests = (0..=plan.len())
-                        .map(|slot| plan.request(workspaces, slot))
+                        .map(|slot| plan.request(live_rows, slot))
                         .collect();
                     drop_dragged = plan.dragged();
                     let mut heights = vec![0.; plan.len()];
@@ -347,6 +369,7 @@ impl SheprdWindow {
                     }
                     space_rows += 1;
                     let id = workspace.id.clone();
+                    let closed_project = self.is_closed_project_row(&endpoint_id, &id, cx);
                     let press_id = id.clone();
                     let context_id = id.clone();
                     let hover_id = id.clone();
@@ -371,7 +394,12 @@ impl SheprdWindow {
                     let folds = fold.as_ref().map(|fold| fold.collapsed).zip(fold_toggle);
                     let label = workspace_label(workspace, indented);
                     let shown_status = if self.config.usage.inline {
-                        displayed_workspace_status(workspaces, workspace, collapsed_repos)
+                        displayed_workspace_status(
+                            workspaces,
+                            workspace,
+                            collapsed_repos,
+                            &folder_statuses,
+                        )
                     } else {
                         workspace.status
                     };
@@ -562,6 +590,16 @@ impl SheprdWindow {
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
+                            if closed_project {
+                                this.open_closed_project_menu(
+                                    &context_endpoint,
+                                    &context_id,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                                return;
+                            }
                             if this.navigate_endpoint(
                                 &context_endpoint,
                                 NavigationTarget::Workspace(&context_id),
@@ -598,17 +636,14 @@ impl SheprdWindow {
                         row.debug_selector(|| format!("workspace-{endpoint_id}-{id}"))
                     })
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        let selected = this.navigate_endpoint(
-                            &navigate_endpoint,
-                            NavigationTarget::Workspace(&id),
-                            cx,
-                        );
+                        let selected =
+                            this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
                         window.focus(&this.focus, cx);
                         // The first click of a double-click has already selected
                         // the row, so the second only opens the rename dialog its
                         // menu's Rename opens, which takes focus. The fold chevron
                         // stops its clicks, so folding fast never renames.
-                        if selected && event.click_count() == 2 {
+                        if selected && !closed_project && event.click_count() == 2 {
                             this.open_workspace_dialog_for(
                                 &id,
                                 crate::menu::WorkspaceAction::Rename,
@@ -622,14 +657,17 @@ impl SheprdWindow {
                     // another endpoint's menu would have to select it first, and
                     // resting the pointer must not switch which daemon is shown.
                     // The feature is opt-in, so rows stay unarmed without it.
-                    .when(selected && self.config.features.sidebar_hover_menu, |row| {
-                        row.on_hover(cx.listener(move |this, hovered: &bool, window, _| {
-                            this.hover_workspace(&hover_id, *hovered, window);
-                        }))
-                    })
+                    .when(
+                        selected && !closed_project && self.config.features.sidebar_hover_menu,
+                        |row| {
+                            row.on_hover(cx.listener(move |this, hovered: &bool, window, _| {
+                                this.hover_workspace(&hover_id, *hovered, window);
+                            }))
+                        },
+                    )
                     // Holding a press lifts the row for reordering. Another
                     // endpoint's rows would have to select it first.
-                    .when(selected, |row| {
+                    .when(selected && !closed_project, |row| {
                         row.on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, _, cx| {

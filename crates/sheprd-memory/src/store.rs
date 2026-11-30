@@ -81,12 +81,12 @@ impl Memory {
     /// and migrates it to [`SCHEMA_VERSION`].
     pub fn open(path: &Path) -> Result<Self> {
         sheprd_client::private_file::prepare(path)?;
-        Self::with(Connection::open(path)?)
+        Self::with(Connection::open(path)?, true)
     }
 
     #[cfg(test)]
     pub(crate) fn in_memory() -> Result<Self> {
-        Self::with(Connection::open_in_memory()?)
+        Self::with(Connection::open_in_memory()?, false)
     }
 
     #[cfg(test)]
@@ -94,21 +94,39 @@ impl Memory {
         &self.connection
     }
 
-    fn with(mut connection: Connection) -> Result<Self> {
+    fn with(mut connection: Connection, on_disk: bool) -> Result<Self> {
         connection.busy_timeout(BUSY_TIMEOUT)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if found > SCHEMA_VERSION {
             return Err(Error::NewerSchema {
                 found,
                 known: SCHEMA_VERSION,
             });
         }
-        if found < 1 {
-            transaction.execute_batch(SCHEMA_V1)?;
-            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        if on_disk {
+            let mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+            if !mode.eq_ignore_ascii_case("wal") {
+                connection.pragma_update(None, "journal_mode", "wal")?;
+            }
         }
-        transaction.commit()?;
+        if found < SCHEMA_VERSION {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if found > SCHEMA_VERSION {
+                return Err(Error::NewerSchema {
+                    found,
+                    known: SCHEMA_VERSION,
+                });
+            }
+            if found < 1 {
+                transaction.execute_batch(SCHEMA_V1)?;
+                transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            transaction.commit()?;
+        }
         Ok(Self { connection })
     }
 
@@ -219,7 +237,7 @@ impl Memory {
     /// most `limit`.
     pub fn list(&self, scope: Scope<'_>, limit: usize) -> Result<Vec<Entry>> {
         let (all, branch) = scope_params(scope);
-        let mut statement = self.connection.prepare(&format!(
+        let mut statement = self.connection.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM memories m WHERE {IN_SCOPE} \
              ORDER BY m.pinned DESC, m.used_at DESC, m.id DESC LIMIT ?3"
         ))?;
@@ -243,6 +261,13 @@ impl Memory {
         if words.is_empty() {
             return Ok(Vec::new());
         }
+        let Some(now) = touch else {
+            let mut found = matching(&self.connection, scope, &words.join(" AND "), limit)?;
+            if found.is_empty() && words.len() > 1 {
+                found = matching(&self.connection, scope, &words.join(" OR "), limit)?;
+            }
+            return Ok(found);
+        };
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -250,10 +275,8 @@ impl Memory {
         if found.is_empty() && words.len() > 1 {
             found = matching(&transaction, scope, &words.join(" OR "), limit)?;
         }
-        if let Some(now) = touch {
-            for entry in &found {
-                self::touch(&transaction, entry.id, now)?;
-            }
+        for entry in &found {
+            self::touch(&transaction, entry.id, now)?;
         }
         transaction.commit()?;
         Ok(found)
@@ -392,14 +415,14 @@ fn evict(transaction: &Transaction<'_>) -> Result<()> {
 }
 
 fn matching(
-    transaction: &Transaction<'_>,
+    connection: &Connection,
     scope: Scope<'_>,
     query: &str,
     limit: usize,
 ) -> Result<Vec<Entry>> {
     let (all, branch) = scope_params(scope);
     // Name hits weigh most, then text, then details.
-    let mut statement = transaction.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid \
          WHERE memories_fts MATCH ?4 AND {IN_SCOPE} \
          ORDER BY bm25(memories_fts, 3.0, 2.0, 1.0), m.pinned DESC, m.used_at DESC LIMIT ?3"

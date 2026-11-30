@@ -2,7 +2,10 @@
 //! popover and the dialogs it opens: each draws only translated messages,
 //! except for names: the workspace's, its branch, and the checkout's path.
 use super::*;
-use crate::i18n::leak_tests::{assert_translated, draw, under_en_xa};
+use crate::i18n::{
+    fl,
+    leak_tests::{assert_translated, draw, uncut, under_en_xa},
+};
 use gpui::{Entity, VisualTestContext, px, size};
 
 /// The window with the sidebar fixture's workspaces, connected.
@@ -73,11 +76,19 @@ fn the_workspace_popover_and_its_dialogs_show_only_messages_under_en_xa() {
         for workspace in ["w3", "w4"] {
             popover(&view, cx, workspace);
             let data = names(&view, cx);
-            assert_translated(
-                &format!("Workspace popover on {workspace}"),
-                &recorder.take(),
-                &data,
-            );
+            // The truncating branch field also shapes single glyphs to measure its width.
+            let shown = uncut(recorder.take());
+            if workspace == "w3" {
+                let backend = fl!(
+                    "worktree-popover-backend",
+                    backend = fl!("settings-tabs-backend-herdr")
+                );
+                assert!(
+                    shown.contains(&backend),
+                    "missing backend detail: {backend}"
+                );
+            }
+            assert_translated(&format!("Workspace popover on {workspace}"), &shown, &data);
         }
         for (workspace, action) in [
             ("w3", WorkspaceAction::Rename),

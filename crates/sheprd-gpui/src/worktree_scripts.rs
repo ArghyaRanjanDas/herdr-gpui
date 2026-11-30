@@ -20,6 +20,7 @@
 //! herdr-core terminals; see [`kept`].
 // i18n: migrated
 
+mod background_line;
 mod config;
 mod error;
 mod include;
@@ -32,7 +33,7 @@ pub(crate) use error::Error;
 pub(crate) use kept::Kept;
 #[cfg(feature = "cloud")]
 pub(crate) use launch::SCRIPT_ENV;
-pub(crate) use launch::{Checkout, command_line, created_tab, main_checkout};
+pub(crate) use launch::{Checkout, command_line, created_tab, created_tab_terminal, main_checkout};
 pub(crate) use trust::{Grant, Trust};
 
 use crate::{
@@ -449,15 +450,30 @@ impl SheprdWindow {
             Err(error) => return self.fail_worktree_script(error, cx),
         };
         let line = command_line(job.launch.kind, job.launch.force);
-        let (boot, endpoint) = (job.launch.boot.clone(), job.launch.endpoint_id.clone());
+        let (boot, endpoint, workspace, kind) = (
+            job.launch.boot.clone(),
+            job.launch.endpoint_id.clone(),
+            job.launch.workspace.clone(),
+            job.launch.kind,
+        );
         if let Err(error) = self.type_script_line(&boot, &pane, line) {
             return self.fail_worktree_script(error, cx);
+        }
+        if kind == ScriptKind::Archive {
+            let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+            crate::browser::Store::update(cx, |store| {
+                store.mark_archiving_herdr_workspace(&scope, &boot, &workspace, &tab)
+            });
         }
         self.worktree_script = None;
         self.navigate_endpoint(&endpoint, NavigationTarget::Tab(&tab), cx);
     }
 
     /// Type the fixed line that runs a script into the pane its tab made.
+    ///
+    /// Uses `ClientShellPaneInput`, which Herdr only accepts while this client
+    /// is viewing `pane` with no popup open; for background panes, use
+    /// [`Self::send_background_script_line`].
     pub(crate) fn type_script_line(&self, boot: &str, pane: &str, line: &str) -> crate::Result<()> {
         let handle = self.endpoints[self.selected_endpoint]
             .connection

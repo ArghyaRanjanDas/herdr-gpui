@@ -20,6 +20,8 @@ enum ChatTurn {
 /// One turn's prompt heading, brief card, or collapsible prompts-only header.
 struct ChatPromptRow: View {
     let text: String
+    /// Said aloud in voice mode, and answered aloud.
+    var spoken = false
     /// Set on the latest turn: whether its prompt has scrolled up past the
     /// top of the chat, so the chat pins it there.
     var promptAbove: Binding<Bool>?
@@ -72,6 +74,14 @@ struct ChatPromptRow: View {
     private func heading(selectable: Bool) -> some View {
         if let brief {
             BriefCard(text: text, brief: brief)
+        } else if spoken {
+            VStack(alignment: .leading, spacing: 4) {
+                PromptHeading(text: PastedEnvelope.unwrap(text), selectable: selectable)
+                Label("Spoken", systemImage: "waveform")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.leading, 13)
+                    .accessibilityLabel("Said aloud, answered aloud")
+            }
         } else {
             PromptHeading(text: PastedEnvelope.unwrap(text), selectable: selectable)
         }
@@ -115,6 +125,56 @@ struct ChatStepsRow: View {
             }
 
             Divider().padding(.top, 8)
+        }
+    }
+}
+
+/// A turn's file edits as one folded line with totals; tapping it lists one
+/// row per file, each opening its own diff. Builds no file rows until opened.
+struct ChatChangesRow: View {
+    let files: [FileEdits]
+    @State private var expanded = false
+
+    var body: some View {
+        let counts = files.reduce(into: LineCounts(added: 0, removed: 0)) {
+            $0.added += $1.counts.added
+            $0.removed += $1.counts.removed
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Label(
+                        "\(files.count) file\(files.count == 1 ? "" : "s") changed",
+                        systemImage: "doc.on.doc"
+                    )
+                    .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Group {
+                        if counts.added > 0 { Text("+\(counts.added)").foregroundStyle(.green) }
+                        if counts.removed > 0 { Text("−\(counts.removed)").foregroundStyle(.red) }
+                    }
+                    .font(.caption.monospaced())
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .font(.subheadline)
+                .padding(.vertical, 4)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(expanded ? "Hides changed files" : "Shows changed files")
+
+            if expanded {
+                VStack(spacing: 8) {
+                    ForEach(files) { DiffBlock(file: $0) }
+                }
+                .padding(.top, 6)
+                .transition(.opacity)
+            }
         }
     }
 }

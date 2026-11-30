@@ -47,6 +47,10 @@ pub enum Error {
     T3Mode(#[from] sheprd_t3::launch::UnknownMode),
     #[error("`--branch` needs `--base`")]
     BranchWithoutBase,
+    #[error("`--mcp-server` takes an ACP McpServerStdio as JSON: {0}")]
+    InvalidMcpServer(String),
+    #[error("`--mcp-server` names `{0}` twice")]
+    DuplicateMcpServer(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -104,6 +108,8 @@ pub(crate) struct Options {
     pub headless: bool,
     /// The agent's session to continue instead of starting a new one.
     pub load: Option<String>,
+    /// Stdio MCP servers given to the agent besides the chat's own.
+    pub mcp_servers: Vec<crate::mcp::Server>,
     /// The display name for a custom command.
     pub name: Option<String>,
     /// Stop rather than start a new session when the agent cannot continue
@@ -126,6 +132,7 @@ impl Options {
             cwd: None,
             headless: false,
             load: None,
+            mcp_servers: Vec::new(),
             name: None,
             require_load: false,
             thread: None,
@@ -267,6 +274,12 @@ Options:
   --thread ID    Keep the continued session in thread ID, its transcript
                  and agents, rather than a new thread
   --name NAME    The name to show for a custom command
+  --mcp-server JSON
+                 Also give the agent this stdio MCP server, as ACP's
+                 McpServerStdio: {\"name\": NAME, \"command\": PATH,
+                 \"args\": [..], \"env\": [{\"name\": VAR, \"value\": TEXT}]}.
+                 Repeatable; ACP agents get it in their sessions, Claude
+                 and Codex on their command lines, Pi not at all
   --brief-file FILE
                  Send FILE's text as the first prompt, marked as another
                  agent's brief, then remove FILE (sheprd chat new --prompt)
@@ -389,6 +402,17 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 options.require_load = true;
             }
             Some("--name") => options.name = Some(utf8(args.next(), "--name")?),
+            Some("--mcp-server") => {
+                let server = crate::mcp::Server::parse(&utf8(args.next(), "--mcp-server")?)?;
+                if options
+                    .mcp_servers
+                    .iter()
+                    .any(|given| given.name == server.name)
+                {
+                    return Err(Error::DuplicateMcpServer(server.name));
+                }
+                options.mcp_servers.push(server);
+            }
             Some("--thread") => {
                 let id = utf8(args.next(), "--thread")?;
                 options.thread = Some(id.parse().map_err(|_| Error::InvalidThread(id))?);

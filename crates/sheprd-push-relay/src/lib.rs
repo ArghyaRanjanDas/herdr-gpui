@@ -36,6 +36,7 @@ pub mod credential;
 pub mod dashboard;
 pub mod devices;
 mod error;
+pub mod fcm;
 pub mod handle;
 pub mod limit;
 pub mod metrics;
@@ -47,7 +48,7 @@ pub mod store;
 pub mod web;
 
 pub use error::{Error, Result};
-pub use handle::{Handle, Kind};
+pub use handle::{FcmToken, Handle, Kind, Platform, PushToken};
 pub use options::{Backend, Options, USAGE};
 pub use serve::serve;
 

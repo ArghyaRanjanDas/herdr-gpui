@@ -175,14 +175,19 @@ impl SettingsWindow {
         let mut page = div().flex().flex_col();
         if let Some(error) = &self.fleet.error {
             page = page.child(
-                ui::row(theme, "fleet-error", fl!("settings-fleet-failed"))
-                    .description(crate::notifications::safe_text(error, 300))
-                    .dot(theme.ink(theme.palette[1])),
+                ui::card(theme).mt(px(8.)).child(
+                    ui::row(theme, "fleet-error", fl!("settings-fleet-failed"))
+                        .description(crate::notifications::safe_text(error, 300))
+                        .dot(theme.ink(theme.palette[1]))
+                        .last(),
+                ),
             );
         }
         let Some(view) = Fleet::view(cx).cloned() else {
             if let Some(row) = self.fleet_needs_remote(cx) {
-                return page.child(row).children(self.fleet_scrub_only(cx));
+                return page
+                    .child(ui::card(theme).mt(px(8.)).child(row.last()))
+                    .children(self.fleet_scrub_only(cx));
             }
             let reading = !Fleet::read(cx);
             // Not while a join runs: this computer may be in that fleet soon.
@@ -205,17 +210,20 @@ impl SettingsWindow {
                     None if reading => fl!("settings-fleet-reading"),
                     None => fl!("settings-fleet-none-description"),
                 })
+                .last()
                 .control(create);
             // A fleet to join puts Create in its card instead.
             let cards = self.fleet_join_cards(cx);
             if !cards.is_empty() {
                 return page.children(cards).children(self.fleet_scrub_only(cx));
             }
-            return page.child(row).children(self.fleet_scrub_only(cx));
+            return page
+                .child(ui::card(theme).mt(px(8.)).child(row))
+                .children(self.fleet_scrub_only(cx));
         };
-        page = page.children(self.fleet_notices(&view));
+        let mut alerts = self.fleet_notices(&view);
         if let Some(unsaved) = Fleet::unsaved(cx) {
-            page = page.child(
+            alerts.push(
                 ui::row(
                     theme,
                     "fleet-unsaved",
@@ -225,17 +233,23 @@ impl SettingsWindow {
                 .dot(theme.ink(theme.palette[1])),
             );
         }
+        if !alerts.is_empty() {
+            page = page.child(ui::rows_card(theme, alerts).mt(px(8.)));
+        }
         // A shared host holds the log without being a member: no removal.
         // It signs nothing, so it shows what the fleet lets in here, and
         // can still take fleet access away.
         if view.hosted.is_some() && !view.members.iter().any(|member| member.id == view.me) {
             return page
                 .child(
-                    ui::row(theme, "fleet-hosted", fl!("settings-fleet-hosted"))
-                        .description(fl!("settings-fleet-hosted-description")),
+                    ui::card(theme).mt(px(8.)).child(
+                        ui::row(theme, "fleet-hosted", fl!("settings-fleet-hosted"))
+                            .description(fl!("settings-fleet-hosted-description"))
+                            .last(),
+                    ),
                 )
                 .child(ui::section(theme, &fl!("settings-fleet-members"), None))
-                .children(self.fleet_member_names(&view))
+                .child(ui::rows_card(theme, self.fleet_member_names(&view)))
                 .children(self.fleet_scrub_only(cx));
         }
         // Removed from the fleet: nothing here counts any more; what it
@@ -247,10 +261,13 @@ impl SettingsWindow {
                 );
             return page
                 .child(
-                    ui::row(theme, "fleet-removed", fl!("settings-fleet-removed"))
-                        .description(fl!("settings-fleet-removed-description"))
-                        .dot(theme.ink(theme.palette[1]))
-                        .control(forget),
+                    ui::card(theme).mt(px(8.)).child(
+                        ui::row(theme, "fleet-removed", fl!("settings-fleet-removed"))
+                            .description(fl!("settings-fleet-removed-description"))
+                            .dot(theme.ink(theme.palette[1]))
+                            .last()
+                            .control(forget),
+                    ),
                 )
                 .children(self.fleet_scrub_only(cx));
         }
@@ -259,15 +276,18 @@ impl SettingsWindow {
         if !joins.is_empty() {
             page = page
                 .child(ui::section(theme, &fl!("settings-fleet-joins"), None))
-                .children(joins);
+                .child(ui::rows_card(theme, joins));
         }
+        let hosts = self.fleet_hosts(&view, cx);
         page = page
             .child(ui::section(theme, &fl!("settings-fleet-members"), None))
-            .children(self.fleet_members(&view, cx))
+            .child(ui::rows_card(theme, self.fleet_members(&view, cx)))
             .child(ui::section(theme, &fl!("settings-fleet-hosts"), None))
-            .children(self.fleet_hosts(&view, cx))
+            .when(!hosts.is_empty(), |page| {
+                page.child(ui::rows_card(theme, hosts))
+            })
             .child(ui::section(theme, &fl!("settings-fleet-machines"), None))
-            .children(self.fleet_machines(&view, cx));
+            .child(ui::rows_card(theme, self.fleet_machines(&view, cx)));
         page
     }
 

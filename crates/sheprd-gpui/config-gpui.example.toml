@@ -404,6 +404,8 @@ project_roots = []
 # Preferences offers a searchable picker for all four families together or each row.
 # Platform default removes the local family override; fallback cascades remain active.
 [sidebar]
+# Additional open folders whose direct child projects form a foldable group.
+# workspace_groups = ["~/Projects"]
 # Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
 # missing), "DejaVu Sans Mono" on Linux (or an installed monospace family such
 # as JetBrains Mono when DejaVu is missing).

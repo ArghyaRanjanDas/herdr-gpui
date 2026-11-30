@@ -162,9 +162,49 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         crate::private_file::prepare(path)?;
         let mut connection = Connection::open(path)?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
+        configure_connection(&connection, false)?;
         let access = migrate(&mut connection)?;
         Ok(Self { connection, access })
+    }
+
+    /// Opens an existing database for reads without taking a write lock or
+    /// running migrations. Returns `Ok(None)` when the database does not exist
+    /// or has an older schema that still needs migration.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::CannotOpen =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        configure_connection(&connection, true)?;
+        let found = user_version(&connection)?;
+        let current = found > SCHEMA_VERSION
+            || (found == SCHEMA_VERSION && has_column(&connection, "herdr_sessions", "terminal")?);
+        if !current {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            connection,
+            access: Access::ReadOnly { found },
+        }))
+    }
+
+    /// Opens an existing database for reads without taking a write lock when
+    /// its schema is already current, falling back to [`Self::open`] so older
+    /// databases are migrated before reading.
+    pub fn open_for_read(path: &Path) -> Result<Self> {
+        if let Some(store) = Self::open_read_only(path)? {
+            return Ok(store);
+        }
+        Self::open(path)
     }
 
     /// Copies agent-launcher's database at `legacy` to `path`, where none is
@@ -329,15 +369,17 @@ impl Store {
             "DELETE FROM pull_request_status WHERE repository = ?1",
             [repository],
         )?;
-        for (number, status) in statuses {
-            let Ok(number) = i64::try_from(*number) else {
-                continue;
-            };
-            transaction.execute(
+        {
+            let mut insert = transaction.prepare_cached(
                 "INSERT INTO pull_request_status (repository, number, status_json) \
                  VALUES (?1, ?2, ?3)",
-                params![repository, number, encode("status_json", status)?],
             )?;
+            for (number, status) in statuses {
+                let Ok(number) = i64::try_from(*number) else {
+                    continue;
+                };
+                insert.execute(params![repository, number, encode("status_json", status)?])?;
+            }
         }
         transaction.commit()?;
         Ok(())
@@ -580,11 +622,26 @@ fn refuse_foreign(transaction: &Transaction<'_>, id: &str) -> Result<()> {
     }
 }
 
+fn configure_connection(connection: &Connection, read_only: bool) -> Result<()> {
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.pragma_update(None, "temp_store", "MEMORY")?;
+    connection.pragma_update(None, "cache_size", -4000)?;
+    if read_only {
+        connection.pragma_update(None, "query_only", true)?;
+    } else {
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+    }
+    Ok(())
+}
+
 /// Brings the schema to [`SCHEMA_VERSION`], or reports that it is newer.
 fn migrate(connection: &mut Connection) -> Result<Access> {
     let version = user_version(connection)?;
     if version > SCHEMA_VERSION {
         return Ok(Access::ReadOnly { found: version });
+    }
+    if version == SCHEMA_VERSION && has_column(connection, "herdr_sessions", "terminal")? {
+        return Ok(Access::ReadWrite);
     }
     if version < 1 {
         // SQLite cannot change the journal mode inside a transaction.
@@ -684,54 +741,52 @@ fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool
 
 fn insert_item(transaction: &Transaction<'_>, source: &str, item: &Item) -> Result<()> {
     let key = &item.key;
-    transaction.execute(
-        &format!(
-            "INSERT INTO issues (canonical_key, source, {ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, \
-             ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, \
-             ?22) \
-             ON CONFLICT(canonical_key) DO UPDATE SET source = excluded.source, \
-             provider = excluded.provider, host = excluded.host, \
-             repository = excluded.repository, native_id = excluded.native_id, \
-             identifier = excluded.identifier, title = excluded.title, \
-             description = excluded.description, state = excluded.state, url = excluded.url, \
-             author = excluded.author, labels_json = excluded.labels_json, \
-             parent_id = excluded.parent_id, blocked_by_json = excluded.blocked_by_json, \
-             priority = excluded.priority, created_at = excluded.created_at, \
-             updated_at = excluded.updated_at, pull_request_json = excluded.pull_request_json, \
-             activity_json = excluded.activity_json, assignee = excluded.assignee, \
-             acceptance = excluded.acceptance"
-        ),
-        params![
-            key.canonical(),
-            source,
-            key.source.provider.as_str(),
-            key.source.host,
-            key.source.repository,
-            key.native_id,
-            item.identifier,
-            item.title,
-            item.description,
-            item.state,
-            item.url,
-            item.author,
-            encode("labels_json", &item.labels)?,
-            item.parent_id,
-            encode("blocked_by_json", &item.blocked_by)?,
-            item.priority,
-            item.created_at.map(time),
-            item.updated_at.map(time),
-            item.pull_request
-                .as_ref()
-                .map(|pr| encode("pull_request_json", pr))
-                .transpose()?,
-            item.activity
-                .as_ref()
-                .map(|activity| encode("activity_json", activity))
-                .transpose()?,
-            item.assignee,
-            item.acceptance,
-        ],
-    )?;
+    let mut statement = transaction.prepare_cached(&format!(
+        "INSERT INTO issues (canonical_key, source, {ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, \
+         ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, \
+         ?22) \
+         ON CONFLICT(canonical_key) DO UPDATE SET source = excluded.source, \
+         provider = excluded.provider, host = excluded.host, \
+         repository = excluded.repository, native_id = excluded.native_id, \
+         identifier = excluded.identifier, title = excluded.title, \
+         description = excluded.description, state = excluded.state, url = excluded.url, \
+         author = excluded.author, labels_json = excluded.labels_json, \
+         parent_id = excluded.parent_id, blocked_by_json = excluded.blocked_by_json, \
+         priority = excluded.priority, created_at = excluded.created_at, \
+         updated_at = excluded.updated_at, pull_request_json = excluded.pull_request_json, \
+         activity_json = excluded.activity_json, assignee = excluded.assignee, \
+         acceptance = excluded.acceptance"
+    ))?;
+    statement.execute(params![
+        key.canonical(),
+        source,
+        key.source.provider.as_str(),
+        key.source.host,
+        key.source.repository,
+        key.native_id,
+        item.identifier,
+        item.title,
+        item.description,
+        item.state,
+        item.url,
+        item.author,
+        encode("labels_json", &item.labels)?,
+        item.parent_id,
+        encode("blocked_by_json", &item.blocked_by)?,
+        item.priority,
+        item.created_at.map(time),
+        item.updated_at.map(time),
+        item.pull_request
+            .as_ref()
+            .map(|pr| encode("pull_request_json", pr))
+            .transpose()?,
+        item.activity
+            .as_ref()
+            .map(|activity| encode("activity_json", activity))
+            .transpose()?,
+        item.assignee,
+        item.acceptance,
+    ])?;
     Ok(())
 }
 

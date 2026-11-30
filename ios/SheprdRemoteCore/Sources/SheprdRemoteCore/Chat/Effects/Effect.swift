@@ -119,6 +119,11 @@ public struct AgentMessage: Hashable, Sendable {
         parts.compactMap { if case let .interaction(item) = $0 { item } else { nil } }
     }
 
+    /// Whether this message contains at least one persistent interaction block.
+    public var hasInteraction: Bool {
+        parts.contains { if case .interaction = $0 { true } else { false } }
+    }
+
     /// All semantic cues parsed from this message, in order.
     public var cues: [InteractionCue] {
         parts.compactMap { if case let .cue(item) = $0 { item } else { nil } }

@@ -132,7 +132,7 @@ impl SheprdWindow {
             self.locate_chat_program(cx);
             self.probe_chat_agents(cx);
         }
-        self.poll_chat_restore(enabled, route.as_ref());
+        self.poll_chat_restore(enabled, route.as_ref(), cx);
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
@@ -156,6 +156,7 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
         self.chats.log_focused_attachment(
             focusing.as_deref(),
@@ -581,6 +582,15 @@ impl SheprdWindow {
     ) {
         // A picture shown large takes the keyboard: Escape closes it, and
         // nothing typed reaches the composer hidden behind it.
+        // Voice mode takes it the same way; Escape ends it.
+        if self.chat_voice_open(pane_id) {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                self.close_chat_voice(pane_id, window, cx);
+            }
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if self.chat_viewer_open(pane_id) {
             if !event.keystroke.modifiers.modified() {
                 match event.keystroke.key.as_str() {
@@ -695,7 +705,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         // Nothing pastes into the composer hidden behind a picture.
-        if self.chat_viewer_open(pane_id) {
+        if self.chat_viewer_open(pane_id) || self.chat_voice_open(pane_id) {
             return true;
         }
         if self.chat_reader_focused(pane_id, window) {

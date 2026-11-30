@@ -3,6 +3,8 @@ use super::*;
 #[test]
 fn a_chat_pane_reads_as_one_line() {
     let mut chat = crate::control::protocol::chat::ChatInfo {
+        backend: None,
+        service: None,
         pane_id: "w1:p1".into(),
         agent: "Claude".into(),
         status: "working".into(),

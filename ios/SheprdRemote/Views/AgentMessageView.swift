@@ -12,6 +12,7 @@ struct AgentMessageView: View {
     /// second `AgentMessage.parse` pass.
     var parsed: AgentMessage?
     @Environment(\.chatEffects) private var effects
+    @Environment(\.interactionReplies) private var replies
 
     var body: some View {
         let message = parsed ?? AgentMessage.parse(text)
@@ -31,7 +32,7 @@ struct AgentMessageView: View {
                         MarkdownView(blocks: blocks)
                     }
                 case let .interaction(interaction):
-                    AgentInteractionCard(interaction: interaction)
+                    AgentInteractionCard(interaction: interaction, reply: replies[id])
                 case .cue:
                     EmptyView()
                 }

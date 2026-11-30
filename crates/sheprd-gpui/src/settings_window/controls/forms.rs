@@ -7,14 +7,9 @@ use crate::direction::Logical;
 use crate::settings_window::ui;
 
 impl SettingsWindow {
-    /// A block of form content under a section heading; no card frame.
-    pub(in crate::settings_window) fn control_card(&self, title: &str) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .min_w_0()
-            .child(ui::section(&self.theme, title, None))
+    /// A section heading over an inset grouped card holding form content.
+    pub(in crate::settings_window) fn control_card(&self, title: &str) -> ui::SectionCard {
+        ui::SectionCard::new(&self.theme, title)
     }
 
     /// A clickable row with `label` and a switch; the caller adds `.on_click`
