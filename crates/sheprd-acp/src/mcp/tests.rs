@@ -115,3 +115,37 @@ fn only_the_thread_server_lets_an_agent_read_its_thread() {
         2
     );
 }
+
+#[test]
+fn a_repeated_variable_keeps_its_last_value_for_every_harness() {
+    let server = Server::parse(
+        r#"{"name": "x", "command": "/bin/x", "args": [],
+            "env": [{"name": "TOKEN", "value": "a"}, {"name": "B", "value": "1"},
+                    {"name": "TOKEN", "value": "b"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        server.env,
+        [
+            ("TOKEN".to_owned(), "b".to_owned()),
+            ("B".to_owned(), "1".to_owned())
+        ]
+    );
+    let servers = [server];
+    assert_eq!(
+        codex_overrides(&servers).last().unwrap(),
+        r#"mcp_servers.x.env={"TOKEN" = "b", "B" = "1"}"#
+    );
+    let claude: Value = serde_json::from_str(&claude_config(&servers)).unwrap();
+    assert_eq!(
+        claude["mcpServers"]["x"]["env"],
+        json!({"TOKEN": "b", "B": "1"})
+    );
+    assert_eq!(
+        serde_json::to_value(servers[0].acp()).unwrap()["env"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

@@ -60,11 +60,7 @@ impl Server {
         }
         Ok(Self {
             args: given.args,
-            env: given
-                .env
-                .into_iter()
-                .map(|variable| (variable.name, variable.value))
-                .collect(),
+            env: last_wins(given.env),
             name: given.name,
             program,
         })
@@ -83,6 +79,20 @@ impl Server {
                 ),
         )
     }
+}
+
+/// `env` with one entry per name, the last given winning as ACP has it,
+/// kept where the name first came: Codex's inline table refuses a repeated
+/// key, and every harness then sees the same value.
+fn last_wins(env: Vec<wire::EnvVariable>) -> Vec<(String, String)> {
+    let mut kept: Vec<(String, String)> = Vec::with_capacity(env.len());
+    for variable in env {
+        match kept.iter_mut().find(|(name, _)| *name == variable.name) {
+            Some((_, value)) => *value = variable.value,
+            None => kept.push((variable.name, variable.value)),
+        }
+    }
+    kept
 }
 
 /// A name Codex's `-c mcp_servers.NAME.…` keys and Claude's tool names
