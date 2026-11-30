@@ -1,5 +1,5 @@
 [package]
-description            = "Forwards sealed pushes to APNs for the iOS app, knowing as little as it can"
+description            = "Forwards sealed pushes to APNs and FCM for the iOS and Android apps, knowing as little as it can"
 edition.workspace      = true
 license.workspace      = true
 name                   = "sheprd-push-relay"
@@ -11,15 +11,19 @@ version.workspace      = true
 workspace = true
 
 [features]
-postgres = ["dep:rustls", "dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:webpki-roots"]
+postgres = ["dep:tokio-postgres", "dep:tokio-postgres-rustls"]
 
 [dependencies]
 axum.workspace               = true
 base64.workspace             = true
 getrandom.workspace          = true
 hmac.workspace               = true
+http-body-util.workspace     = true
+hyper.workspace              = true
+hyper-util.workspace         = true
 p256.workspace               = true
 rusqlite.workspace           = true
+rustls.workspace             = true
 secrecy.workspace            = true
 serde.workspace              = true
 serde_json.workspace         = true
@@ -28,16 +32,15 @@ sheprd-apns.workspace        = true
 sheprd-relay                 = { features = ["ops"], workspace = true }
 thiserror.workspace          = true
 tokio.workspace              = true
-tracing.workspace            = true
-tracing-subscriber           = { features = ["fmt"], workspace = true }
-rustls                       = { optional = true, workspace = true }
 tokio-postgres               = { optional = true, workspace = true }
 tokio-postgres-rustls        = { optional = true, workspace = true }
-webpki-roots                 = { optional = true, workspace = true }
+tokio-rustls.workspace       = true
+tracing.workspace            = true
+tracing-subscriber           = { features = ["fmt"], workspace = true }
+webpki-roots.workspace       = true
 x509-parser                  = { features = ["verify"], workspace = true }
 
 [dev-dependencies]
-http-body-util.workspace = true
-rcgen.workspace          = true
-tempfile.workspace       = true
-tower.workspace          = true
+rcgen.workspace    = true
+tempfile.workspace = true
+tower.workspace    = true

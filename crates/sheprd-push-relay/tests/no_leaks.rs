@@ -13,6 +13,7 @@ use p256::SecretKey;
 use serde_json::json;
 use sheprd_apns::{DeviceToken, Host, Outcome, Priority, Push, PushType, seal};
 use sheprd_push_relay::{
+    FcmToken, Platform,
     attest::Verifier,
     credential::Issuer,
     handle::{Keyring, key_id},
@@ -53,9 +54,12 @@ impl MakeWriter<'_> for Captured {
     }
 }
 
-/// Answers from a script.
+/// Answers from a script for both APNs and FCM.
 #[derive(Clone, Default)]
-struct Apple(Arc<Mutex<VecDeque<sheprd_apns::Result<Outcome>>>>);
+struct Apple {
+    apns: Arc<Mutex<VecDeque<sheprd_apns::Result<Outcome>>>>,
+    fcm: Arc<Mutex<VecDeque<sheprd_push_relay::fcm::Result<Outcome>>>>,
+}
 
 impl Gateway for Apple {
     async fn post(
@@ -64,7 +68,16 @@ impl Gateway for Apple {
         _push: &Push,
         _now_s: u64,
     ) -> sheprd_apns::Result<Outcome> {
-        self.0.lock().unwrap().pop_front().unwrap()
+        self.apns.lock().unwrap().pop_front().unwrap()
+    }
+
+    async fn post_fcm(
+        &self,
+        _token: &FcmToken,
+        _push: &Push,
+        _now_s: u64,
+    ) -> sheprd_push_relay::fcm::Result<Outcome> {
+        self.fcm.lock().unwrap().pop_front().unwrap()
     }
 }
 
@@ -101,6 +114,28 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
     let sealed = URL_SAFE_NO_PAD.encode(sealed);
     let handle = format!("{}.{sealed}", key_id(&key));
 
+    let fcm_token = "fcm-registration-token:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx_secret_android";
+    let fcm_credential =
+        Issuer::new(&secret)
+            .unwrap()
+            .issue_for([2; 16], Platform::Fcm, Host::Production, NOW_S);
+    let fcm_opened = json!({
+        "credential": fcm_credential,
+        "id": "b".repeat(32),
+        "kind": "alert",
+        "platform": "fcm",
+        "token": fcm_token,
+    });
+    let fcm_sealed = URL_SAFE_NO_PAD.encode(
+        seal::seal(
+            &key.public_key(),
+            &serde_json::to_vec(&fcm_opened).unwrap(),
+            seal::HANDLE_INFO,
+        )
+        .unwrap(),
+    );
+    let fcm_handle = format!("{}.{fcm_sealed}", key_id(&key));
+
     let dir = tempfile::tempdir().unwrap();
     let apple = Apple::default();
     let answers = [
@@ -112,8 +147,19 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         }),
         Err(sheprd_apns::Error::Timeout),
     ];
+    let fcm_answers = [
+        Ok(Outcome::Delivered),
+        Ok(Outcome::Gone),
+        Ok(Outcome::Rejected {
+            reason: Some("INVALID_ARGUMENT".to_owned()),
+            status: 400,
+        }),
+        Err(sheprd_push_relay::fcm::Error::Timeout),
+    ];
     let count = answers.len();
-    apple.0.lock().unwrap().extend(answers);
+    let fcm_count = fcm_answers.len();
+    apple.apns.lock().unwrap().extend(answers);
+    apple.fcm.lock().unwrap().extend(fcm_answers);
     let relay = Relay::new(
         apple.clone(),
         Host::Production,
@@ -135,21 +181,43 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         };
         relay.push(source, push, NOW_S * 1000).await;
     }
-    let revoke = RevokeRequest {
-        handle: handle.clone().into(),
-    };
-    assert_eq!(
-        relay.revoke(source, revoke, NOW_S * 1000).await,
-        Reply::Revoked
-    );
+    for _ in 0..fcm_count {
+        let push = PushRequest {
+            collapse_id: None,
+            handle: fcm_handle.clone().into(),
+            payload: format!(r#"{{"sealed":"{SECRET_TEXT}"}}"#),
+            priority: Priority::High,
+            push_type: PushType::Alert,
+        };
+        relay.push(source, push, NOW_S * 1000).await;
+    }
+    for h in [&handle, &fcm_handle] {
+        let revoke = RevokeRequest {
+            handle: h.clone().into(),
+        };
+        assert_eq!(
+            relay.revoke(source, revoke, NOW_S * 1000).await,
+            Reply::Revoked
+        );
+    }
 
     assert!(
-        apple.0.lock().unwrap().is_empty(),
-        "every push went through"
+        apple.apns.lock().unwrap().is_empty() && apple.fcm.lock().unwrap().is_empty(),
+        "every APNs and FCM push went through"
     );
     let logged = logs.0.lock().unwrap().clone();
     assert!(contains(&logged, "BadCollapseId"), "the capture works");
-    for needle in [token.as_str(), SECRET_TEXT, sealed.as_str()] {
+    assert!(
+        contains(&logged, "INVALID_ARGUMENT"),
+        "the FCM capture works"
+    );
+    for needle in [
+        token.as_str(),
+        fcm_token,
+        SECRET_TEXT,
+        sealed.as_str(),
+        fcm_sealed.as_str(),
+    ] {
         assert!(!contains(&logged, needle), "the logs hold {needle}");
         for file in fs::read_dir(dir.path()).unwrap() {
             let file = file.unwrap();
