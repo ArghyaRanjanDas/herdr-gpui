@@ -69,3 +69,5 @@ worktree-popover-images-failed = Not built: { $error }
 worktree-popover-images-building = Building { $repository }'s images for { $providers }; Settings > Cloud devices shows their progress
 # Two names in a list.
 worktree-popover-and = { $first } and { $second }
+worktree-popover-backend = Backend · { $backend }
+worktree-popover-mixed = Mixed

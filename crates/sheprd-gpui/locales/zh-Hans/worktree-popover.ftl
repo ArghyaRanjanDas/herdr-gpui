@@ -51,3 +51,5 @@ worktree-popover-images-no-checkout = 此仓库没有可用于构建镜像的工
 worktree-popover-images-failed = 构建失败：{ $error }
 worktree-popover-images-building = 正在为{ $providers }构建{ $repository }的镜像。可在“设置 > 云设备”中查看进度。
 worktree-popover-and = { $first }和{ $second }
+worktree-popover-backend = 后端 · { $backend }
+worktree-popover-mixed = 混合

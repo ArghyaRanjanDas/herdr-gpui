@@ -222,6 +222,20 @@ public struct Queued: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey { case attachments, held, id, steered, text }
 
+    public init(
+        id: UUID = UUID(),
+        text: String,
+        attachments: [Attachment] = [],
+        held: Bool = false,
+        steered: Bool = false
+    ) {
+        self.id = id
+        self.text = text
+        self.attachments = attachments
+        self.held = held
+        self.steered = steered
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []

@@ -114,6 +114,7 @@ fn close_finished_summary_and_enriched_tab_list_format_cleanly() {
         caller: false,
         mirror: false,
         panes: vec![TabPaneInfo {
+            backend: Some("herdr-core".into()),
             id: "t2".into(),
             caller: false,
             agent: Some("claude".into()),

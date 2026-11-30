@@ -317,11 +317,32 @@ public final class ChatRowCache {
         public let hidden: Int
         public let latestTurnId: EntryId?
         public let rows: [ChatTurnRow]
+        /// Confirmed replies from `entries` for visible agent messages that
+        /// hold an interaction block.
+        public let interactionReplies: [EntryId: InteractionReply]
+        /// Visible agent messages holding an interaction block that have no
+        /// user reply in `entries` yet.
+        public let unansweredInteractions: [EntryId]
+
+        /// Replies for visible interaction cards, overlaying the first non-held
+        /// queued prompt onto unanswered cards without re-scanning history.
+        public func interactionStates(queued: [Queued]) -> [EntryId: InteractionReply] {
+            guard !unansweredInteractions.isEmpty,
+                  let reply = InteractionReplies.nextQueuedReply(in: queued) else {
+                return interactionReplies
+            }
+            var states = interactionReplies
+            for id in unansweredInteractions {
+                states[id] = reply
+            }
+            return states
+        }
     }
 
     private struct CachedMessage {
         let text: String
         let message: AgentMessage
+        let hasInteraction: Bool
     }
 
     private let parseMessage: (String) -> AgentMessage
@@ -373,7 +394,7 @@ public final class ChatRowCache {
                     return cached.message
                 }
                 let message = parseMessage(text)
-                parsed[id] = CachedMessage(text: text, message: message)
+                parsed[id] = CachedMessage(text: text, message: message, hasInteraction: message.hasInteraction)
                 return message
             },
             count: { key, edit in
@@ -385,6 +406,27 @@ public final class ChatRowCache {
         )
         // Only edits in the visible rows stay cached.
         counted = liveEdits
+        var interactionReplies: [EntryId: InteractionReply] = [:]
+        var unansweredInteractions: [EntryId] = []
+        for (offset, turn) in visible.turns.enumerated() {
+            guard filter.isBodyVisible(for: turn.first?.id) else { continue }
+            var nextUserRaw: String?
+            if offset + 1 < visible.turns.count,
+               case let .user(text, _) = visible.turns[offset + 1].first?.kind {
+                nextUserRaw = text
+            }
+            var unwrapped: String?
+            for entry in turn {
+                guard case .agent = entry.kind, parsed[entry.id]?.hasInteraction == true else { continue }
+                if let raw = nextUserRaw {
+                    let reply = unwrapped ?? PastedEnvelope.unwrap(raw)
+                    unwrapped = reply
+                    interactionReplies[entry.id] = .answered(reply)
+                } else {
+                    unansweredInteractions.append(entry.id)
+                }
+            }
+        }
         // Keep the parsed cache bounded to entries still present in the transcript.
         if lastEntries != entries {
             let liveIds = Set(entries.compactMap { entry -> EntryId? in
@@ -397,7 +439,9 @@ public final class ChatRowCache {
             promptCount: promptCount,
             hidden: visible.hidden,
             latestTurnId: latestTurnId,
-            rows: rows
+            rows: rows,
+            interactionReplies: interactionReplies,
+            unansweredInteractions: unansweredInteractions
         )
         lastEntries = entries
         lastShownTurns = shownTurns

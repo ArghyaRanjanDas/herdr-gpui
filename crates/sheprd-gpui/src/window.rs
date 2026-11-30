@@ -8,6 +8,7 @@ mod annotate;
 mod announcement;
 mod app_tab;
 mod backdrop;
+mod backend_label;
 mod body;
 pub(crate) mod chrome_focus;
 pub(crate) mod clipboard;
