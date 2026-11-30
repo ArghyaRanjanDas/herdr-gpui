@@ -36,7 +36,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::PublicKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use sheprd_chat_protocol::{PermissionOption, PullRequest};
+use sheprd_chat_protocol::{PermissionOption, PullRequest, Question};
 
 /// The sealed format's version.
 pub(crate) const VERSION: u32 = 1;
@@ -99,8 +99,32 @@ pub(crate) struct Sealed {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SealedPermission {
     pub(crate) id: u64,
-    /// At most [`MAX_OPTIONS`], in the agent's order.
+    /// Options for the permission request. The notification's action
+    /// buttons use at most [`MAX_OPTIONS`]; the rest travel when preview
+    /// data fits so tapping the alert shows the full question at once.
     pub(crate) options: Vec<PermissionOption>,
+    /// The full permission title, so tapping the alert shows the question
+    /// at once without waiting for the chat to load. Omitted under generic
+    /// privacy, or dropped before the push fails to fit.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) title: String,
+    /// The structured question with choices, when the agent asked one.
+    /// Omitted under generic privacy, or dropped before the push fails to fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) question: Option<Question>,
+}
+
+impl SealedPermission {
+    /// Drops the full question data used for instant display on tap, keeping
+    /// the id and first [`MAX_OPTIONS`] action buttons.
+    fn drop_preview(&mut self) -> bool {
+        let had =
+            !self.title.is_empty() || self.question.is_some() || self.options.len() > MAX_OPTIONS;
+        self.title.clear();
+        self.question = None;
+        self.options.truncate(MAX_OPTIONS);
+        had
+    }
 }
 
 impl Sealed {
@@ -116,18 +140,25 @@ impl Sealed {
             title: notification.title.clone(),
             body: notification.body.clone(),
             badge,
-            permission: notification
-                .permission
-                .as_ref()
-                .map(|permission| SealedPermission {
-                    id: permission.id.0,
-                    options: permission
+            permission: notification.permission.as_ref().map(|permission| {
+                let has_preview = !permission.title.is_empty() || permission.question.is_some();
+                let options = if has_preview {
+                    permission.options.clone()
+                } else {
+                    permission
                         .options
                         .iter()
                         .take(MAX_OPTIONS)
                         .cloned()
-                        .collect(),
-                }),
+                        .collect()
+                };
+                SealedPermission {
+                    id: permission.id.0,
+                    options,
+                    title: permission.title.clone(),
+                    question: permission.question.clone(),
+                }
+            }),
             wizz: notification.wizz,
             test: None,
             event: Some(notification.event.as_str().to_owned()),
@@ -236,18 +267,31 @@ pub(crate) fn push(
                 },
             });
         }
-        if sealed.body.is_empty() {
-            // The action goes before the push does.
-            if sealed.pr.take().is_some() {
-                continue;
-            }
-            return Err(Error::PayloadTooLarge { len: body.len() });
-        }
         // Base64 grows the sealed bytes by a third, so the plaintext must
         // lose three quarters of the excess.
         let excess = (body.len() - MAX_PAYLOAD).div_ceil(4) * 3;
-        sealed.body = shorten(&sealed.body, excess);
+        let shorter = shorten(&sealed.body, excess);
+        // Optional extras (the instant question preview or Open PR action)
+        // go before the notification's own body is erased.
+        if shorter.is_empty() && drop_extras(&mut sealed) {
+            continue;
+        }
+        if sealed.body.is_empty() {
+            return Err(Error::PayloadTooLarge { len: body.len() });
+        }
+        sealed.body = shorter;
     }
+}
+
+/// Drops optional fields that enhance tapping the push without being needed
+/// for the alert itself, returning whether anything was removed.
+fn drop_extras(sealed: &mut Sealed) -> bool {
+    if let Some(permission) = &mut sealed.permission
+        && permission.drop_preview()
+    {
+        return true;
+    }
+    sealed.pr.take().is_some()
 }
 
 /// The outer JSON for `sealed`.

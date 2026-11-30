@@ -63,6 +63,50 @@ import Testing
         #expect(AlertPresentation.command(action: "reply", permission: nil, text: "   ") == nil)
         #expect(AlertPresentation.command(action: "com.apple.UNNotificationDefaultActionIdentifier", permission: 7, text: nil) == nil)
     }
+
+    @Test func askedPermissionBuildsFullPermissionWhenPresent() throws {
+        // Older daemon / generic privacy without title or question yields nil.
+        #expect(try Self.alert(Self.question).askedPermission == nil)
+
+        // Tool permission with title and more than four options preserves all options.
+        let withTitle = #"""
+        {"v":1,"kind":"question","clear":false,"computer":"AB","pane":"w1:p2","title":"Claude needs an answer","body":"Run git push?","badge":1,
+         "permission":{"id":7,"title":"`git push origin main`","options":[
+           {"id":"allow","name":"Allow once","kind":"allow_once"},
+           {"id":"always","name":"Always allow","kind":"allow_always"},
+           {"id":"deny","name":"Deny","kind":"reject_once"},
+           {"id":"never","name":"Never","kind":"reject_always"},
+           {"id":"fifth","name":"Fifth","kind":"other"}]}}
+        """#
+        let alert = try Self.alert(withTitle)
+        #expect(alert.presentation.actions.count == 4)
+        let perm = try #require(alert.askedPermission)
+        #expect(perm.id == 7)
+        #expect(perm.title == "`git push origin main`")
+        #expect(perm.options.count == 5)
+        #expect(perm.command?.text == "git push origin main")
+        #expect(perm.question == nil)
+
+        // Structured question works even when options is empty (e.g. T3).
+        let structured = #"""
+        {"v":1,"kind":"question","clear":false,"computer":"AB","pane":"w1:p2","title":"Claude needs an answer","body":"Pick one","badge":1,
+         "permission":{"id":12,"options":[],"question":{"header":"Mode","multiple":true,"text":"Pick one","options":[{"label":"Fast","description":"Less work"},{"label":"Thorough"}]}}}
+        """#
+        let qPerm = try #require(try Self.alert(structured).askedPermission)
+        #expect(qPerm.id == 12)
+        #expect(qPerm.title == "Pick one")
+        #expect(qPerm.options.isEmpty)
+        #expect(qPerm.question?.header == "Mode")
+        #expect(qPerm.question?.multiple == true)
+        #expect(qPerm.question?.options.map(\.label) == ["Fast", "Thorough"])
+
+        // Cleared alerts never yield a question to show.
+        let cleared = #"""
+        {"v":1,"kind":"question","clear":true,"computer":"AB","pane":"w1:p2","title":"","body":"","badge":0,
+         "permission":{"id":7,"title":"Run?","options":[{"id":"allow","name":"Allow","kind":"allow_once"}]}}
+        """#
+        #expect(try Self.alert(cleared).askedPermission == nil)
+    }
 }
 
 /// The daemon's own sealed alert (`Fixtures/notify/alert.json`, written by
@@ -90,8 +134,30 @@ import Testing
         if let permission = plaintext["permission"] as? [String: Any] {
             #expect(alert.permission?.id.value == (permission["id"] as? NSNumber)?.uint64Value)
             #expect(alert.permission?.options.count == (permission["options"] as? [Any])?.count)
+            #expect(alert.permission?.title == permission["title"] as? String)
         }
-        #expect(!alert.presentation.actions.isEmpty || alert.kind != .question)
+        let asked = try #require(alert.askedPermission)
+        #expect(asked.title == "Run `git push origin fix/mise`?")
+        #expect(asked.options.count == 5)
+        #expect(alert.presentation.actions.count == AlertPresentation.maxAnswers)
+    }
+
+    @Test func theDaemonsStructuredQuestionOpensWithTheDeviceKey() throws {
+        let url = try #require(Bundle.module.url(forResource: "Fixtures/notify/question", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        let fixture = try JSONDecoder().decode(Fixture.self, from: data)
+        let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: #require(Base64URL.decode(fixture.device_private_key)))
+        let alert = try SealedAlert.open(fixture.apns.sealed, device: key.publicKey) { try key.sharedSecretFromKeyAgreement(with: $0) }
+        let asked = try #require(alert.askedPermission)
+        #expect(asked.id == 12)
+        #expect(asked.title == "Which storage backend should we use?")
+        #expect(asked.options.map(\.id) == ["answer-0", "answer-1", "reject"])
+        let question = try #require(asked.question)
+        #expect(question.header == "Storage")
+        #expect(question.multiple == true)
+        #expect(question.text == "Which storage backend should we use?")
+        #expect(question.options.map(\.label) == ["SQLite", "Postgres"])
+        #expect(question.options.first?.description == "Single local file, zero setup.")
     }
 }
 
