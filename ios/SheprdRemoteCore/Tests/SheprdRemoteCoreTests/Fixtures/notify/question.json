@@ -1,0 +1,64 @@
+{
+  "apns": {
+    "aps": {
+      "alert": {
+        "body": "New activity",
+        "title": "Sheprd"
+      },
+      "interruption-level": "time-sensitive",
+      "mutable-content": 1,
+      "sound": "default",
+      "thread-id": "da3e621ffd4d063c/w1:p2"
+    },
+    "sealed": "BHE1-k_ZOgnc6Yu_aBtL_PUOfA1jVOYq-wv_KjQpYXhl7UwfAt25Aj7lalV-UV1qncZsEfIglg3llDNN9Yh3ZyQBAQEBAQEBAQEBAQFrMxOYQgmgCh1XkUmKZaf8eE-ybpHa3Tf17Vz31hdmFNDGQSIAbbbZtAC809ZaRJTXzfwyb75Q96sEpDPq-nkvEvrZr5UpUXMH1J5phdKy6ID9gFeF1ayRvsNithgQblPtflIhfG92Lr_gKyZfaTavgV2dUuaTyc2b5BWWdToe7GYNVHkVUQWD2Pa9hP8paOi0tqocPWQUjziCt-94FVnYc4zO8s5WqTnUJZcbgtVfDjhV19YXx3BpBN7Op0SZO1H1Z2aKWbPOUqecugiVsQYnZQqRh4olr1djT3mPnx2dQUHjCQTtLmizaK9yQRMn6_yc9SeW-SXGRldtemWn6HxvE2nriGVYVAbOr1KyAhTXy3nUEDPBXDKanELJ_kRXIegoUInpHPaWFgeE_j36g99vlEhs9ACuTpgtNsdzSaagbw41HfeHdLmwENa3lD_PBmJLUoQkwwNgFVzSlRmnGS8JcQ9nXR1stL-qSHju4kw_rh3cmfv5gJEZBhQVujcnYS6hfv94Ip5YEejgMEpFxEMOz49iBjSICcxO40o6xDQCsWjwqi04nqLn9pwFtvOR-Lf4r85gt5_DtCaaZdymazQgqkRndQTLLzQRU6cmmrNeYta7ox4G_m1Olbl2V5Zg6HPNjDg-BmVeKQ28GyMet8278Ro4_puYZO7iZzcZxeRjf5aXy1KxYRX31PijBs9CA-cmld-IIrlqkP1uqdOsi4F17mF6nj3PTnPshYRDlDChhcrwfJ90ueQNvNHCtYcji4vEe7fGbecwEs3Rk4K2LpQ79yF2gvbIhBOoO_ThgI3Y2CljyncJNGPcFxKI192YdF1QZZ2jEkA03qVvNHP-kqO_LXzxrm8t1mSbed3SIN4NuqiYAbnrjP8ZwAzo4Rr_yP-xgemAFiluXeIk-AZyqk3SZOnxMV16o9Qe5ZQspa8I1JUT4BlU3tKVLBzXCPk0ulpt4lok8OSeZatnjwOVo6N0K8l_4zN-u6jPSdin9mT3VJa-eWmVwZwvuJnurdA6vR7xiVVeVKvBzbJL0WPE1rLv4Q5uf7WFg40J_BsDCvl_kFCjW_qfTtLKpEKzBBhTY-U"
+  },
+  "device_private_key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "plaintext": {
+    "badge": 1,
+    "body": "Which storage backend should we use?",
+    "clear": false,
+    "computer": "9E92A0DF1CE0967EC34C0C0146005FBC51654330E7D26EC9B5805055755E24F6",
+    "event": "5d0c3e1f9a7b4c2d8e6f1a0b9c8d7e6f",
+    "kind": "question",
+    "pane": "w1:p2",
+    "permission": {
+      "id": 12,
+      "options": [
+        {
+          "id": "answer-0",
+          "kind": "allow_once",
+          "name": "SQLite"
+        },
+        {
+          "id": "answer-1",
+          "kind": "allow_once",
+          "name": "Postgres"
+        },
+        {
+          "id": "reject",
+          "kind": "reject_once",
+          "name": "Answer in the chat"
+        }
+      ],
+      "question": {
+        "header": "Storage",
+        "multiple": true,
+        "options": [
+          {
+            "description": "Single local file, zero setup.",
+            "label": "SQLite"
+          },
+          {
+            "description": "Shared across machines.",
+            "label": "Postgres"
+          }
+        ],
+        "text": "Which storage backend should we use?"
+      },
+      "title": "Which storage backend should we use?"
+    },
+    "subtitle": "herdr-gpui · Fix mise discovery",
+    "title": "Claude needs an answer",
+    "v": 1
+  }
+}

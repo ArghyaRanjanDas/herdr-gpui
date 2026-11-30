@@ -525,8 +525,10 @@ final class AppModel {
         }
     }
 
-    /// Opens a Live Activity's or notification's link in the app.
-    func open(_ url: URL) {
+    /// Opens a Live Activity's or notification's link in the app. When a
+    /// question notification carried the full `question`, seeds it on the
+    /// chat so the sheet shows at once before the computer answers.
+    func open(_ url: URL, question: Permission? = nil) {
         guard let link = ChatLink(url: url) else { return }
         // The test activity this phone started on itself opens no chat.
         guard link.computerId != SelfTestPush.sender else { return }
@@ -542,6 +544,7 @@ final class AppModel {
         let terminal = fleet.terminalItems.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
         // Its conversation, when the computer shows the agent's as a chat.
         if !link.terminal, let terminal, terminal.agent?.pane == link.pane, case let .chat(key, title)? = terminal.route {
+            if let question { fleet.seedQuestion(question, for: key) }
             pendingRoute = .chat(key, title: title)
             return
         }
@@ -549,6 +552,7 @@ final class AppModel {
             pendingRoute = .term(key, title: terminal?.terminal.label ?? "Terminal")
             return
         }
+        if let question { fleet.seedQuestion(question, for: key) }
         let title = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }?.chat.title
         pendingRoute = .chat(key, title: title ?? "Chat")
     }

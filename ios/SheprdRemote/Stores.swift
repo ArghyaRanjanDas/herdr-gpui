@@ -26,6 +26,12 @@ final class ChatStore {
     private(set) var outgoing: [Outgoing] = []
     /// Why the computer would not show the chat, while nothing came.
     var problem: String?
+    /// Question carried in a tapped push notification, shown at once until
+    /// the computer sends a fresh transcript or refuses the chat.
+    private(set) var pushedQuestion: Permission?
+    /// Bumped each time a push seeds a question, so tapping the alert again
+    /// re-opens a sheet the person swiped away.
+    private(set) var pushedQuestionGeneration = 0
     /// The message effects of this chat: a transcript from the cache or a
     /// snapshot only notes them, and live changes play the new ones.
     let effects = ChatEffectsModel()
@@ -58,6 +64,16 @@ final class ChatStore {
         if let transcript { effects.catchUp(transcript) }
     }
 
+    /// Shows `permission` from a tapped notification until fresh live data arrives.
+    func seedQuestion(_ permission: Permission) {
+        pushedQuestion = permission
+        pushedQuestionGeneration += 1
+    }
+
+    func clearPushedQuestion() {
+        pushedQuestion = nil
+    }
+
     func apply(_ event: LiveEvent) {
         switch event {
         case let .chatSnapshot(snapshot):
@@ -68,10 +84,12 @@ final class ChatStore {
             connected = snapshot.connected
             stale = false
             diverged = false
+            pushedQuestion = nil
         case let .chatResumed(_, cursor, connected):
             self.cursor = cursor
             self.connected = connected
             stale = false
+            pushedQuestion = nil
         case let .chatChanges(_, changes):
             // After a change that did not fit, wait for the snapshot.
             guard !diverged, var current = transcript else { return }
@@ -85,6 +103,15 @@ final class ChatStore {
                 cursor = item.cursor
             }
             transcript = current
+            if let pushed = pushedQuestion, changes.contains(where: { item in
+                switch item.change {
+                case let .permissionAsked(permission): permission.id == pushed.id
+                case let .permissionResolved(id): id == pushed.id
+                default: false
+                }
+            }) {
+                pushedQuestion = nil
+            }
             effects.live(current, changed: changes.compactMap(\.change.entry))
         case let .chatConnection(_, connected):
             self.connected = connected

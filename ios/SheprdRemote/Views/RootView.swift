@@ -135,7 +135,7 @@ struct RootView: View {
             tab = wanted
             model.pendingTab = nil
         }
-        .onChange(of: model.pendingRoute) { _, route in
+        .onChange(of: model.pendingRoute, initial: true) { _, route in
             guard let route else { return }
             let replaced = model.pendingRouteReplaces
             model.pendingRouteReplaces = nil
@@ -149,7 +149,9 @@ struct RootView: View {
             } else {
                 tab = .home
                 if let replaced { homePath.removeAll { $0.showsTerminal(replaced) } }
-                homePath.append(route)
+                if homePath.last?.opensSameTab(as: route) != true {
+                    homePath.append(route)
+                }
             }
             model.pendingRoute = nil
         }

@@ -9,6 +9,9 @@ enum AlertKeys {
     static let event = "event"
     static let pane = "pane"
     static let permission = "permission"
+    /// The full `Permission` encoded as JSON (`SealedAlert.askedPermission`),
+    /// so tapping the notification shows the question sheet before the chat loads.
+    static let question = "question"
     /// The pull request a finished turn offers to open
     /// (`AlertPullRequest`), as its address.
     static let pullRequest = "pr"

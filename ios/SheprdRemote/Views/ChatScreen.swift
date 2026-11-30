@@ -16,6 +16,7 @@ struct ChatScreen: View {
     @State private var showingPanel = false
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
+    @State private var dismissedQuestion: PermissionId?
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
@@ -45,17 +46,41 @@ struct ChatScreen: View {
         store?.transcript.map { ChatTurns.promptCount(in: $0.entries) } ?? 0
     }
 
+    private var liveTranscript: Transcript? {
+        store?.transcript.map { model.fleet.chat($0, for: key) }
+    }
+
     private var subtitle: String {
-        store?.transcript.map { sessionLine(model.fleet.chat($0, for: key)) } ?? ""
+        liveTranscript.map(sessionLine) ?? ""
+    }
+
+    /// The question carried in the push notification that opened this chat
+    /// while the live transcript catches up, else the oldest waiting question
+    /// in the transcript.
+    private var activeQuestion: Permission? {
+        if let pushed = store?.pushedQuestion,
+           pushed.id != dismissedQuestion,
+           !model.fleet.pending.answered(key, permission: pushed.id) {
+            return pushed
+        }
+        return liveTranscript?.permissions.first(where: { $0.id != dismissedQuestion })
+    }
+
+    /// The oldest question, shown until answered or swiped away.
+    private var question: Binding<Permission?> {
+        Binding(
+            get: { activeQuestion },
+            set: { if $0 == nil { dismissedQuestion = activeQuestion?.id } }
+        )
     }
 
     var body: some View {
         Group {
-            if let store, let transcript = store.transcript {
+            if let store, let transcript = liveTranscript {
                 ChatDocument(
                     key: key,
                     store: store,
-                    transcript: model.fleet.chat(transcript, for: key),
+                    transcript: transcript,
                     terminal: terminal,
                     name: name,
                     subtitle: subtitle,
@@ -147,6 +172,15 @@ struct ChatScreen: View {
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
             }
+        }
+        .onChange(of: store?.pushedQuestionGeneration) { _, _ in
+            if let id = store?.pushedQuestion?.id, dismissedQuestion == id {
+                dismissedQuestion = nil
+            }
+        }
+        .sheet(item: question) { permission in
+            QuestionSheet(key: key, permission: permission)
+                .environment(model)
         }
         .onAppear {
             #if DEBUG
@@ -276,7 +310,6 @@ private struct ChatDocument: View {
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
     @State private var problem: String?
-    @State private var dismissedQuestion: PermissionId?
     @State private var position = ScrollPosition(edge: .bottom)
     /// Scrolled away from the latest, so the jump back shows.
     @State private var away = false
@@ -528,10 +561,6 @@ private struct ChatDocument: View {
         }
         .opensScreenLinks(on: key.device)
         .browsesLinks(schemes: MarkdownView.webSchemes)
-        .sheet(item: question) { permission in
-            QuestionSheet(key: key, permission: permission)
-                .environment(model)
-        }
     }
 
     @ViewBuilder
@@ -581,16 +610,6 @@ private struct ChatDocument: View {
     private var computerName: String {
         model.fleet.machines.first { $0.id == key.device }?.computer.name ?? "your computer"
     }
-
-    /// The oldest question, shown until answered or swiped away.
-    private var question: Binding<Permission?> {
-        Binding(
-            get: { transcript.permissions.first { $0.id != dismissedQuestion } },
-            set: { if $0 == nil { dismissedQuestion = transcript.permissions.first?.id } }
-        )
-    }
-
-
 
     private func unqueue(_ queued: Queued) {
         Task { problem = await model.fleet.send(.unqueue(queued.id), to: key) }

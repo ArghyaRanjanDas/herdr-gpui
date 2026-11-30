@@ -43,6 +43,8 @@ final class Fleet {
     private var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
     private var chats: [PaneKey: ChatStore] = [:]
+    /// Questions from tapped notifications for chats not yet opened.
+    @ObservationIgnored private var seededQuestions: [PaneKey: Permission] = [:]
     private var terms: [PaneKey: TermStore] = [:]
     /// How many views show each chat or terminal: iPad windows can show
     /// the same one, and only the last to close stops watching it.
@@ -129,6 +131,7 @@ final class Fleet {
             cache.clear(machine.id)
             unreported[machine.id] = nil
             drafts.forget { $0.device == machine.id }
+            seededQuestions = seededQuestions.filter { $0.key.device != machine.id }
         }
         machines = computers.map { computer in
             if var known = machines.first(where: { $0.id == computer.device }) {
@@ -387,6 +390,16 @@ final class Fleet {
         }
     }
 
+    /// Keeps the question a tapped notification carried so the chat shows it
+    /// immediately before the computer sends a fresh transcript.
+    func seedQuestion(_ permission: Permission, for key: PaneKey) {
+        if let store = chats[key] {
+            store.seedQuestion(permission)
+        } else {
+            seededQuestions[key] = permission
+        }
+    }
+
     /// Follows a chat, on screen or in the `background`; one already
     /// followed the other way is followed again, as the computer tells
     /// the two apart.
@@ -396,6 +409,9 @@ final class Fleet {
             return open
         }
         let store = ChatStore(key: key, cached: cache.chat(key.device, pane: key.pane))
+        if let seeded = seededQuestions.removeValue(forKey: key) {
+            store.seedQuestion(seeded)
+        }
         chats[key] = store
         watch(store, background: background)
         return store
@@ -508,6 +524,7 @@ final class Fleet {
         let tracked: PendingCommand.ID? = if case .prompt = command { nil } else { pending.start(command, to: key) }
         let failure: String?
         do {
+            await waitWhileConnecting(key.device)
             failure = try await call(key.device) { client, token in
                 try await client.command(command, pane: key.pane, bearer: token)
             }
@@ -904,8 +921,9 @@ final class Fleet {
                     // Stopped for a view on screen: left alone a while.
                     warmth.stopped(key, at: .now)
                     drop(key)
-                } else if let store = chats[key], store.transcript == nil {
-                    store.problem = message
+                } else if let store = chats[key] {
+                    store.clearPushedQuestion()
+                    if store.transcript == nil { store.problem = message }
                 }
             }
         case let .event(.drive(id, command)):

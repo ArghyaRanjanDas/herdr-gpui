@@ -302,6 +302,20 @@ public struct Permission: Codable, Hashable, Sendable, Identifiable {
         case callId = "call_id"
     }
 
+    public init(
+        id: PermissionId,
+        title: String,
+        options: [PermissionOption],
+        question: AskedQuestion? = nil,
+        callId: String? = nil
+    ) {
+        self.callId = callId
+        self.id = id
+        self.options = options
+        self.question = question
+        self.title = title
+    }
+
     /// What auto-accepting picks: allowing once, else always.
     public var allowOption: PermissionOption? {
         options.first { $0.kind == .allowOnce } ?? options.first { $0.kind == .allowAlways }
@@ -360,6 +374,12 @@ public struct PermissionOption: Codable, Hashable, Sendable, Identifiable {
     public var name: String
 
     enum CodingKeys: String, CodingKey { case id, kind, name }
+
+    public init(id: String, kind: PermissionKind, name: String) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
