@@ -8,17 +8,32 @@
 use super::{
     Page,
     io::now_unix,
-    model::{EntryRef, ListedEntry, Nav, PendingDelete, RepoMemory, filter_entries},
+    model::{EntryRef, ListedEntry, PendingDelete, RepoMemory, filter_entries},
 };
 use crate::{SheprdWindow, config::corners, fonts::StyledFont, i18n::fl};
 use gpui::{prelude::*, *};
 use sheprd_memory::{KINDS, Kind, MAX_ENTRIES, MAX_PINNED};
 use std::{collections::HashSet, path::PathBuf};
 
-const RAIL_WIDTH: f32 = 196.;
+/// Minimum section body width for the three-column layout (rail + list + editor).
+const WIDE_BODY: f32 = 820.;
+/// Minimum section body width for the two-column layout (list + editor, rail folded
+/// into a top scope bar); covers 640px main windows cleanly.
+const MEDIUM_BODY: f32 = 540.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Layout {
+    Wide,
+    Medium,
+    Compact,
+}
 
 impl SheprdWindow {
-    pub(crate) fn render_memory_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_memory_section(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
         let font = &self.config.ui;
         let Some(page) = &self.memory.page else {
@@ -32,6 +47,14 @@ impl SheprdWindow {
                 .child(fl!("memory-reading"))
                 .into_any_element();
         };
+        let body_width = f32::from(window.viewport_size().width) - crate::sidebar::BAR_WIDTH;
+        let layout = if body_width >= WIDE_BODY {
+            Layout::Wide
+        } else if body_width >= MEDIUM_BODY {
+            Layout::Medium
+        } else {
+            Layout::Compact
+        };
         let hidden = self.memory.hidden_set();
         let body = if self.memory.repos.is_empty() && !self.memory.loading {
             div()
@@ -42,14 +65,51 @@ impl SheprdWindow {
                 .child(fl!("memory-empty-repos"))
                 .into_any_element()
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .child(self.render_memory_rail(page, &hidden, cx))
-                .child(self.render_memory_list(page, &hidden, cx))
-                .child(self.render_memory_editor(page, cx))
-                .into_any_element()
+            match layout {
+                Layout::Wide => div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .child(self.render_memory_rail(page, &hidden, cx))
+                    .child(self.render_memory_list(page, &hidden, layout, cx))
+                    .child(self.render_memory_editor(page, layout, cx))
+                    .into_any_element(),
+                Layout::Medium => div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_memory_compact_nav(page, &hidden, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .flex()
+                            .child(self.render_memory_list(page, &hidden, layout, cx))
+                            .child(self.render_memory_editor(page, layout, cx)),
+                    )
+                    .into_any_element(),
+                Layout::Compact => {
+                    let show_editor = page.compact_editor || page.creating;
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .when(!show_editor, |col| {
+                            col.child(self.render_memory_compact_nav(page, &hidden, cx))
+                                .child(self.render_memory_list(page, &hidden, layout, cx))
+                        })
+                        .when(show_editor, |col| {
+                            col.child(self.render_memory_editor(page, layout, cx))
+                        })
+                        .into_any_element()
+                }
+            }
         };
 
         div()
@@ -73,221 +133,11 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    fn render_memory_rail(
-        &self,
-        page: &Page,
-        hidden: &HashSet<(PathBuf, i64)>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let theme = &self.theme;
-        let pinned_total: usize = self
-            .memory
-            .repos
-            .iter()
-            .flat_map(|repo| {
-                repo.entries.iter().filter(|entry| {
-                    entry.pinned && !hidden.contains(&(repo.common_dir.clone(), entry.id))
-                })
-            })
-            .count();
-        let handoff_total: usize = self
-            .memory
-            .repos
-            .iter()
-            .flat_map(|repo| {
-                repo.entries.iter().filter(|entry| {
-                    entry.kind == Kind::Handoff
-                        && !hidden.contains(&(repo.common_dir.clone(), entry.id))
-                })
-            })
-            .count();
-
-        let mut rail = div()
-            .id("memory-rail")
-            .debug_selector(|| "memory-rail".into())
-            .w(px(RAIL_WIDTH))
-            .min_w(px(160.))
-            .flex_shrink(1.)
-            .h_full()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&page.rail_scroll)
-            .bg(rgb(theme.sidebar_background()))
-            .border_r_1()
-            .border_color(rgb(theme.active))
-            .p_2()
-            .flex()
-            .flex_col()
-            .gap_3();
-
-        rail = rail.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(self.memory_rail_heading(fl!("memory-rail-views")))
-                .child(self.memory_rail_row(
-                    "memory-nav-pinned",
-                    fl!("memory-rail-pinned"),
-                    Some("icons/star-full.svg"),
-                    pinned_total,
-                    page.nav == Nav::AllPinned,
-                    false,
-                    Nav::AllPinned,
-                    cx,
-                ))
-                .child(self.memory_rail_row(
-                    "memory-nav-handoffs",
-                    fl!("memory-rail-handoffs"),
-                    Some("icons/git-branch.svg"),
-                    handoff_total,
-                    page.nav == Nav::BranchHandoffs,
-                    false,
-                    Nav::BranchHandoffs,
-                    cx,
-                )),
-        );
-
-        let mut repos_col = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(self.memory_rail_heading(fl!("memory-rail-repositories")));
-
-        for (index, repo) in self.memory.repos.iter().enumerate() {
-            let repo_dir = repo.common_dir.clone();
-            let expanded = page.nav.repo() == Some(repo.common_dir.as_path());
-            let label = if repo.focused {
-                format!("{} ({})", repo.label, fl!("memory-rail-focused"))
-            } else {
-                repo.label.clone()
-            };
-            repos_col = repos_col.child(self.memory_rail_row(
-                format!("memory-nav-repo-{index}"),
-                label,
-                Some(if expanded {
-                    "icons/chevron-down.svg"
-                } else {
-                    "icons/chevron-right.svg"
-                }),
-                repo.visible_count(hidden),
-                page.nav == Nav::RepoAll(repo_dir.clone()),
-                false,
-                Nav::RepoAll(repo_dir.clone()),
-                cx,
-            ));
-            if expanded {
-                repos_col = repos_col.child(self.memory_rail_row(
-                    format!("memory-nav-repo-{index}-wide"),
-                    fl!("memory-rail-repo-wide"),
-                    None,
-                    repo.repo_wide_count(hidden),
-                    page.nav == Nav::RepoWide(repo_dir.clone()),
-                    true,
-                    Nav::RepoWide(repo_dir.clone()),
-                    cx,
-                ));
-                for (branch_index, branch) in repo.entry_branches(hidden).into_iter().enumerate() {
-                    let count = repo.branch_count(&branch, hidden);
-                    let nav = Nav::RepoBranch {
-                        repo: repo_dir.clone(),
-                        branch: branch.clone(),
-                    };
-                    let active = page.nav == nav;
-                    repos_col = repos_col.child(self.memory_rail_row(
-                        format!("memory-nav-repo-{index}-branch-{branch_index}"),
-                        branch,
-                        Some("icons/git-branch.svg"),
-                        count,
-                        active,
-                        true,
-                        nav,
-                        cx,
-                    ));
-                }
-            }
-        }
-        rail.child(repos_col)
-    }
-
-    fn memory_rail_heading(&self, title: String) -> Div {
-        div()
-            .px_2()
-            .pb(px(2.))
-            .text_size(px((self.config.ui.size - 2.5).max(10.)))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(self.theme.muted))
-            .child(title.to_uppercase())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn memory_rail_row(
-        &self,
-        id: impl Into<SharedString>,
-        label: String,
-        icon: Option<&'static str>,
-        count: usize,
-        active: bool,
-        indent: bool,
-        nav: Nav,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let theme = &self.theme;
-        let id = id.into();
-        let selector = id.clone();
-        let hover = theme.active;
-        let small = px(self.config.ui.size - 1.);
-        div()
-            .id(id)
-            .debug_selector(move || selector.to_string())
-            .px_2()
-            .when(indent, |el| el.pl(px(20.)))
-            .py(px(5.))
-            .rounded(px(corners::SMALL))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_size(small)
-            .cursor_pointer()
-            .when(active, |el| {
-                el.bg(rgb(theme.primary_wash()))
-                    .text_color(rgb(theme.foreground))
-                    .font_weight(FontWeight::SEMIBOLD)
-            })
-            .when(!active, |el| {
-                el.text_color(rgb(theme.subtext()))
-                    .hover(move |style| style.bg(rgb(hover)))
-            })
-            .when_some(icon, |row, path| {
-                row.child(
-                    svg()
-                        .path(path)
-                        .size(px(12.))
-                        .flex_none()
-                        .text_color(rgb(if active {
-                            theme.foreground
-                        } else {
-                            theme.muted
-                        })),
-                )
-            })
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px((self.config.ui.size - 2.).max(10.)))
-                    .text_color(rgb(theme.muted))
-                    .child(count.to_string()),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_memory_nav(nav.clone(), cx);
-            }))
-    }
-
     fn render_memory_list(
         &self,
         page: &Page,
         hidden: &HashSet<(PathBuf, i64)>,
+        layout: Layout,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -430,11 +280,16 @@ impl SheprdWindow {
         div()
             .debug_selector(|| "memory-list".into())
             .flex_1()
-            .min_w(px(240.))
+            .min_w(match layout {
+                Layout::Wide => px(240.),
+                Layout::Medium => px(200.),
+                Layout::Compact => px(0.),
+            })
             .h_full()
             .min_h_0()
-            .border_r_1()
-            .border_color(rgb(theme.active))
+            .when(layout != Layout::Compact, |el| {
+                el.border_r_1().border_color(rgb(theme.active))
+            })
             .flex()
             .flex_col()
             .child(header)

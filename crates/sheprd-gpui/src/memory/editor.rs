@@ -6,14 +6,19 @@ use super::{
     Page,
     io::now_unix,
     model::{Draft, DraftError, EditorTab, INDEX_BUDGET, RepoMemory, ScopeChoice},
-    view::{kind_color, kind_label},
+    view::{Layout, kind_color, kind_label},
 };
 use crate::{SheprdWindow, config::corners, fonts::StyledFont, i18n::fl};
 use gpui::{prelude::*, *};
 use sheprd_memory::{Entry, KINDS, MAX_DETAILS, MAX_NAME, MAX_TEXT};
 
 impl SheprdWindow {
-    pub(super) fn render_memory_editor(&self, page: &Page, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_memory_editor(
+        &self,
+        page: &Page,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = &self.theme;
         let selected = (!page.creating)
             .then(|| {
@@ -32,6 +37,7 @@ impl SheprdWindow {
             fl!("memory-title")
         };
 
+        let hover = theme.active;
         let header = div()
             .debug_selector(|| "memory-editor-tabs".into())
             .flex_none()
@@ -43,6 +49,36 @@ impl SheprdWindow {
             .border_b_1()
             .border_color(rgb(theme.active))
             .bg(rgb(theme.sidebar_background()))
+            .when(layout == Layout::Compact, |bar| {
+                bar.child(
+                    div()
+                        .id("memory-compact-back")
+                        .debug_selector(|| "memory-compact-back".into())
+                        .px(px(8.))
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .rounded(px(corners::SMALL))
+                        .text_size(px(self.config.ui.size - 1.))
+                        .text_color(rgb(theme.subtext()))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(rgb(hover)))
+                        .child(
+                            svg()
+                                .path("icons/arrow-left.svg")
+                                .size(px(12.))
+                                .text_color(rgb(theme.subtext())),
+                        )
+                        .child(fl!("memory-back"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(page) = &mut this.memory.page {
+                                page.compact_editor = false;
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
             .child(self.memory_tab_button(
                 "memory-tab-entry",
                 entry_tab_label,
@@ -73,9 +109,13 @@ impl SheprdWindow {
             .debug_selector(|| "memory-editor".into())
             .flex()
             .flex_col()
-            .w(px(390.))
-            .min_w(px(290.))
-            .flex_shrink(1.)
+            .when(layout == Layout::Wide, |el| {
+                el.w(px(390.)).min_w(px(290.)).flex_shrink(1.)
+            })
+            .when(layout == Layout::Medium, |el| {
+                el.flex_1().min_w(px(260.)).max_w(px(360.))
+            })
+            .when(layout == Layout::Compact, |el| el.flex_1().min_w_0())
             .h_full()
             .min_h_0()
             .bg(rgb(theme.background))
@@ -264,7 +304,7 @@ impl SheprdWindow {
                         )
                     }),
             )
-            .child(fl!("memory-field-pinned"))
+            .child(div().flex_1().min_w_0().child(fl!("memory-field-pinned")))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(page) = &mut this.memory.page
                     && let Some(draft) = &mut page.draft

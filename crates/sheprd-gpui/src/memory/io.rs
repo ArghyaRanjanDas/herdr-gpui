@@ -2,7 +2,7 @@
 //! GPUI's background executor rather than the UI thread.
 
 use super::model::{Draft, RepoMemory};
-use sheprd_memory::{Checkout, Entry, MAX_LIMIT, Memory, Scope};
+use sheprd_memory::{Checkout, Entry, Memory};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -90,7 +90,7 @@ pub(crate) fn read_store(db_path: &Path) -> (Vec<Entry>, usize, usize, Option<St
     }
     match Memory::open(db_path) {
         Ok(memory) => {
-            let entries = match memory.list(Scope::All, MAX_LIMIT) {
+            let entries = match memory.list_all() {
                 Ok(entries) => entries,
                 Err(error) => return (Vec::new(), 0, 0, Some(error.to_string())),
             };
@@ -111,7 +111,7 @@ pub(crate) fn create_entry(
 ) -> Result<RepoSnapshot, sheprd_memory::Error> {
     let mut memory = Memory::open(db_path)?;
     let added = memory.add(&draft.as_new(), now_unix())?;
-    let entries = memory.list(Scope::All, MAX_LIMIT)?;
+    let entries = memory.list_all()?;
     let (total, pinned) = memory.counts()?;
     Ok(RepoSnapshot {
         common_dir,
@@ -130,7 +130,7 @@ pub(crate) fn update_entry(
 ) -> Result<RepoSnapshot, sheprd_memory::Error> {
     let mut memory = Memory::open(db_path)?;
     let _ = memory.update(id, &draft.as_new(), now_unix())?;
-    let entries = memory.list(Scope::All, MAX_LIMIT)?;
+    let entries = memory.list_all()?;
     let (total, pinned) = memory.counts()?;
     Ok(RepoSnapshot {
         common_dir,
@@ -149,7 +149,7 @@ pub(crate) fn set_pin(
 ) -> Result<RepoSnapshot, sheprd_memory::Error> {
     let mut memory = Memory::open(db_path)?;
     let _ = memory.pin(id, pinned)?;
-    let entries = memory.list(Scope::All, MAX_LIMIT)?;
+    let entries = memory.list_all()?;
     let (total, pinned_count) = memory.counts()?;
     Ok(RepoSnapshot {
         common_dir,
@@ -167,7 +167,7 @@ pub(crate) fn forget_entries(
 ) -> Result<RepoSnapshot, sheprd_memory::Error> {
     let mut memory = Memory::open(db_path)?;
     let _ = memory.forget_many(ids)?;
-    let entries = memory.list(Scope::All, MAX_LIMIT)?;
+    let entries = memory.list_all()?;
     let (total, pinned) = memory.counts()?;
     Ok(RepoSnapshot {
         common_dir,

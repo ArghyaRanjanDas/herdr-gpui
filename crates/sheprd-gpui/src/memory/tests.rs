@@ -273,3 +273,194 @@ fn memory_section_renders_and_supports_staged_delete_undo(cx: &mut gpui::TestApp
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, 1);
 }
+
+#[gpui::test]
+fn cancel_new_refresh_save_pin_narrow_and_quit_flush_invariants(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = PathBuf::from("/repos/herdr-gpui/.git");
+    let db = sheprd_memory::path_in(dir.path(), &repo_dir);
+    {
+        let mut store = Memory::open(&db).unwrap();
+        store
+            .add(
+                &New {
+                    name: Some("first"),
+                    kind: Kind::Fact,
+                    text: "Original entry text",
+                    details: None,
+                    pinned: false,
+                    branch: None,
+                },
+                1_700_000_000,
+            )
+            .unwrap();
+        store
+            .add(
+                &New {
+                    name: Some("second"),
+                    kind: Kind::Command,
+                    text: "Second entry text",
+                    details: None,
+                    pinned: false,
+                    branch: None,
+                },
+                1_700_000_010,
+            )
+            .unwrap();
+    }
+    let loaded = Memory::open(&db).unwrap().list_all().unwrap();
+    let repo = sample_repo("herdr-gpui", db.clone(), loaded);
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.sidebar_style.activity_bar = true;
+        view.show_activity_panel(ActivityPanel::Memory, window, cx);
+        view.ensure_memory_page(cx);
+        view.install_memory_repos(vec![repo.clone()], cx);
+        view
+    });
+    cx.run_until_parked();
+
+    // 1. Cancelling a New draft must restore the previously selected entry rather
+    //    than leaving cancelled text in the editor over that entry.
+    view.update(cx, |view, cx| {
+        view.select_memory_entry(
+            EntryRef {
+                repo: repo_dir.clone(),
+                id: 1,
+            },
+            cx,
+        );
+        view.start_new_memory(cx);
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Cancelled brand new draft".to_owned();
+        }
+        view.revert_memory_draft(cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let page = view.memory.page.as_ref().unwrap();
+        assert!(!page.creating);
+        assert_eq!(page.draft.as_ref().unwrap().text, "Original entry text");
+        assert!(!page.is_locally_dirty());
+    });
+
+    // 2. External update on refresh updates an untouched editor instead of keeping
+    //    stale text, while an unchanged refresh does not reset inputs.
+    {
+        let mut store = Memory::open(&db).unwrap();
+        store
+            .update(
+                1,
+                &New {
+                    name: Some("first"),
+                    kind: Kind::Fact,
+                    text: "Updated by external agent",
+                    details: None,
+                    pinned: false,
+                    branch: None,
+                },
+                1_700_000_020,
+            )
+            .unwrap();
+    }
+    let refreshed = sample_repo(
+        "herdr-gpui",
+        db.clone(),
+        Memory::open(&db).unwrap().list_all().unwrap(),
+    );
+    view.update(cx, |view, cx| {
+        view.install_memory_repos(vec![refreshed], cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let page = view.memory.page.as_ref().unwrap();
+        assert_eq!(
+            page.draft.as_ref().unwrap().text,
+            "Updated by external agent"
+        );
+        assert!(!page.is_locally_dirty());
+    });
+
+    // 3. Overlapping Save + Pin serializes in FIFO order without leaving Save stuck
+    //    disabled, and typing newer text while Save runs is preserved on completion.
+    view.update(cx, |view, cx| {
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Saved first edit".to_owned();
+        }
+        view.save_memory_draft(cx);
+        view.toggle_memory_pin(
+            EntryRef {
+                repo: repo_dir.clone(),
+                id: 2,
+            },
+            cx,
+        );
+        // Keep typing while the save is queued/running: completion must not wipe it.
+        if let Some(page) = &mut view.memory.page
+            && let Some(draft) = &mut page.draft
+        {
+            draft.text = "Newer unsaved typing".to_owned();
+        }
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let page = view.memory.page.as_ref().unwrap();
+        assert!(!page.saving);
+        assert_eq!(page.draft.as_ref().unwrap().text, "Newer unsaved typing");
+    });
+    let after = Memory::open(&db).unwrap().list_all().unwrap();
+    assert_eq!(
+        after.iter().find(|e| e.id == 1).unwrap().text,
+        "Saved first edit"
+    );
+    assert!(after.iter().find(|e| e.id == 2).unwrap().pinned);
+
+    // 4. Narrow 640px window keeps Save inside the viewport bounds.
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(740.)));
+    cx.run_until_parked();
+    let save_bounds = cx.debug_bounds("memory-save-button").unwrap();
+    assert!(
+        f32::from(save_bounds.right()) <= 640.,
+        "Save button clipped past 640px viewport: {save_bounds:?}"
+    );
+    assert!(cx.debug_bounds("memory-compact-nav").is_some());
+
+    // Ultra-narrow 500px window switches to single-column drill-down: list first,
+    // then selecting an entry opens the editor with Back + Save in bounds.
+    cx.simulate_resize(gpui::size(gpui::px(500.), gpui::px(740.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("memory-list").is_some());
+    view.update(cx, |view, cx| {
+        view.select_memory_entry(
+            EntryRef {
+                repo: repo_dir.clone(),
+                id: 1,
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let compact_save = cx.debug_bounds("memory-save-button").unwrap();
+    assert!(
+        f32::from(compact_save.right()) <= 500.,
+        "Save button clipped past 500px viewport: {compact_save:?}"
+    );
+    assert!(cx.debug_bounds("memory-compact-back").is_some());
+
+    // 5. Quit flush commits staged deletions before exit.
+    let second = after.iter().find(|e| e.id == 2).unwrap().clone();
+    let flush = view.update(cx, |view, cx| {
+        view.stage_memory_delete(repo_dir.clone(), vec![second], false, cx);
+        view.flush_memory_on_quit(cx)
+    });
+    flush.detach();
+    cx.run_until_parked();
+    let final_entries = Memory::open(&db).unwrap().list_all().unwrap();
+    assert_eq!(final_entries.len(), 1);
+    assert_eq!(final_entries[0].id, 1);
+}

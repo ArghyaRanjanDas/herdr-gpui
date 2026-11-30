@@ -379,3 +379,16 @@ fn forget_many_counts_and_validate_enforce_rules() {
         Err(Error::Unsafe(Unsafe::Markup))
     ));
 }
+
+#[test]
+fn list_all_returns_entries_beyond_max_limit() {
+    let mut memory = Memory::in_memory().unwrap();
+    let count = MAX_LIMIT + 35;
+    for i in 0..count {
+        memory
+            .add(&fact(&format!("Entry number {i}")), NOW + i as i64)
+            .unwrap();
+    }
+    assert_eq!(memory.list(Scope::All, count).unwrap().len(), MAX_LIMIT);
+    assert_eq!(memory.list_all().unwrap().len(), count);
+}

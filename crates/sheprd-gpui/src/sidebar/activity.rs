@@ -354,7 +354,7 @@ impl SheprdWindow {
             ActivityPanel::Ports => self.render_local_ports_section(cx),
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Traces => self.render_traces_section(cx),
-            ActivityPanel::Memory => self.render_memory_section(cx),
+            ActivityPanel::Memory => self.render_memory_section(window, cx),
             ActivityPanel::PullRequests | ActivityPanel::Issues | ActivityPanel::Tasks => {
                 return self.render_orchestrator_section();
             }

@@ -67,10 +67,10 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
     })??;
     capture(handle, "undo", cx).await?;
 
-    // Narrow layout (dark, restored).
+    // Narrow layout at Sheprd's minimum main window width (640px).
     handle.update(cx, |view, window, cx| -> Result<()> {
         view.undo_memory_delete(cx);
-        window.resize(size(px(880.), px(740.)));
+        window.resize(size(px(640.), px(740.)));
         cx.notify();
         Ok(())
     })??;

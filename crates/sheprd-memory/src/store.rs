@@ -312,6 +312,18 @@ impl Memory {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Every entry this repository holds (up to [`MAX_ENTRIES`]), pinned first
+    /// then most recently used, for UI browsers that inspect the whole store
+    /// without clamping to [`MAX_LIMIT`].
+    pub fn list_all(&self) -> Result<Vec<Entry>> {
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {COLUMNS} FROM memories m \
+             ORDER BY m.pinned DESC, m.used_at DESC, m.id DESC LIMIT ?1"
+        ))?;
+        let rows = statement.query_map([i64::from(MAX_ENTRIES)], entry)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The entries `scope` sees that match `query`, best first, at most
     /// `limit`: those holding every word when there are any, else those
     /// holding one. Words match as prefixes, and FTS5's own syntax is never

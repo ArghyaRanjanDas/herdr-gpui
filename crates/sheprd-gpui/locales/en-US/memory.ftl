@@ -9,6 +9,7 @@ memory-empty-entries = No memory entries match this view.
 memory-empty-select = Select an entry or press + to add one.
 memory-search = Filter entries…
 memory-new-button = New
+memory-back = Back
 
 # Left rail navigation
 memory-rail-views = Views

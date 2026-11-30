@@ -1,19 +1,20 @@
 //! Memory: view, create, edit, pin, and forget per-repository agent memory
-//! entries (`sheprd-memory`) from a three-column browser in the activity bar.
+//! entries (`sheprd-memory`) from a responsive three-column browser in the
+//! activity bar.
 //!
 //! All Git checkout resolution and SQLite reads/writes run on GPUI's
-//! background executor; rendering reads prepared state only. Deletions are
-//! staged behind a 5-second Undo window before running `DELETE FROM memories`
-//! so an accidental click restores the exact row and its `#id`.
+//! background executor; writes serialize through `writes.rs` so overlapping
+//! saves, pins, and deletes never cancel one another.
 // i18n: migrated
 
 mod editor;
 pub(crate) mod io;
 pub(crate) mod model;
-mod view;
-
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
+mod rail;
+mod view;
+mod writes;
 
 #[cfg(test)]
 mod tests;
@@ -29,13 +30,12 @@ use model::{Draft, EditorTab, EntryRef, Nav, PendingDelete, RepoMemory, ScopeCho
 use sheprd_control_protocol::ActivityPanel;
 use sheprd_memory::{Entry, Kind};
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use writes::WriteOp;
 
-/// How long a forgotten entry waits in the Undo toast before committing to SQLite.
-const UNDO_WINDOW: Duration = Duration::from_secs(5);
 /// How often the section refreshes open stores while visible on screen.
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
 
@@ -54,12 +54,31 @@ pub(crate) struct Page {
     pub(crate) query: String,
     pub(crate) selected: Option<EntryRef>,
     pub(crate) creating: bool,
+    /// In single-column compact mode (`< 540px`), whether the editor is shown.
+    pub(crate) compact_editor: bool,
     pub(crate) tab: EditorTab,
     pub(crate) draft: Option<Draft>,
+    /// The entry snapshot `draft` started from, so refreshes distinguish local
+    /// edits from external changes by an agent or another window.
+    pub(crate) draft_base: Option<Draft>,
     pub(crate) error: Option<String>,
     pub(crate) saving: bool,
     syncing_inputs: bool,
     _subscriptions: Vec<Subscription>,
+}
+
+impl Page {
+    /// True when the user has modified the editor relative to the baseline
+    /// snapshot they opened (or is composing a new entry).
+    pub(crate) fn is_locally_dirty(&self) -> bool {
+        if self.creating {
+            return true;
+        }
+        self.draft
+            .as_ref()
+            .zip(self.draft_base.as_ref())
+            .is_some_and(|(draft, base)| draft != base)
+    }
 }
 
 /// Window-owned state for the Memory activity bar section.
@@ -71,25 +90,12 @@ pub(crate) struct State {
     pub(crate) pending_delete: Option<PendingDelete>,
     undo_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
+    pending_writes: VecDeque<WriteOp>,
     write_task: Option<Task<()>>,
+    in_flight_saves: usize,
     last_refresh: Option<Instant>,
     last_candidates: Vec<io::Candidate>,
     shown: bool,
-}
-
-impl Drop for State {
-    fn drop(&mut self) {
-        if let Some(pending) = self.pending_delete.take() {
-            let ids: Vec<i64> = pending.entries.iter().map(|entry| entry.id).collect();
-            let repo = pending.repo;
-            let db_path = pending.db_path;
-            let _ = std::thread::Builder::new()
-                .name("sheprd-memory-flush".into())
-                .spawn(move || {
-                    let _ = io::forget_entries(repo, &db_path, &ids);
-                });
-        }
-    }
 }
 
 impl State {
@@ -301,10 +307,12 @@ impl SheprdWindow {
             query: String::new(),
             selected: None,
             creating: false,
+            compact_editor: false,
             tab: EditorTab::Entry,
             draft: None,
+            draft_base: None,
             error: None,
-            saving: false,
+            saving: self.memory.in_flight_saves > 0,
             syncing_inputs: false,
             _subscriptions: vec![sub_search, sub_branch, sub_name, sub_text, sub_details],
         });
@@ -350,7 +358,7 @@ impl SheprdWindow {
     }
 
     /// Replaces the loaded repositories and reconciles navigation/selection
-    /// without clobbering an unsaved draft the user is actively typing.
+    /// without clobbering an unsaved local draft.
     pub(crate) fn install_memory_repos(&mut self, repos: Vec<RepoMemory>, cx: &mut Context<Self>) {
         self.memory.repos = repos;
         let Some(page) = &mut self.memory.page else {
@@ -379,8 +387,8 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Keeps selection pointing at a visible entry and hydrates the editor
-    /// when not editing a dirty draft or composing a new entry.
+    /// Keeps selection pointing at a visible entry and refreshes an untouched
+    /// editor from external updates without moving cursors when text is unchanged.
     pub(crate) fn reconcile_memory_selection(&mut self, cx: &mut Context<Self>) {
         let hidden = self.memory.hidden_set();
         let Some(page) = &self.memory.page else {
@@ -396,17 +404,18 @@ impl SheprdWindow {
             if let Some(sel) = page.selected.clone()
                 && let Some((repo, entry)) = self.memory.find_entry(&sel)
             {
-                let dirty = page
-                    .draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.differs_from(entry));
-                if !dirty || page.draft.is_none() {
-                    let draft = Draft::from_entry(
+                let locally_dirty = page.is_locally_dirty();
+                if !locally_dirty || page.draft.is_none() {
+                    let fresh = Draft::from_entry(
                         repo.common_dir.clone(),
                         entry,
                         repo.active_branch.as_deref(),
                     );
-                    self.set_memory_draft(Some(draft), cx);
+                    if page.draft.as_ref() != Some(&fresh)
+                        || page.draft_base.as_ref() != Some(&fresh)
+                    {
+                        self.set_memory_draft(Some(fresh.clone()), Some(fresh), cx);
+                    }
                 }
             }
             return;
@@ -429,14 +438,14 @@ impl SheprdWindow {
         if let Some(sel) = first
             && let Some((repo, entry)) = self.memory.find_entry(&sel)
         {
-            let draft = Draft::from_entry(
+            let fresh = Draft::from_entry(
                 repo.common_dir.clone(),
                 entry,
                 repo.active_branch.as_deref(),
             );
-            self.set_memory_draft(Some(draft), cx);
+            self.set_memory_draft(Some(fresh.clone()), Some(fresh), cx);
         } else {
-            self.set_memory_draft(None, cx);
+            self.set_memory_draft(None, None, cx);
         }
     }
 
@@ -444,6 +453,7 @@ impl SheprdWindow {
         if let Some(page) = &mut self.memory.page {
             page.nav = nav;
             page.creating = false;
+            page.compact_editor = false;
             page.error = None;
             page.list_scroll.set_offset(Point::default());
         }
@@ -463,11 +473,12 @@ impl SheprdWindow {
         if let Some(page) = &mut self.memory.page {
             page.selected = Some(target);
             page.creating = false;
+            page.compact_editor = true;
             page.tab = EditorTab::Entry;
             page.error = None;
             page.editor_scroll.set_offset(Point::default());
         }
-        self.set_memory_draft(Some(draft), cx);
+        self.set_memory_draft(Some(draft.clone()), Some(draft), cx);
         cx.notify();
     }
 
@@ -504,11 +515,12 @@ impl SheprdWindow {
         }
         if let Some(page) = &mut self.memory.page {
             page.creating = true;
+            page.compact_editor = true;
             page.tab = EditorTab::Entry;
             page.error = None;
             page.editor_scroll.set_offset(Point::default());
         }
-        self.set_memory_draft(Some(draft), cx);
+        self.set_memory_draft(Some(draft), None, cx);
         cx.notify();
     }
 
@@ -517,11 +529,29 @@ impl SheprdWindow {
             return;
         };
         if page.creating {
+            let previous = page.selected.clone();
             if let Some(page) = &mut self.memory.page {
                 page.creating = false;
+                page.compact_editor = false;
                 page.error = None;
             }
-            self.reconcile_memory_selection(cx);
+            // Clear the cancelled draft explicitly before restoring the selected
+            // entry so cancelled text can never be mistaken for local edits.
+            self.set_memory_draft(None, None, cx);
+            if let Some(sel) = previous
+                && !self
+                    .memory
+                    .hidden_set()
+                    .contains(&(sel.repo.clone(), sel.id))
+                && self.memory.find_entry(&sel).is_some()
+            {
+                self.select_memory_entry(sel, cx);
+                if let Some(page) = &mut self.memory.page {
+                    page.compact_editor = false;
+                }
+            } else {
+                self.reconcile_memory_selection(cx);
+            }
             cx.notify();
             return;
         }
@@ -529,223 +559,6 @@ impl SheprdWindow {
             return;
         };
         self.select_memory_entry(sel, cx);
-    }
-
-    pub(crate) fn save_memory_draft(&mut self, cx: &mut Context<Self>) {
-        let Some(page) = &self.memory.page else {
-            return;
-        };
-        if page.saving {
-            return;
-        }
-        let Some(draft) = page.draft.clone() else {
-            return;
-        };
-        if let Err(err) = draft.validate() {
-            if let Some(page) = &mut self.memory.page {
-                page.error = Some(match err {
-                    model::DraftError::BranchEmpty => fl!("memory-error-branch-empty"),
-                    model::DraftError::Memory(message) => message,
-                });
-            }
-            cx.notify();
-            return;
-        }
-        let Some(repo) = self.memory.repo(&draft.repo) else {
-            return;
-        };
-        let common_dir = repo.common_dir.clone();
-        let db_path = repo.db_path.clone();
-        let creating = page.creating;
-        let target_id = (!creating)
-            .then(|| page.selected.as_ref().map(|sel| sel.id))
-            .flatten();
-        if let Some(page) = &mut self.memory.page {
-            page.saving = true;
-            page.error = None;
-        }
-        let work = cx.background_executor().spawn(async move {
-            match target_id {
-                Some(id) => io::update_entry(common_dir, &db_path, id, &draft),
-                None => io::create_entry(common_dir, &db_path, &draft),
-            }
-        });
-        self.memory.write_task = Some(cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.memory.write_task = None;
-                if let Some(page) = &mut this.memory.page {
-                    page.saving = false;
-                }
-                match result {
-                    Ok(snapshot) => this.apply_memory_snapshot(snapshot, true, cx),
-                    Err(error) => {
-                        if let Some(page) = &mut this.memory.page {
-                            page.error = Some(fl!("memory-error-save", error = error.to_string()));
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_memory_pin(&mut self, target: EntryRef, cx: &mut Context<Self>) {
-        let Some((repo, entry)) = self.memory.find_entry(&target) else {
-            return;
-        };
-        let common_dir = repo.common_dir.clone();
-        let db_path = repo.db_path.clone();
-        let next_pinned = !entry.pinned;
-        let id = entry.id;
-        let work = cx
-            .background_executor()
-            .spawn(async move { io::set_pin(common_dir, &db_path, id, next_pinned) });
-        self.memory.write_task = Some(cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.memory.write_task = None;
-                match result {
-                    Ok(snapshot) => this.apply_memory_snapshot(snapshot, false, cx),
-                    Err(error) => {
-                        if let Some(page) = &mut this.memory.page {
-                            page.error = Some(fl!("memory-error-save", error = error.to_string()));
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    /// Stages `entries` for deferred deletion (5s Undo window before SQLite DELETE).
-    pub(crate) fn stage_memory_delete(
-        &mut self,
-        repo_dir: PathBuf,
-        entries: Vec<Entry>,
-        from_prune: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if entries.is_empty() {
-            return;
-        }
-        // Commit any earlier pending delete before starting a new undo window.
-        self.commit_pending_memory_delete(cx);
-        let Some(db_path) = self.memory.repo(&repo_dir).map(|repo| repo.db_path.clone()) else {
-            return;
-        };
-        self.memory.pending_delete = Some(PendingDelete {
-            repo: repo_dir,
-            db_path,
-            entries,
-            from_prune,
-        });
-        self.memory.undo_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO_WINDOW).await;
-            let _ = this.update(cx, |this, cx| {
-                this.commit_pending_memory_delete(cx);
-            });
-        }));
-        self.reconcile_memory_selection(cx);
-        cx.notify();
-    }
-
-    /// Cancels the pending delete so the original entries remain untouched in SQLite.
-    pub(crate) fn undo_memory_delete(&mut self, cx: &mut Context<Self>) {
-        self.memory.undo_task = None;
-        let Some(pending) = self.memory.pending_delete.take() else {
-            return;
-        };
-        if let Some(first) = pending.entries.first() {
-            self.select_memory_entry(
-                EntryRef {
-                    repo: pending.repo,
-                    id: first.id,
-                },
-                cx,
-            );
-        }
-        cx.notify();
-    }
-
-    /// Flushes any staged delete to SQLite on the background executor.
-    pub(crate) fn commit_pending_memory_delete(&mut self, cx: &mut Context<Self>) {
-        self.memory.undo_task = None;
-        let Some(pending) = self.memory.pending_delete.take() else {
-            return;
-        };
-        let common_dir = pending.repo;
-        let db_path = pending.db_path;
-        let ids: Vec<i64> = pending.entries.iter().map(|entry| entry.id).collect();
-        let work = cx
-            .background_executor()
-            .spawn(async move { io::forget_entries(common_dir, &db_path, &ids) });
-        self.memory.write_task = Some(cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.memory.write_task = None;
-                match result {
-                    Ok(snapshot) => this.apply_memory_snapshot(snapshot, false, cx),
-                    Err(error) => {
-                        if let Some(page) = &mut this.memory.page {
-                            page.error =
-                                Some(fl!("memory-error-delete", error = error.to_string()));
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    /// Stages all stale branch-scoped handoffs of `repo_dir` for deferred deletion.
-    pub(crate) fn prune_merged_memory_handoffs(
-        &mut self,
-        repo_dir: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        let hidden = self.memory.hidden_set();
-        let Some(stale) = self
-            .memory
-            .repo(&repo_dir)
-            .map(|repo| repo.stale_handoffs(&hidden))
-        else {
-            return;
-        };
-        self.stage_memory_delete(repo_dir, stale, true, cx);
-    }
-
-    fn apply_memory_snapshot(
-        &mut self,
-        snapshot: io::RepoSnapshot,
-        select_saved: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(repo) = self
-            .memory
-            .repos
-            .iter_mut()
-            .find(|repo| repo.common_dir == snapshot.common_dir)
-        {
-            repo.entries = snapshot.entries;
-            repo.total = snapshot.total;
-            repo.pinned = snapshot.pinned;
-            repo.error = None;
-        }
-        if select_saved && let Some(id) = snapshot.saved_id {
-            self.select_memory_entry(
-                EntryRef {
-                    repo: snapshot.common_dir,
-                    id,
-                },
-                cx,
-            );
-            return;
-        }
-        self.reconcile_memory_selection(cx);
     }
 
     fn select_first_visible_memory(&mut self, cx: &mut Context<Self>) {
@@ -766,19 +579,28 @@ impl SheprdWindow {
         });
         if let Some(sel) = first {
             self.select_memory_entry(sel, cx);
+            if let Some(page) = &mut self.memory.page {
+                page.compact_editor = false;
+            }
         } else {
             if let Some(page) = &mut self.memory.page {
                 page.selected = None;
             }
-            self.set_memory_draft(None, cx);
+            self.set_memory_draft(None, None, cx);
         }
     }
 
-    fn set_memory_draft(&mut self, draft: Option<Draft>, cx: &mut Context<Self>) {
+    fn set_memory_draft(
+        &mut self,
+        draft: Option<Draft>,
+        base: Option<Draft>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(page) = &mut self.memory.page else {
             return;
         };
         page.draft = draft.clone();
+        page.draft_base = base;
         page.syncing_inputs = true;
         let (branch, name, text, details) = match draft {
             Some(draft) => (draft.branch, draft.name, draft.text, draft.details),
@@ -788,11 +610,27 @@ impl SheprdWindow {
         let name_input = page.name_input.clone();
         let text_input = page.text_input.clone();
         let details_input = page.details_input.clone();
-        branch_input.update(cx, |input, cx| input.set_text_at(&branch, branch.len(), cx));
-        name_input.update(cx, |input, cx| input.set_text_at(&name, name.len(), cx));
-        text_input.update(cx, |input, cx| input.set_text_at(&text, text.len(), cx));
+        // Skip resetting any input whose text is unchanged so refreshes never
+        // move the user's cursor or clear their text selection.
+        branch_input.update(cx, |input, cx| {
+            if input.text() != branch {
+                input.set_text_at(&branch, branch.len(), cx);
+            }
+        });
+        name_input.update(cx, |input, cx| {
+            if input.text() != name {
+                input.set_text_at(&name, name.len(), cx);
+            }
+        });
+        text_input.update(cx, |input, cx| {
+            if input.text() != text {
+                input.set_text_at(&text, text.len(), cx);
+            }
+        });
         details_input.update(cx, |input, cx| {
-            input.set_text_at(&details, details.len(), cx)
+            if input.text() != details {
+                input.set_text_at(&details, details.len(), cx);
+            }
         });
         if let Some(page) = &mut self.memory.page {
             page.syncing_inputs = false;
