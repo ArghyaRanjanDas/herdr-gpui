@@ -132,15 +132,16 @@ impl PullRequest {
     }
 }
 
-/// A GitHub account: letters, digits, and single inner hyphens.
+/// A GitHub account: letters, digits, and inner hyphens, or the `_` before
+/// an enterprise managed user's shortcode, as in `mona_octocorp`.
 fn valid_owner(owner: &str) -> bool {
     !owner.is_empty()
         && owner.len() <= MAX_OWNER
         && owner
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        && !owner.starts_with('-')
-        && !owner.ends_with('-')
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && !owner.starts_with(['-', '_'])
+        && !owner.ends_with(['-', '_'])
 }
 
 /// A GitHub repository: letters, digits, `.`, `-`, and `_`, but not a
