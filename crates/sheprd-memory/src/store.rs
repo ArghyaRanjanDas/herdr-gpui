@@ -94,11 +94,12 @@ impl Memory {
     /// Opens an existing, migrated memory database strictly read-only without
     /// creating files, running migrations, or taking any write lock.
     ///
-    /// Returns `Ok(None)` when `path` does not yet exist or has not yet been
-    /// migrated to [`SCHEMA_VERSION`]. Returns [`Error::NewerSchema`] when the
-    /// database was migrated by a newer build.
+    /// Enforces the same private directory and file policy as [`Self::open`]
+    /// without creating missing paths. Returns `Ok(None)` when `path` does not
+    /// yet exist or has not yet been migrated to [`SCHEMA_VERSION`]. Returns
+    /// [`Error::NewerSchema`] when the database was migrated by a newer build.
     pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
-        if !path.is_file() {
+        if !sheprd_client::private_file::check_existing(path)? {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -298,6 +299,65 @@ impl Memory {
         Ok(())
     }
 
+    /// Best-effort non-blocking update that marks `ids` used at `now` (Unix
+    /// seconds) on an existing, private, current-schema database.
+    ///
+    /// Uses a zero busy timeout so callers (such as CLI/MCP `memory search`)
+    /// never wait behind an active writer. Returns `Ok(true)` when updated, or
+    /// `Ok(false)` immediately on `SQLITE_BUSY` / `SQLITE_LOCKED`, read-only
+    /// permissions, or when the database is missing or unmigrated.
+    pub fn try_touch_path(path: &Path, ids: &[i64], now: i64) -> Result<bool> {
+        if ids.is_empty() || !sheprd_client::private_file::check_existing(path)? {
+            return Ok(false);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut connection = match Connection::open_with_flags(path, flags) {
+            Ok(connection) => connection,
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if matches!(
+                    error.code,
+                    rusqlite::ErrorCode::CannotOpen
+                        | rusqlite::ErrorCode::ReadOnly
+                        | rusqlite::ErrorCode::DatabaseBusy
+                        | rusqlite::ErrorCode::DatabaseLocked
+                ) =>
+            {
+                return Ok(false);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        connection.busy_timeout(Duration::ZERO)?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        let found: i64 = match connection.pragma_query_value(None, "user_version", |row| row.get(0))
+        {
+            Ok(version) => version,
+            Err(error) if is_busy(&error) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if found != SCHEMA_VERSION {
+            return Ok(false);
+        }
+        let transaction = match connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        {
+            Ok(transaction) => transaction,
+            Err(error) if is_busy_or_readonly(&error) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        for &id in ids {
+            match touch(&transaction, id, now) {
+                Ok(()) => {}
+                Err(Error::Database(error)) if is_busy_or_readonly(&error) => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        }
+        match transaction.commit() {
+            Ok(()) => Ok(true),
+            Err(error) if is_busy_or_readonly(&error) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// The entries `scope` sees, pinned first, then most recently used, at
     /// most `limit`.
     pub fn list(&self, scope: Scope<'_>, limit: usize) -> Result<Vec<Entry>> {
@@ -421,6 +481,14 @@ fn is_busy(error: &rusqlite::Error) -> bool {
         error.sqlite_error_code(),
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
     )
+}
+
+fn is_busy_or_readonly(error: &rusqlite::Error) -> bool {
+    is_busy(error)
+        || matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ReadOnly)
+        )
 }
 
 fn retry_busy<T>(mut op: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::Result<T> {

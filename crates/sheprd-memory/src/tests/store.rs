@@ -404,8 +404,9 @@ fn wal_mode_synchronous_normal_and_read_only_contract() {
     ));
     drop(ro);
 
-    // Pre-migration (user_version = 0) returns Ok(None) instead of failing.
-    let unmigrated = dir.path().join("unmigrated.sqlite3");
+    // Pre-migration private file (user_version = 0) returns Ok(None) instead of failing.
+    let unmigrated = dir.path().join("unmigrated/memory.sqlite3");
+    sheprd_client::private_file::prepare(&unmigrated).unwrap();
     drop(rusqlite::Connection::open(&unmigrated).unwrap());
     assert!(Memory::open_read_only(&unmigrated).unwrap().is_none());
 
@@ -483,12 +484,37 @@ fn read_only_search_list_and_index_succeed_while_writer_holds_active_transaction
         assert_eq!(indexed.total, 1);
         assert_eq!(indexed.lines.len(), 1);
 
+        // Best-effort touch returns immediately without waiting behind the held write lock.
+        let t0 = std::time::Instant::now();
+        let touched = Memory::try_touch_path(&path, &[searched[0].id], NOW + 20).unwrap();
+        assert!(
+            !touched,
+            "try_touch_path should skip immediately when a writer holds BEGIN IMMEDIATE"
+        );
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(1),
+            "try_touch_path stalled for {:?} behind held write lock",
+            t0.elapsed()
+        );
+
         // Release the writer to commit, then verify the same read-only handle sees the new row.
         release_tx.send(()).unwrap();
         drop(ro);
     });
 
     let mut ro_after = Memory::open_read_only(&path).unwrap().unwrap();
+    let hits = ro_after
+        .search(Scope::All, "committed snapshot", 20, None)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].uses, 0);
+    assert!(Memory::try_touch_path(&path, &[hits[0].id], NOW + 30).unwrap());
+    let after_touch = ro_after
+        .search(Scope::All, "committed snapshot", 20, None)
+        .unwrap();
+    assert_eq!(after_touch[0].uses, 1);
+    assert_eq!(after_touch[0].used, NOW + 30);
+
     assert_eq!(ro_after.list(Scope::All, 20).unwrap().len(), 2);
     assert_eq!(
         ro_after
@@ -497,6 +523,87 @@ fn read_only_search_list_and_index_succeed_while_writer_holds_active_transaction
             .len(),
         1
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_open_and_try_touch_enforce_private_file_policy() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let real_path = dir.path().join("private/memory.sqlite3");
+    let id = Memory::open(&real_path)
+        .unwrap()
+        .add(&fact("private memory"), NOW)
+        .unwrap()
+        .id();
+
+    // Symlinked file is refused without following it.
+    let link_dir = dir.path().join("link-file");
+    std::fs::create_dir(&link_dir).unwrap();
+    std::fs::set_permissions(&link_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let file_link = link_dir.join("memory.sqlite3");
+    symlink(&real_path, &file_link).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&file_link),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    assert!(matches!(
+        Memory::try_touch_path(&file_link, &[id], NOW + 1),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+
+    // Symlinked parent directory is refused.
+    let dir_link = dir.path().join("link-dir");
+    symlink(real_path.parent().unwrap(), &dir_link).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&dir_link.join("memory.sqlite3")),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+
+    // Hard-linked file (nlink > 1) is refused.
+    let hard_dir = dir.path().join("hard-link");
+    std::fs::create_dir(&hard_dir).unwrap();
+    std::fs::set_permissions(&hard_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let hard_path = hard_dir.join("memory.sqlite3");
+    std::fs::hard_link(&real_path, &hard_path).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&hard_path),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    std::fs::remove_file(&hard_path).unwrap();
+
+    // Group/world-readable file is refused.
+    std::fs::set_permissions(&real_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&real_path),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    std::fs::set_permissions(&real_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Group/world-accessible parent directory is refused.
+    let parent = real_path.parent().unwrap();
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        Memory::open_read_only(&real_path),
+        Err(Error::Private(
+            sheprd_client::private_file::Error::NotPrivate { .. }
+        ))
+    ));
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Restored private permissions succeed again.
+    assert!(Memory::open_read_only(&real_path).unwrap().is_some());
 }
 
 #[test]

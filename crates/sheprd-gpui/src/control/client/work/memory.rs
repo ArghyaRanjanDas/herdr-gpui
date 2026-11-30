@@ -50,14 +50,18 @@ fn location() -> crate::Result<(PathBuf, Option<String>)> {
 }
 
 /// Opens an existing memory database for reads without taking a write lock
-/// when already at [`sheprd_memory::SCHEMA_VERSION`]. Returns `Ok(None)` when
-/// the file does not yet exist so pure reads never create it, and falls back
-/// to [`Memory::open`] only if an existing file still needs migration.
+/// when already at [`sheprd_memory::SCHEMA_VERSION`]. Enforces the private-file
+/// policy without creating missing files, returns `Ok(None)` when the file
+/// does not yet exist, and falls back to [`Memory::open`] only if an existing
+/// private file still needs migration.
 fn open_existing_read_only(path: &Path) -> crate::Result<Option<Memory>> {
     if let Some(memory) = Memory::open_read_only(path).map_err(failed)? {
         return Ok(Some(memory));
     }
-    if !path.is_file() {
+    if !sheprd_client::private_file::check_existing(path)
+        .map_err(Error::from)
+        .map_err(failed)?
+    {
         return Ok(None);
     }
     Memory::open(path).map(Some).map_err(failed)
@@ -154,17 +158,24 @@ pub(in crate::control::client) fn memory(
     _: &Context,
 ) -> crate::Result<Output> {
     let (path, branch) = location()?;
-    let branch = branch.as_deref();
+    run_at(&path, branch.as_deref(), command)
+}
+
+pub(super) fn run_at(
+    path: &Path,
+    branch: Option<&str>,
+    command: MemoryCommand,
+) -> crate::Result<Output> {
     match command {
         MemoryCommand::List { all, limit } => {
-            let found = match open_existing_read_only(&path)? {
+            let found = match open_existing_read_only(path)? {
                 Some(memory) => memory.list(scope(all, branch), limit).map_err(failed)?,
                 None => Vec::new(),
             };
             entries(found, "This repository has no memory yet")
         }
         MemoryCommand::Search { query, all, limit } => {
-            let found = match open_existing_read_only(&path)? {
+            let found = match open_existing_read_only(path)? {
                 Some(mut memory) => memory
                     .search(scope(all, branch), &query, limit, None)
                     .map_err(failed)?,
@@ -172,14 +183,12 @@ pub(in crate::control::client) fn memory(
             };
             if !found.is_empty() {
                 let ids: Vec<i64> = found.iter().map(|entry| entry.id).collect();
-                if let Ok(mut writable) = Memory::open(&path) {
-                    let _ = writable.touch(&ids, now());
-                }
+                let _ = Memory::try_touch_path(path, &ids, now());
             }
             entries(found, "Nothing in memory matches")
         }
         MemoryCommand::Index { chars } => {
-            let index = match open_existing_read_only(&path)? {
+            let index = match open_existing_read_only(path)? {
                 Some(memory) => memory.index(branch, chars).map_err(failed)?,
                 None => Index::default(),
             };
@@ -191,10 +200,13 @@ pub(in crate::control::client) fn memory(
             })
         }
         MemoryCommand::Get { id } => {
-            if !path.is_file() {
+            if !sheprd_client::private_file::check_existing(path)
+                .map_err(Error::from)
+                .map_err(failed)?
+            {
                 return Err(missing(id));
             }
-            let mut memory = Memory::open(&path).map_err(failed)?;
+            let mut memory = Memory::open(path).map_err(failed)?;
             let entry = memory
                 .get(id, now())
                 .map_err(failed)?
@@ -202,11 +214,11 @@ pub(in crate::control::client) fn memory(
             Output::data(describe_one(&entry), &entry)
         }
         MemoryCommand::Add(command) => {
-            let mut memory = Memory::open(&path).map_err(failed)?;
+            let mut memory = Memory::open(path).map_err(failed)?;
             add(&mut memory, branch, &command)
         }
         MemoryCommand::Pin { id, pinned } => {
-            let mut memory = Memory::open(&path).map_err(failed)?;
+            let mut memory = Memory::open(path).map_err(failed)?;
             if !memory.pin(id, pinned).map_err(failed)? {
                 return Err(missing(id));
             }
@@ -214,7 +226,7 @@ pub(in crate::control::client) fn memory(
             Ok(Output::message(format!("{verb} #{id}")))
         }
         MemoryCommand::Forget { id } => {
-            let mut memory = Memory::open(&path).map_err(failed)?;
+            let mut memory = Memory::open(path).map_err(failed)?;
             if !memory.forget(id).map_err(failed)? {
                 return Err(missing(id));
             }

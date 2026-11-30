@@ -180,6 +180,7 @@ fn bench_reads_under_concurrent_writers(
     let start_barrier = Arc::new(Barrier::new(6));
 
     let mut search_stats = LatencyStats::default();
+    let mut search_touch_stats = LatencyStats::default();
     let mut list_stats = LatencyStats::default();
     let mut index_stats = LatencyStats::default();
     let mut writer_add_stats = LatencyStats::default();
@@ -249,6 +250,7 @@ fn bench_reads_under_concurrent_writers(
             let barrier = Arc::clone(&start_barrier);
             reader_handles.push(scope.spawn(move || {
                 let mut s_stats = LatencyStats::default();
+                let mut st_stats = LatencyStats::default();
                 let mut l_stats = LatencyStats::default();
                 let mut i_stats = LatencyStats::default();
                 barrier.wait();
@@ -259,6 +261,20 @@ fn bench_reads_under_concurrent_writers(
                     {
                         Ok(_) => s_stats.record_ok(t0.elapsed()),
                         Err(e) => s_stats.record_err(&e),
+                    }
+
+                    let t0 = Instant::now();
+                    let now = BASE_NOW + 20_000 + i64::try_from(iter).unwrap_or(0);
+                    match open_reader(path).and_then(|mut m| {
+                        let hits = m.search(Scope::All, query, 20, None)?;
+                        if !hits.is_empty() {
+                            let ids: Vec<i64> = hits.iter().map(|entry| entry.id).collect();
+                            let _ = Memory::try_touch_path(path, &ids, now)?;
+                        }
+                        Ok(())
+                    }) {
+                        Ok(()) => st_stats.record_ok(t0.elapsed()),
+                        Err(e) => st_stats.record_err(&e),
                     }
 
                     let t0 = Instant::now();
@@ -280,13 +296,14 @@ fn bench_reads_under_concurrent_writers(
                         Err(e) => i_stats.record_err(&e),
                     }
                 }
-                (s_stats, l_stats, i_stats)
+                (s_stats, st_stats, l_stats, i_stats)
             }));
         }
 
         for h in reader_handles {
-            if let Ok((s, l, i)) = h.join() {
+            if let Ok((s, st, l, i)) = h.join() {
                 search_stats.merge(s);
+                search_touch_stats.merge(st);
                 list_stats.merge(l);
                 index_stats.merge(i);
             }
@@ -301,6 +318,7 @@ fn bench_reads_under_concurrent_writers(
     });
 
     search_stats.report("read: open + search (no touch)");
+    search_touch_stats.report("read: open + search + try_touch");
     list_stats.report("read: open + list");
     index_stats.report("read: open + index");
     writer_add_stats.report("concurrent writer: add");
