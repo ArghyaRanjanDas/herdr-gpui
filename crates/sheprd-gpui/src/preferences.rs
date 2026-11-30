@@ -112,6 +112,30 @@ impl AgentSort {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetailsPosition {
+    #[default]
+    Initial,
+    Right,
+    Hidden,
+    Left,
+}
+
+impl DetailsPosition {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Initial | Self::Left => Self::Right,
+            Self::Right => Self::Hidden,
+            Self::Hidden => Self::Left,
+        }
+    }
+
+    pub(crate) fn visible(self) -> bool {
+        matches!(self, Self::Right | Self::Left)
+    }
+}
+
 /// The window chrome this endpoint remembers between runs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chrome {
@@ -135,6 +159,7 @@ pub struct Chrome {
     pub review_files_width: Option<f32>,
     /// The device IDs in the order the user dragged them into.
     pub device_order: Vec<String>,
+    pub details_position: DetailsPosition,
 }
 
 pub struct Preferences {
@@ -299,6 +324,10 @@ fn read_chrome(path: &Path) -> crate::Result<Chrome> {
         mod_panel_width: panel_width("mod_panel_width_px"),
         chat_rail_width: panel_width("chat_rail_width_px"),
         review_files_width: panel_width("review_files_width_px"),
+        details_position: object
+            .get("details_position")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .unwrap_or_default(),
         device_order: device_order(object.get("device_order")),
     })
 }
@@ -385,6 +414,7 @@ fn write_chrome(path: &Path, chrome: Chrome) -> crate::Result<()> {
                 "chat_rail_width_px": chrome
                     .chat_rail_width
                     .filter(|width| width.is_finite() && *width > 0.0),
+                "details_position": chrome.details_position,
                 "review_files_width_px": chrome
                     .review_files_width
                     .filter(|width| width.is_finite() && *width > 0.0),

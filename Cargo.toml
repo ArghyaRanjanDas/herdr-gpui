@@ -156,7 +156,7 @@ nucleo-matcher       = "0.3.1"
 # thread and needs no async runtime.
 mdns-sd              = { default-features = false, version = "0.22.0" }
 nix                  = { default-features = false, features = ["fs", "socket", "term", "user"], version = "=0.32.0" }
-notify               = "8.2"
+notify               = "9.0"
 objc                 = "0.2"
 # The Secret Service client GPUI's Linux platform links, with its async-io backend.
 oo7                  = { default-features = false, features = ["async-std", "native_crypto"], version = "0.6" }

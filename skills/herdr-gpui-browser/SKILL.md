@@ -490,6 +490,7 @@ what Sheprd shows or keeps.
 | Keep a note on this worktree (repository and branch) | `sheprd notes set waiting on CI` |
 | Silence this worktree's notifications | `sheprd worktree mute` |
 | List app-kept Git workspaces on your host | `sheprd worktree list` |
+| List named project groups on the local Moonframe desktop | `sheprd worktree groups --json` |
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
 | Silence a whole host's notifications | `sheprd host mute studio` |
 | Keep a host listed but stop connecting to it, then reconnect | `sheprd host pause studio`, `sheprd host resume studio` |
