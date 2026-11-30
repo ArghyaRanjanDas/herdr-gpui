@@ -1269,6 +1269,11 @@ placement** in **Settings > Sidebar**, to list each agent under the workspace
 it runs in instead; Spaces then takes the full sidebar height. The collapsed
 rail keeps its own agents section either way.
 
+Turn on **Show tab names in Spaces** in **Settings > Sidebar** to use
+each agent's tab label as its row title under the workspace. A distinct pane name
+is kept next to the tab name so agents in a split tab can be told apart.
+Custom agent row templates continue to control their own text.
+
 A search field at the top of the sidebar finds devices, worktrees, and
 branches by name; while it holds text, results grouped by kind replace the
 spaces list. Up and Down move through them, Enter opens one, and Escape

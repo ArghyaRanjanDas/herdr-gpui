@@ -23,6 +23,8 @@ settings-sidebar-counts-pull-request = プルリクエスト
 settings-sidebar-counts-local = 未コミット
 settings-sidebar-placement-panel = 独立したセクション
 settings-sidebar-placement-nested = ワークスペースの下
+settings-sidebar-agent-tab-names = スペースにタブ名を表示
+settings-sidebar-agent-tab-names-description = ワークスペースの下に表示するエージェントに、対応するタブ名を添えます。
 
 ## Host colours.
 

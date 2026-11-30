@@ -442,6 +442,8 @@ size = 12
 # the uncommitted-work probe's slow schedule: one checkout at a time, each at
 # most every 30 seconds while the window is active.
 # change_counts = "pr"
+# Show tab names beside agents when Agents placement is Under workspaces.
+show_agent_tab_names = false
 # What ends a coordinator session's name, which turns on coordinator groups.
 # A session named "demo-coord" gets the coordinator mark in place of its agent's
 # and leads the group "demo", whose workers are the sessions named "demo-12",

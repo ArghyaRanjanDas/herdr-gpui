@@ -397,6 +397,22 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "sidebar-agent-tab-names",
+                    fl!("settings-sidebar-agent-tab-names"),
+                )
+                .description(fl!("settings-sidebar-agent-tab-names-description"))
+                .switch(self.preference_toggle(
+                    "sidebar-agent-tab-names-toggle",
+                    self.config.sidebar_style.show_agent_tab_names,
+                    Preference::SidebarAgentTabNames(
+                        !self.config.sidebar_style.show_agent_tab_names,
+                    ),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "sidebar-show-search",
                     fl!("settings-sidebar-show-search"),
                 )

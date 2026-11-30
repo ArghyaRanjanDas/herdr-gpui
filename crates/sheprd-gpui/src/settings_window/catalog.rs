@@ -207,6 +207,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-agent-tab-names",
+        "settings-sidebar-agent-tab-names",
+        "settings-sidebar-agent-tab-names-description",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-show-agents-header",
         "settings-sidebar-show-agents-header",
         "settings-sidebar-show-agents-header-description",

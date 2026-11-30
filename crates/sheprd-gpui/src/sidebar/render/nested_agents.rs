@@ -5,7 +5,7 @@
 
 use crate::{
     SheprdWindow,
-    sidebar::{agents::listed::listed_agents, cell::RowContext},
+    sidebar::{Listed, agents::listed::listed_agents, cell::RowContext},
 };
 use gpui::{prelude::*, *};
 use std::{cell::RefCell, rc::Rc};
@@ -51,6 +51,27 @@ fn reveal_shift(row: Bounds<Pixels>, top: Pixels, bottom: Pixels) -> Pixels {
 }
 
 impl SheprdWindow {
+    /// The label used by the tab strip, made safe for a sidebar row.
+    pub(super) fn nested_agent_tab_name(&self, agent: &Listed<'_>, cx: &App) -> Option<String> {
+        let label = match agent {
+            Listed::Herdr1 { agent, snapshot } => snapshot
+                .tabs
+                .iter()
+                .find(|tab| tab.tab_id == agent.tab_id && tab.workspace_id == agent.workspace_id)
+                .map(|tab| self.strip_label(snapshot, tab).to_string()),
+            Listed::Core(core) => core
+                .agent
+                .tab
+                .parse::<u64>()
+                .ok()
+                .and_then(|id| cx.try_global::<crate::browser::Store>()?.get(id.into()))
+                .map(crate::browser::Tab::label),
+        };
+        label
+            .map(|label| crate::truncate::one_line(&label, 64))
+            .filter(|label| !label.is_empty() && label != agent.name().trim())
+    }
+
     /// Rows for endpoint `index`'s agents in `workspace_id`, Herdr 1's and
     /// this computer's Herdr 2 ones, in the panel's order, indented
     /// `indent` past the workspace row drawn in `row_cx`, and the key of the

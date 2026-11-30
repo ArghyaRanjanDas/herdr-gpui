@@ -181,18 +181,31 @@ impl SheprdWindow {
                 Listed::Herdr1 { .. } => self.pane_menu_target() == Some(id.as_str()),
                 Listed::Core(_) => false,
             };
-        let name = agent.name();
-        let pane = agent.pane();
+        let agent_name = agent.name();
+        let tab_name = if nested
+            && self.config.sidebar_style.show_agent_tab_names
+            && !self.custom_agent_rows()
+        {
+            self.nested_agent_tab_name(&agent, cx)
+        } else {
+            None
+        };
+        let name = tab_name.as_deref().unwrap_or(agent_name);
+        let pane = agent.pane().filter(|pane| pane != name);
         let place = (!nested).then(|| agent.place()).flatten();
         let status = status_text(agent.status());
         let state = agent.state_label(&status);
         let spoken = crate::sidebar::accessibility::agent_name(
-            name,
+            agent_name,
             pane.as_deref(),
             &state,
             place,
             row_cx.host,
         );
+        let spoken = match tab_name.as_deref() {
+            Some(tab) => format!("{tab}, {spoken}"),
+            None => spoken,
+        };
         let icon = agent.icon(&self.config.sidebar_style);
         let spoken = if icon == crate::icons::AgentIcon::Coordinator {
             fl!("sidebar-coordinator-row", row = spoken)

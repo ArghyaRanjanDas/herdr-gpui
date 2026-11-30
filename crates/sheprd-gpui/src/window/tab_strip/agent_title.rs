@@ -1,7 +1,7 @@
 //! What the strip calls a tab: the daemon's label, or, with
 //! `[tab_labels] agent_title` on, the terminal title of the agent in a tab
-//! that has no name of its own. Only the strip's own drawing reads this; the
-//! rename and close dialogs keep the daemon's label.
+//! that has no name of its own. The rename and close dialogs keep the
+//! daemon's label.
 use crate::SheprdWindow;
 use gpui::SharedString;
 use sheprd_client::protocol::{ClientShellAgent, ClientShellSnapshot, ClientShellTab};
@@ -12,7 +12,7 @@ const TITLE_BOUND: usize = 64;
 
 impl SheprdWindow {
     /// The label the strip, its drag ghost, and its stand-in show for `tab`.
-    pub(in crate::window) fn strip_label(
+    pub(crate) fn strip_label(
         &self,
         snapshot: &ClientShellSnapshot,
         tab: &ClientShellTab,

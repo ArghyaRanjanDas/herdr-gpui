@@ -138,6 +138,8 @@ pub struct SidebarStyle {
     /// `-coord`. Unset leaves the agents list without roles or groups.
     pub coordinator_suffix: Option<String>,
     pub device_footer: DeviceFooter,
+    /// Show the tab label alongside agents nested under a workspace.
+    pub show_agent_tab_names: bool,
     /// A colour per host, keyed by the host's display name, as `0xRRGGBB`.
     pub hosts: BTreeMap<String, u32>,
     /// Directories whose open workspace heads a fold containing the
@@ -160,6 +162,7 @@ impl Default for SidebarStyle {
             change_counts: ChangeCounts::default(),
             coordinator_suffix: None,
             device_footer: DeviceFooter::default(),
+            show_agent_tab_names: false,
             hosts: BTreeMap::new(),
             workspace_groups: Vec::new(),
             overrides: SidebarOverrides::default(),
@@ -191,6 +194,7 @@ pub(super) struct SidebarSettings {
     pub(super) overrides: SidebarOverrides,
     pub(super) select: SelectMode,
     pub(super) device_footer: DeviceFooter,
+    pub(super) show_agent_tab_names: bool,
     pub(super) change_counts: ChangeCounts,
     pub(super) coordinator_suffix: Option<String>,
     pub(super) hosts: BTreeMap<String, String>,
@@ -228,6 +232,7 @@ impl SidebarSettings {
                 .filter(|suffix| !suffix.is_empty())
                 .map(str::to_owned),
             device_footer: self.device_footer,
+            show_agent_tab_names: self.show_agent_tab_names,
             hosts,
             workspace_groups: self
                 .workspace_groups
@@ -271,6 +276,9 @@ impl<'de> Deserialize<'de> for SidebarSettings {
                         "host_gap" => settings.overrides.host_gap = Some(map.next_value()?),
                         "select" => settings.select = map.next_value()?,
                         "device_footer" => settings.device_footer = map.next_value()?,
+                        "show_agent_tab_names" => {
+                            settings.show_agent_tab_names = map.next_value()?
+                        }
                         "change_counts" => settings.change_counts = map.next_value()?,
                         "coordinator_suffix" => {
                             settings.coordinator_suffix = Some(map.next_value()?);

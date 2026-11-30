@@ -120,6 +120,7 @@ pub(crate) enum Preference {
     SidebarPortsCount(bool),
     /// `[sidebar] device_footer`: when the sidebar draws its device footer.
     SidebarDeviceFooter(DeviceFooter),
+    SidebarAgentTabNames(bool),
     /// `[sidebar] change_counts`: whose line counts a worktree row shows.
     SidebarChangeCounts(ChangeCounts),
     /// `None` removes the host's colour.
@@ -387,6 +388,9 @@ impl Config {
                     "device_footer",
                     Some(toml_edit::Value::from(footer.as_str())),
                 ),
+                Preference::SidebarAgentTabNames(value) => {
+                    (Some("sidebar"), "show_agent_tab_names", Some(value.into()))
+                }
                 Preference::SidebarChangeCounts(counts) => (
                     Some("sidebar"),
                     "change_counts",

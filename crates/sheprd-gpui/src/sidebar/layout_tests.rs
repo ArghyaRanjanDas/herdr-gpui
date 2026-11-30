@@ -81,6 +81,8 @@ mod mod_places;
 #[cfg(test)]
 mod mutes;
 #[cfg(test)]
+mod nested_agent_tab_names;
+#[cfg(test)]
 mod nested_agents;
 #[cfg(test)]
 mod other_device_prs;

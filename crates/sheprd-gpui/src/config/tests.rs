@@ -57,6 +57,7 @@ mod quiet_hours;
 mod remote;
 mod remote_relays;
 mod repository_icons;
+mod sidebar_agent_tab_names;
 mod sidebar_scope;
 mod sidebar_search;
 mod sidebar_settings;
