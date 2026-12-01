@@ -55,7 +55,7 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             config.timeoutIntervalForResource = 300
             let http = URLSession(configuration: config, delegate: SpeechHTTP(), delegateQueue: nil)
             defer { http.invalidateAndCancel() }
-            let task = Task { try await stream.play(request, session: http) }
+            let task = Task { try await stream.play(account.fetch(request, session: http)) }
             download = task
             do {
                 try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }

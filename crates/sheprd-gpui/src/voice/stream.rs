@@ -1,6 +1,7 @@
-//! Decode incoming MP3 bytes on the network worker. The audio device only
-//! consumes decoded samples, so a stalled socket cannot block its callback.
-use super::{Error, http_agent};
+//! Decode incoming MP3 bytes, or a WAV file, on the network worker. The
+//! audio device only consumes decoded samples, so a stalled socket cannot
+//! block its callback.
+use super::{Error, http_agent, wav};
 use rodio::{Player, Source, buffer::SamplesBuffer};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -116,10 +117,22 @@ impl<R> Seek for Forward<R> {
     }
 }
 
-fn decode<R: Read + Send + Sync + 'static>(
-    reader: R,
+pub(super) fn decode<R: Read + Send + Sync + 'static>(
+    mut reader: R,
     mut enqueue: impl FnMut(SamplesBuffer) -> bool,
 ) -> Result<(), Error> {
+    let mut head = Vec::with_capacity(12);
+    (&mut reader)
+        .take(12)
+        .read_to_end(&mut head)
+        .map_err(Error::Stream)?;
+    if head.is_empty() {
+        return Err(Error::NoAudio);
+    }
+    if wav::is_wav(&head) {
+        return decode_wav(reader, enqueue);
+    }
+    let reader = io::Cursor::new(head).chain(reader);
     let failed = Arc::new(Mutex::new(None));
     let mut decoder = rodio::Decoder::builder()
         .with_data(Forward {
@@ -143,9 +156,53 @@ fn decode<R: Read + Send + Sync + 'static>(
     }
 }
 
-pub(super) fn play(body: ureq::Body, session: &Session) -> Result<(), Error> {
+/// Queues WAV samples a block at a time as they arrive, as MP3 is.
+fn decode_wav(
+    mut reader: impl Read,
+    mut enqueue: impl FnMut(SamplesBuffer) -> bool,
+) -> Result<(), Error> {
+    let format = wav::read_header(&mut reader)?;
+    let (Some(channels), Some(rate)) = (
+        std::num::NonZero::new(format.channels),
+        std::num::NonZero::new(format.rate),
+    ) else {
+        return Err(Error::NoAudio);
+    };
+    let frame = usize::from(format.channels) * 2;
+    let mut block = vec![0; (format.rate as usize / 25).max(1) * frame];
+    // The start of a frame the next read completes.
+    let mut carried = 0;
+    // A header with no samples is no speech: say so rather than finish
+    // silently, as the header OpenAI's and Deepgram's samples get is ours.
+    let mut queued = false;
+    loop {
+        let read = wav::fill(&mut reader, &mut block[carried..]).map_err(Error::Stream)?;
+        let filled = carried + read;
+        let whole = filled - filled % frame;
+        if whole > 0
+            && !enqueue(SamplesBuffer::new(
+                channels,
+                rate,
+                wav::floats(&block[..whole]),
+            ))
+        {
+            return Ok(());
+        }
+        queued |= whole > 0;
+        if filled < block.len() {
+            return if queued { Ok(()) } else { Err(Error::NoAudio) };
+        }
+        block.copy_within(whole..filled, 0);
+        carried = filled - whole;
+    }
+}
+
+pub(super) fn play(
+    audio: impl Read + Send + Sync + 'static,
+    session: &Session,
+) -> Result<(), Error> {
     let (_output, player) = output()?;
-    play_to(body, session, &player)
+    play_to(audio, session, &player)
 }
 
 /// The default output and a player on it; the output plays only while kept.
@@ -157,20 +214,23 @@ pub(super) fn output() -> Result<(rodio::MixerDeviceSink, Player), Error> {
 
 /// The most a speech response may hold.
 pub(super) const LIMIT: u64 = 8 * 1024 * 1024;
+/// The same for bare samples: 24 kHz needs four times MP3's room for the
+/// longest message read, about 11 minutes.
+pub(super) const PCM_LIMIT: u64 = 32 * 1024 * 1024;
 
-fn play_to(body: ureq::Body, session: &Session, player: &Player) -> Result<(), Error> {
-    enqueue(
-        body.into_with_config().limit(LIMIT).reader(),
-        session,
-        player,
-    )?;
+fn play_to(
+    audio: impl Read + Send + Sync + 'static,
+    session: &Session,
+    player: &Player,
+) -> Result<(), Error> {
+    enqueue(audio, session, player)?;
     while !player.empty() && !session.cancelled() {
         std::thread::sleep(Duration::from_millis(10));
     }
     Ok(())
 }
 
-/// Decodes MP3 from `reader` into `player` as it arrives, a little ahead of
+/// Decodes MP3 or WAV from `reader` into `player` as it arrives, a little ahead of
 /// what plays, and returns once all of it is queued: what follows can be
 /// queued behind it without a gap.
 pub(super) fn enqueue<R: Read + Send + Sync + 'static>(
@@ -236,7 +296,12 @@ mod tests {
                 .get(format!("http://{address}/speech"))
                 .call()
                 .unwrap();
-            let _ = play_to(response.into_body(), &session, &player);
+            let audio = response
+                .into_body()
+                .into_with_config()
+                .limit(LIMIT)
+                .reader();
+            let _ = play_to(audio, &session, &player);
             session.cancelled()
         });
         // Consume the same Rodio queue the device consumes, in real time.
@@ -260,5 +325,72 @@ mod tests {
             server.join().unwrap(),
             "Stop must close the unfinished response"
         );
+    }
+
+    /// Reads what the test sends, waiting for more until it hangs up.
+    struct Pipe(Mutex<std::sync::mpsc::Receiver<Vec<u8>>>, Vec<u8>);
+
+    impl Read for Pipe {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.1.is_empty() {
+                match self.0.get_mut().unwrap().recv() {
+                    Ok(bytes) => self.1 = bytes,
+                    Err(_) => return Ok(0),
+                }
+            }
+            let read = buffer.len().min(self.1.len());
+            buffer[..read].copy_from_slice(&self.1[..read]);
+            self.1.drain(..read);
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn wav_plays_its_first_samples_before_the_rest_arrive() {
+        let samples: Vec<u8> = (0..2400i16).flat_map(|i| (i * 8).to_le_bytes()).collect();
+        let (send, receive) = std::sync::mpsc::channel();
+        let (played, blocks) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            decode(Pipe(Mutex::new(receive), Vec::new()), |block| {
+                played.send(block).is_ok()
+            })
+        });
+        // The header, then 40 ms and an odd byte: the first block plays
+        // while the rest has still to come.
+        let mut first = wav::header(24_000, 1);
+        first.extend(&samples[..1921]);
+        send.send(first).unwrap();
+        let block = blocks.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(block.sample_rate().get(), 24_000);
+        let mut all: Vec<f32> = block.collect();
+        assert_eq!(all.len(), 960);
+        send.send(samples[1921..].to_vec()).unwrap();
+        drop(send);
+        worker.join().unwrap().unwrap();
+        all.extend(blocks.iter().flatten());
+        assert_eq!(all.len(), 2400);
+        assert_eq!(all[1], 8.0 / 32768.0);
+        assert_eq!(all[2399], 2399.0 * 8.0 / 32768.0);
+    }
+
+    #[test]
+    fn a_header_without_samples_is_no_audio() {
+        let mut file = wav::header(24_000, 1);
+        // Half a sample is not a sample either.
+        file.push(1);
+        let result = decode(io::Cursor::new(file), |_| true);
+        assert!(matches!(result, Err(Error::NoAudio)));
+    }
+
+    #[test]
+    fn mp3_still_decodes_after_the_format_check() {
+        let mp3 = include_bytes!("../../../../assets/sounds/request.mp3");
+        let mut samples = 0;
+        decode(io::Cursor::new(mp3.to_vec()), |block| {
+            samples += block.count();
+            true
+        })
+        .unwrap();
+        assert!(samples > 0);
     }
 }

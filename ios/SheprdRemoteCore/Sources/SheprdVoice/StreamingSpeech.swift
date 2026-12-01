@@ -1,8 +1,9 @@
 import AudioToolbox
 import Foundation
 
-/// Plays a forward-only MP3 response. The parser and output queue live on the
-/// main actor; byte collection runs off it and waits when the queue is full.
+/// Plays a forward-only MP3 response, or a WAV file such as Gemini's. The
+/// parser and output queue live on the main actor; byte collection runs
+/// off it and waits when the queue is full.
 @MainActor
 public final class StreamingSpeech {
     public enum Failure: LocalizedError {
@@ -17,7 +18,9 @@ public final class StreamingSpeech {
         }
     }
 
-    private let mp3 = MP3Packets()
+    /// Chosen by the first bytes, which wait in `head` until then.
+    private var parser: SpeechPackets?
+    private var head = Data()
     private var connection: URLSession?
     // Immediate Stop waits for pending Core Audio callbacks. Keep those off
     // the actor that calls Stop, including when the device is interrupted.
@@ -46,17 +49,15 @@ public final class StreamingSpeech {
         defer { stop() }
         guard !stopped else { throw CancellationError() }
         connection = session
-        try mp3.open()
         try await Self.receive(request, session: session, player: self)
         try await drain()
     }
 
-    /// Plays MP3 bytes as they come, such as from [`Self.fetch`], which may
+    /// Plays MP3 or WAV bytes as they come, such as from [`Self.fetch`], which may
     /// have gathered them while another piece played.
     public func play(_ chunks: AsyncThrowingStream<Data, Error>) async throws {
         defer { stop() }
         guard !stopped else { throw CancellationError() }
-        try mp3.open()
         for try await data in chunks {
             var start = data.startIndex
             while start < data.endIndex {
@@ -69,15 +70,17 @@ public final class StreamingSpeech {
     }
 
     /// Starts downloading `request` now and keeps its bytes until they are
-    /// played, at most 8 MiB. Ending the stream's reader cancels it.
-    public nonisolated static func fetch(_ request: URLRequest, session: URLSession) -> AsyncThrowingStream<Data, Error> {
+    /// played, at most `limit`. `header` goes first, such as a WAV header
+    /// for bare samples. Ending the stream's reader cancels it.
+    public nonisolated static func fetch(_ request: URLRequest, session: URLSession, header: Data? = nil,
+                                         limit: Int = 8 * 1024 * 1024) -> AsyncThrowingStream<Data, Error> {
         let (stream, sink) = AsyncThrowingStream.makeStream(of: Data.self)
         let task = Task {
             do {
                 let (bytes, response) = try await session.bytes(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(status) else { throw Failure.response(status, await ProviderMessage.read(bytes)) }
-                let limit = 8 * 1024 * 1024
+                if let header { sink.yield(header) }
                 guard response.expectedContentLength <= limit else { throw Failure.invalid }
                 var chunk = Data()
                 var total = 0
@@ -144,11 +147,11 @@ public final class StreamingSpeech {
     private func append(_ data: Data) async throws {
         try Task.checkCancellation()
         guard !stopped else { throw CancellationError() }
-        try mp3.parse(data)
-        guard !mp3.packets.isEmpty else { return }
+        guard let audio = try parse(data), !audio.packets.isEmpty else { return }
         if queue == nil {
             try activateOutput()
-            try check(AudioQueueNewOutputWithDispatchQueue(&queue, &mp3.format, 0, Self.callbacks) { @Sendable [weak self] _, buffer in
+            var format = audio.format
+            try check(AudioQueueNewOutputWithDispatchQueue(&queue, &format, 0, Self.callbacks) { @Sendable [weak self] _, buffer in
                 let address = UInt(bitPattern: buffer)
                 Task { @MainActor in
                     guard let self, !self.stopped, let buffer = AudioQueueBufferRef(bitPattern: address) else { return }
@@ -158,7 +161,10 @@ public final class StreamingSpeech {
             })
         }
         guard let queue else { throw Failure.invalid }
-        while buffers.isEmpty && allocated >= 6 {
+        // A buffer holds about 40 ms of PCM against 120 of MP3: allow more
+        // of them, for as much audio ahead.
+        let most = audio.format.mFormatID == kAudioFormatLinearPCM ? 18 : 6
+        while buffers.isEmpty && allocated >= most {
             try await Task.sleep(for: .milliseconds(5))
             guard !stopped else { throw CancellationError() }
         }
@@ -172,17 +178,34 @@ public final class StreamingSpeech {
             allocated += 1
             buffer = new
         }
-        guard mp3.packets.count <= buffer.pointee.mAudioDataBytesCapacity else { throw Failure.invalid }
-        mp3.packets.copyBytes(to: buffer.pointee.mAudioData.assumingMemoryBound(to: UInt8.self), count: mp3.packets.count)
-        buffer.pointee.mAudioDataByteSize = UInt32(mp3.packets.count)
-        try mp3.descriptions.withUnsafeBufferPointer {
-            try check(AudioQueueEnqueueBuffer(queue, buffer, UInt32($0.count), $0.baseAddress))
+        guard audio.packets.count <= buffer.pointee.mAudioDataBytesCapacity else { throw Failure.invalid }
+        audio.packets.copyBytes(to: buffer.pointee.mAudioData.assumingMemoryBound(to: UInt8.self), count: audio.packets.count)
+        buffer.pointee.mAudioDataByteSize = UInt32(audio.packets.count)
+        try audio.descriptions.withUnsafeBufferPointer {
+            try check(AudioQueueEnqueueBuffer(queue, buffer, UInt32($0.count), $0.isEmpty ? nil : $0.baseAddress))
         }
         if !started {
             try check(AudioQueueSetParameter(queue, kAudioQueueParam_Volume, volume))
             try check(AudioQueueStart(queue, nil))
             started = true
         }
+    }
+
+    /// Parses `data` with the parser its first bytes call for: WAV when
+    /// they are a RIFF header, else MP3.
+    private func parse(_ data: Data) throws -> SpeechPackets? {
+        if let parser {
+            try parser.parse(data)
+            return parser
+        }
+        head.append(data)
+        guard head.count >= 12 else { return nil }
+        let parser: SpeechPackets = WAV.matches(head) ? WAVPackets() : MP3Packets()
+        try parser.open()
+        self.parser = parser
+        try parser.parse(head)
+        head = Data()
+        return parser
     }
 
     public func stop() {
@@ -194,7 +217,7 @@ public final class StreamingSpeech {
             AudioQueueDispose(queue, true)
             self.queue = nil
         }
-        mp3.close()
+        parser?.close()
         buffers.removeAll()
     }
 
@@ -205,7 +228,7 @@ public final class StreamingSpeech {
 
 /// AudioFileStream invokes its callbacks synchronously on the thread calling
 /// parse. This context never leaves the player or owns an asynchronous callback.
-private final class MP3Packets {
+private final class MP3Packets: SpeechPackets {
     var parser: AudioFileStreamID?
     var format = AudioStreamBasicDescription()
     var packets = Data()

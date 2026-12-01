@@ -73,9 +73,11 @@ fn voice_providers_show_their_account_controls(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(cx.debug_bounds("voice-option-0").is_none());
+    // ElevenLabs, OpenAI, Gemini, Deepgram, OpenRouter, in `Provider::ALL`'s order.
     for (selector, sign_in, voices) in [
-        ("voice-option-3", true, false),
+        ("voice-option-4", true, false),
         ("voice-option-0", false, true),
+        ("voice-option-3", false, false),
         ("voice-option-2", false, false),
         ("voice-option-1", false, false),
     ] {

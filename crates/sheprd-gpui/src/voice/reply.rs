@@ -393,8 +393,7 @@ impl Download {
     }
 
     fn fetch(&self, account: &Account, text: &str, agent: &ureq::Agent) -> Result<(), String> {
-        let body = request_speech(account, text, true, agent).map_err(|e| e.to_string())?;
-        let mut reader = body.into_with_config().limit(stream::LIMIT).reader();
+        let mut reader = request_speech(account, text, agent).map_err(|e| e.to_string())?;
         let mut buffer = vec![0; 16 * 1024];
         while !self.abandoned.load(Ordering::Acquire) {
             match reader.read(&mut buffer) {
@@ -499,7 +498,7 @@ impl<F> Queue<F> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::voice::{Provider, speech_request};
+    use crate::voice::{Answer, Provider, speech_request};
 
     #[test]
     fn the_next_two_pieces_download_while_one_plays() {
@@ -588,24 +587,24 @@ mod tests {
     }
 
     #[test]
-    fn voice_mode_asks_for_the_fastest_model() {
-        let account = Account {
-            provider: Provider::ElevenLabs,
-            voice: "voice".into(),
+    fn every_provider_asks_for_its_quickest_answer() {
+        let account = |provider| Account {
+            provider,
+            voice: provider.default_voice().into(),
             key: secrecy::SecretString::from("key").into(),
         };
-        let (_, fast) = speech_request(&account, "Hi.", true);
-        assert_eq!(fast["model_id"], "eleven_flash_v2_5");
-        let (_, usual) = speech_request(&account, "Hi.", false);
-        assert_eq!(usual["model_id"], "eleven_multilingual_v2");
-        let openai = Account {
-            provider: Provider::OpenAI,
-            ..account
-        };
-        assert_eq!(
-            speech_request(&openai, "Hi.", true),
-            speech_request(&openai, "Hi.", false)
-        );
+        let (_, body, answer) = speech_request(&account(Provider::ElevenLabs), "Hi.");
+        assert_eq!(body["model_id"], "eleven_flash_v2_5");
+        assert_eq!(answer, Answer::Mp3);
+        let (_, body, answer) = speech_request(&account(Provider::OpenAI), "Hi.");
+        assert_eq!(body["response_format"], "pcm");
+        assert_eq!(answer, Answer::Pcm(24_000));
+        let (url, _, answer) = speech_request(&account(Provider::Deepgram), "Hi.");
+        assert!(url.contains("encoding=linear16&container=none&sample_rate=24000"));
+        assert_eq!(answer, Answer::Pcm(24_000));
+        let (url, _, answer) = speech_request(&account(Provider::Gemini), "Hi.");
+        assert!(url.ends_with(":streamGenerateContent?alt=sse"));
+        assert_eq!(answer, Answer::Events);
     }
 
     #[test]

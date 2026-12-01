@@ -47,35 +47,53 @@ struct StreamingSpeechTests {
 
     @Test(.enabled(if: hasOutputDevice))
     @MainActor func rendersBeforeEOFAndCancelsAStalledDownload() async throws {
-        for cancel in [false, true] {
-            HeldResponse.gate.withLock { $0 = .init() }
-            let config = URLSessionConfiguration.ephemeral
-            config.protocolClasses = [HeldResponse.self]
-            let session = URLSession(configuration: config)
-            let player = StreamingSpeech(volume: 0)
-            let start = ContinuousClock.now
-            let task = Task {
-                try await player.play(URLRequest(url: URL(string: "https://voice.invalid/speech")!), session: session)
+        // Both ways to play: straight from the request, and from `fetch`'s
+        // stream, which the app's voices use and which Stop cancels through
+        // the stream's termination rather than the session.
+        for fetched in [false, true] {
+            for cancel in [false, true] {
+                try await stall(fetched: fetched, cancel: cancel)
             }
-            defer { task.cancel(); player.stop() }
-            let deadline = start.advanced(by: .seconds(4))
-            while player.returnedBuffers == 0, ContinuousClock.now < deadline {
+        }
+    }
+
+    @MainActor private func stall(fetched: Bool, cancel: Bool) async throws {
+        HeldResponse.gate.withLock { $0 = .init() }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HeldResponse.self]
+        let session = URLSession(configuration: config)
+        let player = StreamingSpeech(volume: 0)
+        let start = ContinuousClock.now
+        let request = URLRequest(url: URL(string: "https://voice.invalid/speech")!)
+        let task = Task {
+            if fetched {
+                try await player.play(StreamingSpeech.fetch(request, session: session))
+            } else {
+                try await player.play(request, session: session)
+            }
+        }
+        defer { task.cancel(); player.stop() }
+        let deadline = start.advanced(by: .seconds(4))
+        while player.returnedBuffers == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(player.returnedBuffers > 0, "The audio queue must consume a buffer before the server sends EOF")
+        print("First output buffer consumed after \(start.duration(to: .now))")
+        let tail = try #require(HeldResponse.gate.withLock { $0.tail })
+        if cancel {
+            let stop = ContinuousClock.now
+            task.cancel()
+            player.stop()
+            await #expect(throws: (any Error).self) { try await task.value }
+            #expect(stop.duration(to: .now) < .seconds(1))
+            // The stream's termination cancels its download a moment later.
+            while !HeldResponse.gate.withLock({ $0.cancelled }), stop.duration(to: .now) < .seconds(1) {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            try #require(player.returnedBuffers > 0, "The audio queue must consume a buffer before the server sends EOF")
-            print("First output buffer consumed after \(start.duration(to: .now))")
-            let tail = try #require(HeldResponse.gate.withLock { $0.tail })
-            if cancel {
-                let stop = ContinuousClock.now
-                task.cancel()
-                player.stop()
-                await #expect(throws: (any Error).self) { try await task.value }
-                #expect(stop.duration(to: .now) < .seconds(1))
-                #expect(HeldResponse.gate.withLock { $0.cancelled })
-            } else {
-                tail()
-                try await task.value
-            }
+            #expect(HeldResponse.gate.withLock { $0.cancelled }, "Stop must cancel the download (fetched: \(fetched))")
+        } else {
+            tail()
+            try await task.value
         }
     }
 }

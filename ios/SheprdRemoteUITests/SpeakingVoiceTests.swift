@@ -27,7 +27,7 @@ final class SpeakingVoiceTests: XCTestCase {
         let picker = app.buttons["speech-provider"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         picker.tap()
-        for option in ["apple", "elevenlabs", "openai", "deepgram", "openrouter"] {
+        for option in ["apple", "elevenlabs", "openai", "gemini", "deepgram", "openrouter"] {
             XCTAssertTrue(app.buttons["voice-option-\(option)"].waitForExistence(timeout: 3))
         }
         XCTAssertTrue(app.buttons["voice-option-apple"].label.contains("In use"))

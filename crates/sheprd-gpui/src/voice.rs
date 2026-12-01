@@ -1,9 +1,13 @@
 //! Blocking speech requests and audio playback, run by a background worker.
 mod chunks;
+pub(crate) mod gemini;
 pub(crate) mod listen;
+#[cfg(test)]
+mod live_tests;
 pub(crate) mod reply;
 mod stream;
 pub(crate) mod transcribe;
+mod wav;
 pub(crate) use stream::{Kind, Session};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -12,7 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 pub(crate) use sheprd_remote_control::control::voice::{Account, Provider};
-use std::time::Duration;
+use std::{io::Read, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -26,10 +30,12 @@ pub(crate) enum Error {
     Http(#[from] ureq::Error),
     #[error("The provider returned an invalid response.")]
     Json(#[from] serde_json::Error),
-    #[error("Speech download interrupted.")]
+    #[error("Speech download interrupted: {0}")]
     Stream(#[source] std::io::Error),
     #[error("Could not decode the speech audio.")]
     Audio(#[from] rodio::decoder::DecoderError),
+    #[error("The voice provider returned no audio Sheprd can play.")]
+    NoAudio,
     #[error("Could not open the audio output.")]
     Device(#[from] rodio::DeviceSinkError),
     #[error("Could not start secure sign-in.")]
@@ -91,59 +97,85 @@ pub(crate) fn speak(account: &Account, words: &str, session: &Session) -> Result
     if session.cancelled() {
         return Ok(());
     }
-    let body = request_speech(account, words, false, session.agent())?;
-    stream::play(body, session)
+    let audio = request_speech(account, words, session.agent())?;
+    stream::play(audio, session)
 }
 
-/// Sends a speech request for `words` and returns the MP3 body as it
-/// arrives. `fast` picks the provider's quickest model, for voice mode.
-fn request_speech(
-    account: &Account,
-    words: &str,
-    fast: bool,
-    agent: &ureq::Agent,
-) -> Result<ureq::Body, Error> {
+/// Speech as it arrives: MP3, or WAV for the providers sending samples.
+type Audio = Box<dyn Read + Send + Sync>;
+
+/// What a provider's answer holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Answer {
+    Mp3,
+    /// Bare 16-bit mono samples at this rate, which start sooner than MP3.
+    Pcm(u32),
+    /// Gemini's server-sent events.
+    Events,
+}
+
+/// Sends a speech request for `words` with the provider's quickest model
+/// and returns the audio as it arrives.
+fn request_speech(account: &Account, words: &str, agent: &ureq::Agent) -> Result<Audio, Error> {
     if !account.valid() || words.is_empty() || words.len() > 8000 {
         return Err(Error::Invalid);
     }
-    let (url, body) = speech_request(account, words, fast);
+    let (url, body, answer) = speech_request(account, words);
     let request = agent.post(&url).header("Content-Type", "application/json");
     let key = account.key.expose();
     let request = match account.provider {
         Provider::ElevenLabs => request.header("xi-api-key", key),
         Provider::Deepgram => request.header("Authorization", format!("Token {key}")),
-        _ => request.header("Authorization", format!("Bearer {key}")),
+        Provider::Gemini => request.header("x-goog-api-key", key),
+        Provider::OpenAI | Provider::OpenRouter => {
+            request.header("Authorization", format!("Bearer {key}"))
+        }
     };
-    let response = request.send(serde_json::to_vec(&body)?.as_slice())?;
-    Ok(response.into_body())
+    let body = request
+        .send(serde_json::to_vec(&body)?.as_slice())?
+        .into_body()
+        .into_with_config();
+    Ok(match answer {
+        Answer::Mp3 => Box::new(body.limit(stream::LIMIT).reader()),
+        Answer::Pcm(rate) => Box::new(
+            std::io::Cursor::new(wav::header(rate, 1))
+                .chain(body.limit(stream::PCM_LIMIT).reader()),
+        ),
+        Answer::Events => Box::new(gemini::Stream::new(std::io::BufReader::new(
+            body.limit(gemini::LIMIT).reader(),
+        ))),
+    })
 }
 
-fn speech_request(account: &Account, words: &str, fast: bool) -> (String, serde_json::Value) {
+fn speech_request(account: &Account, words: &str) -> (String, serde_json::Value, Answer) {
     let voice = &account.voice;
     match account.provider {
-        Provider::ElevenLabs => {
-            let model = if fast {
-                "eleven_flash_v2_5"
-            } else {
-                "eleven_multilingual_v2"
-            };
-            (
-                format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream"),
-                json!({"text":words,"model_id":model}),
-            )
-        }
+        Provider::ElevenLabs => (
+            format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream"),
+            json!({"text":words,"model_id":"eleven_flash_v2_5"}),
+            Answer::Mp3,
+        ),
         Provider::OpenAI => (
             "https://api.openai.com/v1/audio/speech".into(),
-            json!({"input":words,"voice":voice,"model":"gpt-4o-mini-tts","response_format":"mp3"}),
+            json!({"input":words,"voice":voice,"model":"gpt-4o-mini-tts","response_format":"pcm"}),
+            Answer::Pcm(24_000),
         ),
         Provider::OpenRouter => (
             "https://openrouter.ai/api/v1/audio/speech".into(),
             json!({"input":words,"voice":voice,"model":"mistralai/voxtral-mini-tts-2603","response_format":"mp3"}),
+            Answer::Mp3,
         ),
         Provider::Deepgram => (
-            format!("https://api.deepgram.com/v1/speak?encoding=mp3&model={voice}"),
+            format!(
+                "https://api.deepgram.com/v1/speak?encoding=linear16&container=none&sample_rate=24000&model={voice}"
+            ),
             json!({"text":words}),
+            Answer::Pcm(24_000),
         ),
+        Provider::Gemini => {
+            let (url, body) = gemini::request(voice, words);
+            (url, body, Answer::Events)
+        }
     }
 }
 
@@ -154,6 +186,15 @@ pub(crate) struct Choice {
 }
 
 pub(crate) fn choices(provider: Provider) -> Vec<Choice> {
+    if provider == Provider::Gemini {
+        return gemini::VOICES
+            .iter()
+            .map(|(id, style)| Choice {
+                name: format!("{id} · {style}"),
+                voice_id: (*id).to_owned(),
+            })
+            .collect();
+    }
     let ids: &[&str] = match provider {
         Provider::OpenAI => &["marin", "cedar", "coral", "alloy", "nova", "sage"],
         Provider::Deepgram => &["aura-2-thalia-en", "aura-2-apollo-en"],
