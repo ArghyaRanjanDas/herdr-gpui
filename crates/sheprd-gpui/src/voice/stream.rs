@@ -117,7 +117,7 @@ impl<R> Seek for Forward<R> {
     }
 }
 
-fn decode<R: Read + Send + Sync + 'static>(
+pub(super) fn decode<R: Read + Send + Sync + 'static>(
     mut reader: R,
     mut enqueue: impl FnMut(SamplesBuffer) -> bool,
 ) -> Result<(), Error> {

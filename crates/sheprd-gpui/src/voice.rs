@@ -2,6 +2,8 @@
 mod chunks;
 pub(crate) mod gemini;
 pub(crate) mod listen;
+#[cfg(test)]
+mod live_tests;
 pub(crate) mod reply;
 mod stream;
 pub(crate) mod transcribe;
