@@ -329,6 +329,93 @@ fn closed_folder_renders_closed_mark_and_keeps_clickable_merged_pr_link(
     assert_eq!(cx.opened_url().as_deref(), Some(url));
 }
 
+#[gpui::test]
+fn retained_open_pr_stays_in_regular_scan_and_syncs_when_merged(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let repo_key = std::env::temp_dir()
+        .join("sheprd-retained-refresh")
+        .join(".git")
+        .to_string_lossy()
+        .into_owned();
+    let branch = "worktree/open-then-merge";
+    let open_pr = crate::pull_request::SavedPullRequest {
+        number: 1801,
+        url: "https://github.com/org/repo/pull/1801".into(),
+        title: "feat: open before close".into(),
+        state: crate::pull_request::State::Open,
+        is_draft: false,
+        head_ref_name: branch.into(),
+        base_ref_name: "main".into(),
+        additions: 10,
+        deletions: 2,
+        changed_files: 1,
+    };
+    let closed_id = cx.update(|_, cx| {
+        let scope = crate::browser::scope(&view.read(cx).endpoints[0]);
+        let workspace = sheprd_session::Workspace {
+            ahead_behind: None,
+            branch: Some(branch.into()),
+            cwd: std::env::temp_dir()
+                .join("sheprd-retained-refresh")
+                .to_string_lossy()
+                .into_owned(),
+            custom_label: true,
+            id: "w_open".into(),
+            keeper: sheprd_session::Keeper::Herdr1,
+            label: "open-pr".into(),
+            status: sheprd_client::protocol::AgentStatus::Idle,
+            tabs: Vec::new(),
+            tokens: Vec::new(),
+            worktree: Some(sheprd_session::Worktree {
+                key: repo_key.clone(),
+                label: "repo".into(),
+                linked: true,
+            }),
+        };
+        crate::browser::Store::update(cx, |store| {
+            store.remember_closed_project(&scope, "boot", &workspace, Some(open_pr));
+        });
+        cx.global::<crate::browser::Store>()
+            .closed_projects(&scope)
+            .next()
+            .unwrap()
+            .id
+            .clone()
+    });
+
+    let input = crate::pull_request::key_input(&repo_key, Some(branch)).unwrap();
+    cx.update(|_, cx| {
+        let closed_inputs = view.read(cx).closed_project_pr_inputs(cx);
+        assert_eq!(closed_inputs, vec![input.clone()]);
+
+        // Even after seeding an open PR in cache and changing the snapshot, the
+        // retained input stays eligible for refresh and is retained in cache.
+        view.update(cx, |view, _| {
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.live.local_daemon_peer = true;
+            view.menu.github = crate::github::Auth::connected_fixture();
+            let mut merged = crate::pull_request::fixture().unwrap();
+            merged.number = 1801;
+            merged.url = "https://github.com/org/repo/pull/1801".into();
+            merged.state = crate::pull_request::State::Merged;
+            view.seed_pr(input.clone(), merged, std::time::Instant::now());
+            view.update_workspace_pr_with_closed(&closed_inputs);
+        });
+        assert!(view.update(cx, |view, cx| view.sync_closed_project_prs(cx)));
+        let scope = crate::browser::scope(&view.read(cx).endpoints[0]);
+        let stored = cx
+            .global::<crate::browser::Store>()
+            .closed_project(&scope, &closed_id)
+            .unwrap();
+        assert_eq!(
+            stored.pr.as_ref().map(|pr| pr.state),
+            Some(crate::pull_request::State::Merged)
+        );
+        // Once merged, background polling no longer schedules the folder.
+        assert!(view.read(cx).closed_project_pr_inputs(cx).is_empty());
+    });
+}
+
 /// Explicitly selected running daemon only: no start, focus, resize, input,
 /// credential writes, or terminal surface subscription. Do not log metadata.
 #[cfg(all(feature = "integration-test", target_os = "macos"))]

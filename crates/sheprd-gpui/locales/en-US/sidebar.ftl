@@ -44,6 +44,7 @@ sidebar-status-working = working
 sidebar-status-blocked = blocked
 sidebar-status-done = done
 sidebar-status-idle = idle
+sidebar-status-closed = closed
 sidebar-status-unknown = unknown
 
 # A row's name for screen readers is its parts joined by this separator.

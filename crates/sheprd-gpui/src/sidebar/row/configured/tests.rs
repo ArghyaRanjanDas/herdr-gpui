@@ -35,9 +35,14 @@ fn teleported_rows_fade_only_their_workspace_tokens() {
         status: AgentStatus::Idle,
         focused: false,
         teleported: false,
+        closed: false,
     };
     let away = TokenLook {
         teleported: true,
+        ..here
+    };
+    let closed = TokenLook {
+        closed: true,
         ..here
     };
     let workspace = TokenKind::Text("repo".into(), TextRole::Workspace);
@@ -45,6 +50,22 @@ fn teleported_rows_fade_only_their_workspace_tokens() {
     assert_eq!(
         token_appearance(&workspace, away, &cx),
         (left_behind(name, &theme), weight)
+    );
+    assert_eq!(
+        token_appearance(&workspace, closed, &cx),
+        (theme.muted, weight)
+    );
+    assert_eq!(
+        token_appearance(
+            &TokenKind::Text("closed".into(), TextRole::Status),
+            closed,
+            &cx
+        ),
+        (theme.muted, gpui::FontWeight::NORMAL)
+    );
+    assert_eq!(
+        token_appearance(&TokenKind::StateIcon, closed, &cx),
+        (theme.muted, gpui::FontWeight::NORMAL)
     );
     assert_ne!(left_behind(name, &theme), name);
     for other in [

@@ -216,7 +216,8 @@ fn closed_projects_persist_and_validate_merged_pr_links() {
         Some(merged.clone())
     );
 
-    // Re-remembering without a fresh PR keeps the saved merged PR link.
+    // Re-remembering without a fresh PR keeps the saved merged PR link when
+    // the repository and branch still match.
     store.remember_closed_project(
         &scope,
         "boot",
@@ -226,6 +227,20 @@ fn closed_projects_persist_and_validate_merged_pr_links() {
     assert_eq!(
         store.closed_project(&scope, &id).unwrap().pr,
         Some(merged.clone())
+    );
+
+    // Switching branches before closing drops the old branch's saved PR.
+    let mut switched = workspace(project_dir().as_str(), "memory");
+    switched.branch = Some("feature/other-branch".into());
+    store.remember_closed_project(&scope, "boot", &switched, None);
+    assert_eq!(store.closed_project(&scope, &id).unwrap().pr, None);
+
+    // Restore merged PR on the original branch for JSON round-trip validation.
+    store.remember_closed_project(
+        &scope,
+        "boot",
+        &workspace(project_dir().as_str(), "memory"),
+        Some(merged.clone()),
     );
 
     // Round-trip through JSON and verify invalid PR URLs are rejected.

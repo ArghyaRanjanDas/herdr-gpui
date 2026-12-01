@@ -698,6 +698,7 @@ pub(super) fn row(
                                 status,
                                 focused,
                                 teleported,
+                                closed,
                             },
                             (label_width, detail_limit),
                             workspace_icon,

@@ -293,6 +293,10 @@ impl SheprdWindow {
     }
 
     pub(crate) fn update_workspace_pr(&mut self) -> bool {
+        self.update_workspace_pr_with_closed(&[])
+    }
+
+    pub(crate) fn update_workspace_pr_with_closed(&mut self, closed: &[Input]) -> bool {
         let mut changed = false;
         if !self.pr_signed_in() {
             self.menu.pr_cache.clear();
@@ -316,6 +320,7 @@ impl SheprdWindow {
             (self.live.status.is_connected() && self.live.snapshot.is_some())
                 || !kept.is_empty()
                 || core.is_some()
+                || !closed.is_empty()
         });
         if let Some(origin) = origin {
             changed |= self.sync_pr_scope();
@@ -338,6 +343,7 @@ impl SheprdWindow {
                     self.menu.pr_cache.retain(|input| {
                         core.as_ref() == Some(input)
                             || kept.iter().any(|(_, kept)| kept == input)
+                            || closed.iter().any(|retained| retained == input)
                             || snapshot.workspaces.iter().any(|workspace| {
                                 snapshot_workspace_input(snapshot, workspace, &origin)
                                     .is_ok_and(|candidate| &candidate == input)
@@ -368,21 +374,30 @@ impl SheprdWindow {
                     // The shown herdr-core pane's checkout is asked first, as
                     // the workspace being looked at is.
                     let kept = kept.iter().map(|(_, input)| input.clone());
-                    self.menu
-                        .pr_cache
-                        .schedule(core.clone().into_iter().chain(inputs).chain(kept), now);
+                    self.menu.pr_cache.schedule(
+                        core.clone()
+                            .into_iter()
+                            .chain(inputs)
+                            .chain(kept)
+                            .chain(closed.iter().cloned()),
+                        now,
+                    );
                 }
             } else if self.menu.pr_cache.scan_due(now) {
-                // Only the workspaces the app keeps for Herdr 2, and the
-                // checkout of the herdr-core pane the window shows, which is
-                // asked again while it is looked at.
+                // Only the workspaces the app keeps for Herdr 2, the checkout
+                // of the herdr-core pane the window shows, and retained closed
+                // folders whose PRs are not yet merged.
                 if let Some(input) = &core {
                     self.menu.pr_cache.expire_viewed(input, now);
                 }
                 let kept = kept.into_iter().map(|(_, input)| input);
-                self.menu
-                    .pr_cache
-                    .schedule(core.clone().into_iter().chain(kept), now);
+                self.menu.pr_cache.schedule(
+                    core.clone()
+                        .into_iter()
+                        .chain(kept)
+                        .chain(closed.iter().cloned()),
+                    now,
+                );
             }
             changed |= self.menu.pr_cache.poll(now);
         } else {
@@ -451,9 +466,50 @@ impl SheprdWindow {
             .map(|pr| pr.clone())
     }
 
-    /// Keeps persisted PR summaries on local retained closed folders in sync
-    /// with live GitHub lookups (for example, when an open PR merges after the
-    /// folder's tabs closed).
+    /// Lookup keys for local retained closed folders whose pull request is not
+    /// yet merged, so the regular PR cache scan keeps refreshing them until
+    /// they merge (even if an older open PR is already cached).
+    pub(crate) fn closed_project_pr_inputs(&self, cx: &App) -> Vec<Input> {
+        if self.selected_endpoint != 0 {
+            return Vec::new();
+        }
+        let Some(endpoint) = self.endpoints.first() else {
+            return Vec::new();
+        };
+        if endpoint.id != crate::endpoint::LOCAL || endpoint.connection.target.is_remote() {
+            return Vec::new();
+        }
+        let scope = crate::browser::scope(endpoint);
+        let Some(store) = cx.try_global::<crate::browser::Store>() else {
+            return Vec::new();
+        };
+        store
+            .closed_projects(&scope)
+            .filter(|project| {
+                project
+                    .pr
+                    .as_ref()
+                    .is_none_or(|pr| pr.state != crate::pull_request::State::Merged)
+            })
+            .filter_map(|project| {
+                let branch = project.branch.as_deref()?;
+                if let Some(tree) = project.worktree.as_ref() {
+                    crate::pull_request::key_input(&tree.key, Some(branch)).ok()
+                } else if crate::worktree::validate_branch(branch).is_ok() {
+                    Some(Input {
+                        checkout: Some(project.cwd.clone()),
+                        repo_key: None,
+                        branch: branch.to_owned(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Persists refreshed PR summaries from `pr_cache` onto local retained
+    /// closed folders (for example, when an open PR merges after tab closure).
     pub(crate) fn sync_closed_project_prs(&mut self, cx: &mut App) -> bool {
         let Some(endpoint) = self.endpoints.first() else {
             return false;
@@ -473,7 +529,6 @@ impl SheprdWindow {
             return false;
         }
         let mut updates = Vec::new();
-        let mut pending = Vec::new();
         for project in &projects {
             let workspace = project.workspace();
             if let Some(pr) = self.cached_workspace_pr(&view, &workspace) {
@@ -481,23 +536,6 @@ impl SheprdWindow {
                 if project.pr.as_ref() != Some(&saved) {
                     updates.push((project.id.clone(), saved));
                 }
-            } else if self.selected_endpoint == 0
-                && project
-                    .pr
-                    .as_ref()
-                    .is_none_or(|pr| pr.state != crate::pull_request::State::Merged)
-                && let Some(branch) = project.branch.as_deref()
-                && let Some(tree) = project.worktree.as_ref()
-                && let Ok(input) = crate::pull_request::key_input(&tree.key, Some(branch))
-            {
-                pending.push(input);
-            }
-        }
-        if !pending.is_empty() && self.pr_signed_in() && self.selected_endpoint == 0 {
-            let now = std::time::Instant::now();
-            if self.menu.pr_cache.scan_due(now) {
-                self.sync_pr_scope();
-                self.menu.pr_cache.schedule(pending, now);
             }
         }
         if updates.is_empty() {

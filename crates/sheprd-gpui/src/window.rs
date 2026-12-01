@@ -791,7 +791,10 @@ impl SheprdWindow {
         if self.poll_gitlab_avatars() {
             cx.notify();
         }
-        if self.update_workspace_pr() | self.sync_closed_project_prs(cx) {
+        let closed_pr_inputs = self.closed_project_pr_inputs(cx);
+        if self.update_workspace_pr_with_closed(&closed_pr_inputs)
+            | self.sync_closed_project_prs(cx)
+        {
             cx.notify();
         }
         self.publish_remote_pull_requests(cx);

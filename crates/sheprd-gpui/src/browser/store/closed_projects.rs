@@ -94,7 +94,15 @@ impl Store {
             || format!("{PREFIX}{}", uuid::Uuid::new_v4()),
             |at| self.closed_projects[at].id.clone(),
         );
-        let prior_pr = existing.and_then(|at| self.closed_projects[at].pr.clone());
+        let prior_pr = existing.and_then(|at| {
+            let prior = &self.closed_projects[at];
+            let same_branch = prior.branch == workspace.branch;
+            let same_repo = prior.worktree.as_ref().map(|tree| tree.key.as_str())
+                == workspace.worktree.as_ref().map(|tree| tree.key.as_str());
+            (same_branch && same_repo)
+                .then(|| prior.pr.clone())
+                .flatten()
+        });
         let closed = ClosedProject {
             id,
             scope: scope.as_str().to_owned(),

@@ -430,6 +430,7 @@ impl SheprdWindow {
                                 label,
                                 branch: workspace.branch.as_deref(),
                                 status: shown_status,
+                                closed: closed_project,
                                 ahead_behind: workspace.ahead_behind,
                                 tokens: &workspace.tokens,
                                 indented,
