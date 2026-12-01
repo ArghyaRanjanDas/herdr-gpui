@@ -390,8 +390,11 @@ listed but stops connecting to it: its header turns grey and says *paused*,
 its workspaces leave the sidebar, and nothing on it notifies. Choosing it
 again resumes the connection. It is the catalog's `enabled` flag, so an SSH
 device's pause is `herdr machine disable` (resume, `enable`); the host's own
-Herdr and its terminals keep running either way. `sheprd host pause|resume
-HOST` does the same from a pane.
+Herdr and its terminals keep running either way. When devices are grouped by
+tag, each section heading also offers a pause/resume button that pauses or
+resumes every saved SSH and cloud device in that group at once.
+`sheprd host pause|resume HOST` and `sheprd host pause|resume --tag TAG` do
+the same from a pane.
 
 A cloud device's header (Azure, Boat, boxd, Coder, Container, Daytona,
 OpenSandbox, Railway, or Sprites) has a menu too: **Rename…** changes the name the sidebar

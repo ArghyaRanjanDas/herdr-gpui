@@ -334,6 +334,7 @@ embedded_icons! {
     "panel-left.svg",
     "panel-right.svg",
     "pass.svg",
+    "pause.svg",
     "pencil.svg",
     "phone.svg",
     "play.svg",

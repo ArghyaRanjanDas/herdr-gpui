@@ -27,6 +27,11 @@ const SETUP_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// windows, or two clicks, from adding the same host at once.
 static CLAIMS: Mutex<Vec<(Destination, String)>> = Mutex::new(Vec::new());
 
+/// Serializes `herdr machine` edits to the local catalog (`remove`, `rename`,
+/// `enable`, `disable`), since the CLI does not lock the file and pausing a
+/// whole tag group updates several profiles back to back.
+static CATALOG_EDIT: Mutex<()> = Mutex::new(());
+
 /// This process is adding one host and session. Dropping it releases the
 /// host: the dialog holds it, then the terminal setup it started, which drops
 /// it when the setup ends, however it ends.
@@ -133,6 +138,9 @@ fn remove_with(executable: &std::ffi::OsStr, id: &str) -> Result<()> {
         tracing::warn!(category = "device_remove", "Invalid profile ID");
         return Err(Error::NoProfile.into());
     }
+    let _guard = CATALOG_EDIT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let (status, _, stderr) = run_cli(executable, &["machine", "remove", id], REMOVE_TIMEOUT)?;
     if status.success() {
         return Ok(());
@@ -154,6 +162,9 @@ fn rename_with(executable: &std::ffi::OsStr, id: &str, label: &str) -> Result<()
     if !sheprd_client::valid_profile_id(id) {
         return Err(Error::NoProfile.into());
     }
+    let _guard = CATALOG_EDIT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     // The `=` form keeps a label that starts with `-` from reading as a flag.
     let (status, _, stderr) = run_cli(
         executable,
@@ -183,6 +194,9 @@ fn set_enabled_with(executable: &std::ffi::OsStr, id: &str, enabled: bool) -> Re
     if !sheprd_client::valid_profile_id(id) {
         return Err(Error::NoProfile.into());
     }
+    let _guard = CATALOG_EDIT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let verb = if enabled { "enable" } else { "disable" };
     let (status, _, stderr) = run_cli(executable, &["machine", verb, id], REMOVE_TIMEOUT)?;
     if status.success() {

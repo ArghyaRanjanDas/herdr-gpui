@@ -5,6 +5,7 @@ use crate::protocol::{Call, Caller, MAX_WAIT_SECONDS, Request, Response};
 mod automation;
 mod create;
 mod local_ports;
+mod pause_tag;
 mod quota;
 mod security;
 mod stack;

@@ -93,6 +93,141 @@ fn start(
     Ok(Started::Waiting { id, label, ticket })
 }
 
+pub(super) fn run_tag(
+    caller: Caller,
+    tag: &str,
+    paused: bool,
+    incoming: socket::Incoming,
+    watches: &mut Watches,
+    cx: &mut App,
+) {
+    let handle = match window_for(&caller, cx) {
+        Ok(handle) => handle,
+        Err(response) => return incoming.respond(response),
+    };
+    let started = handle
+        .update(cx, |view, _, cx| start_tag(view, tag, paused, cx))
+        .unwrap_or_else(|_| Err(Response::error(ErrorCode::NoWindow, "The window closed")));
+    let waiting = match started {
+        Ok(TagStarted::Waiting(waiting)) => waiting,
+        Ok(TagStarted::Already(response)) | Err(response) => return incoming.respond(response),
+    };
+    let tag = tag.to_owned();
+    watches.add(
+        incoming,
+        WAIT,
+        move |cx| {
+            handle
+                .read_with(cx, |view, _| tag_poll(view, &tag, paused, &waiting))
+                .unwrap_or_else(|_| Some(Response::error(ErrorCode::NoWindow, "The window closed")))
+        },
+        Response::error(
+            ErrorCode::Timeout,
+            "The tagged devices' pauses were not saved in time",
+        ),
+        cx,
+    );
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum TagStarted {
+    /// Nothing to change.
+    Already(Response),
+    Waiting(Vec<(String, String, PauseTicket)>),
+}
+
+/// Asks the window to pause or resume every saved device carrying `tag`.
+pub(super) fn start_tag(
+    view: &mut SheprdWindow,
+    tag: &str,
+    paused: bool,
+    cx: &mut gpui::Context<SheprdWindow>,
+) -> Result<TagStarted, Response> {
+    let tagged: Vec<String> = view
+        .endpoints
+        .iter()
+        .filter(|endpoint| view.device_tags.has(&endpoint.id, tag))
+        .map(|endpoint| endpoint.id.clone())
+        .collect();
+    if tagged.is_empty() {
+        return Err(Response::error(
+            ErrorCode::NotFound,
+            format!("No host is tagged {tag}; `sheprd host list` lists them"),
+        ));
+    }
+    let pausable: Vec<String> = tagged
+        .into_iter()
+        .filter(|id| view.device_pausable(id))
+        .collect();
+    if pausable.is_empty() {
+        return Err(Response::error(
+            ErrorCode::Unsupported,
+            format!("No host tagged {tag} can be paused: only saved SSH and cloud devices can"),
+        ));
+    }
+    let waiting = view.set_devices_paused(&pausable, paused, cx);
+    if waiting.is_empty() {
+        let message = if paused {
+            format!("Every pausable host tagged {tag} is already paused")
+        } else {
+            format!("No pausable host tagged {tag} is paused")
+        };
+        return Ok(TagStarted::Already(Response::done(message)));
+    }
+    Ok(TagStarted::Waiting(waiting))
+}
+
+pub(super) fn tag_poll(
+    view: &SheprdWindow,
+    tag: &str,
+    paused: bool,
+    waiting: &[(String, String, PauseTicket)],
+) -> Option<Response> {
+    let mut saved = Vec::new();
+    let mut failed = Vec::new();
+    for (id, label, ticket) in waiting {
+        match view.pause_outcome(id, *ticket)? {
+            PauseOutcome::Saved => saved.push(label.as_str()),
+            PauseOutcome::Failed(error) => failed.push((label.as_str(), error)),
+        }
+    }
+    Some(tag_answer(tag, paused, &saved, &failed))
+}
+
+fn tag_answer(tag: &str, paused: bool, saved: &[&str], failed: &[(&str, String)]) -> Response {
+    if failed.is_empty() {
+        let verb = if paused { "Paused" } else { "Resumed" };
+        let tail = if paused {
+            if saved.len() == 1 {
+                "it stays listed but disconnects"
+            } else {
+                "they stay listed but disconnect"
+            }
+        } else if saved.len() == 1 {
+            "it reconnects shortly"
+        } else {
+            "they reconnect shortly"
+        };
+        let noun = if saved.len() == 1 { "host" } else { "hosts" };
+        return Response::done(format!(
+            "{verb} {} {noun} tagged {tag} ({}); {tail}",
+            saved.len(),
+            saved.join(", ")
+        ));
+    }
+    let errors: Vec<String> = failed
+        .iter()
+        .map(|(label, error)| format!("{label}: {error}"))
+        .collect();
+    let message = if saved.is_empty() {
+        errors.join("; ")
+    } else {
+        let verb = if paused { "Paused" } else { "Resumed" };
+        format!("{verb} {}; failed: {}", saved.join(", "), errors.join("; "))
+    };
+    Response::error(ErrorCode::Failed, message)
+}
+
 fn answer(label: &str, paused: bool, outcome: PauseOutcome) -> Response {
     match outcome {
         PauseOutcome::Saved if paused => {
