@@ -203,6 +203,10 @@ impl Plan {
         let head = block[0];
         let tree = |i: usize| workspaces[i].worktree.as_ref();
         let linked = |i: usize| tree(i).is_some_and(|t| t.linked);
+        // A later workspace on a shared main checkout sits under its
+        // repository as a linked worktree does, among others like it.
+        let shared = crate::shared_checkout::SharedCheckouts::of(workspaces);
+        let child_row = |i: usize| linked(i) || shared.is_later(i);
         let folder_heads: HashSet<_> = entries
             .iter()
             .filter(|row| {
@@ -213,18 +217,22 @@ impl Plan {
             .map(|row| row.0)
             .collect();
         let is_folder = folder_heads.contains(&head);
-        let (units, anchors, children) = if pressed != head && linked(pressed) {
+        let (units, anchors, children) = if pressed != head && child_row(pressed) {
             let repo = tree(pressed)?;
             let siblings: Vec<_> = block
                 .iter()
                 .copied()
-                .filter(|&i| tree(i).is_some_and(|t| t.linked && t.key == repo.key))
+                .filter(|&i| {
+                    child_row(i)
+                        && linked(i) == linked(pressed)
+                        && tree(i).is_some_and(|t| t.key == repo.key)
+                })
                 .collect();
             (siblings.iter().map(|&i| vec![i]).collect(), siblings, true)
         } else if is_folder && pressed != head {
             let mut projects: Vec<Vec<usize>> = Vec::new();
             for &i in &block[1..] {
-                if !linked(i) {
+                if !child_row(i) {
                     projects.push(vec![i]);
                 } else if let Some(project) = projects.last_mut() {
                     project.push(i);
@@ -242,7 +250,7 @@ impl Plan {
                     let first = rows[0];
                     if folder_heads.contains(&first) {
                         std::iter::once(first)
-                            .chain(rows[1..].iter().copied().take_while(|&i| linked(i)))
+                            .chain(rows[1..].iter().copied().take_while(|&i| child_row(i)))
                             .min()
                             .unwrap_or(first)
                     } else {
