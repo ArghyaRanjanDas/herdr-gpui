@@ -10,6 +10,7 @@ mod core_window;
 mod info;
 mod kept_pr;
 mod muting;
+mod pause_tag;
 mod ports;
 mod pr;
 mod pr_change;

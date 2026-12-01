@@ -155,6 +155,33 @@ impl SheprdWindow {
         Some(ticket)
     }
 
+    /// Pauses every pausable device in `ids` (or resumes them when `paused`
+    /// is false), skipping any already in that state. Returns the endpoint ID,
+    /// label, and ticket for each write started.
+    pub(crate) fn set_devices_paused(
+        &mut self,
+        ids: &[String],
+        paused: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<(String, String, Ticket)> {
+        let mut started = Vec::new();
+        for id in ids {
+            if !self.device_pausable(id) || self.device_paused(id) == paused {
+                continue;
+            }
+            let label = self
+                .endpoints
+                .iter()
+                .find(|endpoint| endpoint.id == *id)
+                .map(|endpoint| endpoint.label.clone())
+                .unwrap_or_else(|| id.clone());
+            if let Some(ticket) = self.set_device_paused(id, paused, cx) {
+                started.push((id.clone(), label, ticket));
+            }
+        }
+        started
+    }
+
     /// How request `ticket` for `id` ended, or `None` while it is pending.
     /// A request a later one replaced ends as that one does.
     pub(crate) fn pause_outcome(&self, id: &str, ticket: Ticket) -> Option<Outcome> {
@@ -206,7 +233,7 @@ impl SheprdWindow {
     }
 
     /// Records a finished write, then writes a request made meanwhile.
-    fn pause_written(
+    pub(crate) fn pause_written(
         &mut self,
         id: &str,
         ticket: Option<Ticket>,
@@ -264,6 +291,11 @@ impl SheprdWindow {
             let old = pending.ended.is_none_or(|ended| ended.elapsed() >= SETTLE);
             !(old || (shown && !pending.latest_failed()))
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_device_pause(&mut self, id: &str) {
+        self.menu.pauses.devices.remove(id);
     }
 }
 

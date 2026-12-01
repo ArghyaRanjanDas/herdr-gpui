@@ -47,6 +47,8 @@ mod device_sessions_unfold;
 #[cfg(test)]
 mod device_tag_groups;
 #[cfg(test)]
+mod device_tag_pause;
+#[cfg(test)]
 mod devices_layout;
 #[cfg(test)]
 mod drafted_agents;

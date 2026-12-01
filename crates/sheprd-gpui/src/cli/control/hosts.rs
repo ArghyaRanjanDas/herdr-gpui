@@ -30,6 +30,11 @@ pub enum HostCommand {
         host: String,
         paused: bool,
     },
+    /// Pause or resume every saved device carrying `tag`.
+    PauseTag {
+        tag: String,
+        paused: bool,
+    },
     /// Replace a host's tags; none clears them.
     Tag {
         id: String,
@@ -133,10 +138,17 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
             host: args.optional_text()?,
             muted: verb == "mute",
         },
-        Some(verb @ ("pause" | "resume")) => HostCommand::Pause {
-            host: args.required_text("HOST")?,
-            paused: verb == "pause",
-        },
+        Some(verb @ ("pause" | "resume")) => {
+            let paused = verb == "pause";
+            if let Some(tag) = args.text_option("--tag")? {
+                HostCommand::PauseTag { tag, paused }
+            } else {
+                HostCommand::Pause {
+                    host: args.required_text("HOST")?,
+                    paused,
+                }
+            }
+        }
         Some("tag") => HostCommand::Tag {
             id: args.required_text("HOST")?,
             tags: std::iter::from_fn(|| args.optional_text().transpose())

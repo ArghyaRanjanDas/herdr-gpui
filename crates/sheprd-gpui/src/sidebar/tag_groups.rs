@@ -166,6 +166,7 @@ impl SheprdWindow {
     fn tag_segment(&self, tag: Option<&str>, cx: &mut Context<Self>) -> Stateful<Div> {
         let font = &self.config.sidebar;
         let active = self.device_tag_filter.as_deref() == tag;
+        let paused = tag.is_some_and(|tag| self.tag_all_paused(tag));
         let label: SharedString = tag
             .map_or_else(|| fl!("device-tags-all"), str::to_owned)
             .into();
@@ -185,6 +186,9 @@ impl SheprdWindow {
             .rounded(px(corners::SMALL))
             .text_size(px(font.size - 1.))
             .truncate()
+            .when(paused && !active, |segment| {
+                segment.text_color(rgb(self.theme.muted))
+            })
             .when(active, |segment| {
                 segment
                     .bg(rgb(self.theme.surface))
@@ -195,6 +199,46 @@ impl SheprdWindow {
                 this.set_device_tag_filter(chosen.clone(), cx);
             }))
             .child(label)
+    }
+
+    /// Whether `tag` has at least one pausable device and all of them are
+    /// paused.
+    fn tag_all_paused(&self, tag: &str) -> bool {
+        let mut any = false;
+        for endpoint in &self.endpoints {
+            if self.device_tags.has(&endpoint.id, tag) && self.device_pausable(&endpoint.id) {
+                any = true;
+                if !self.device_paused(&endpoint.id) {
+                    return false;
+                }
+            }
+        }
+        any
+    }
+
+    /// Pausable devices currently listed under `section`.
+    fn tag_section_pausable(&self, section: Option<&str>) -> Vec<String> {
+        let filter = self.device_tag_filter.as_deref();
+        self.endpoints
+            .iter()
+            .filter(|endpoint| self.device_visible(&endpoint.id))
+            .filter(|endpoint| {
+                same_section(self.device_tags.section(&endpoint.id, filter), section)
+            })
+            .filter(|endpoint| self.device_pausable(&endpoint.id))
+            .map(|endpoint| endpoint.id.clone())
+            .collect()
+    }
+
+    /// Pauses every pausable device listed in `section`, or resumes them all
+    /// when every one of them is already paused.
+    fn toggle_tag_section_paused(&mut self, section: Option<&str>, cx: &mut Context<Self>) {
+        let ids = self.tag_section_pausable(section);
+        if ids.is_empty() {
+            return;
+        }
+        let all_paused = ids.iter().all(|id| self.device_paused(id));
+        self.set_devices_paused(&ids, !all_paused, cx);
     }
 
     /// Whether `id` is in a section folded away. Without tags there are no
@@ -215,8 +259,8 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// The heading above a section of `count` devices, which folds it.
-    /// `None` is Untagged.
+    /// The heading above a section of `count` devices, which folds it and
+    /// pauses or resumes its pausable devices as a group. `None` is Untagged.
     pub(super) fn tag_section(
         &self,
         tag: Option<&str>,
@@ -238,6 +282,66 @@ impl SheprdWindow {
         } else {
             label.clone()
         };
+        let pausable = self.tag_section_pausable(tag);
+        let all_paused = !pausable.is_empty() && pausable.iter().all(|id| self.device_paused(id));
+        let heading_color = if all_paused && pausable.len() == count {
+            theme.muted
+        } else {
+            color
+        };
+        let height = line_height(font) + 4.;
+        let pause_button = (!pausable.is_empty()).then(|| {
+            let size = scaled(font, 18.).min(height - 2.);
+            let icon = scaled(font, 11.);
+            let pause_name = format!("device-tag-pause-{}", tag.unwrap_or_default());
+            let pause_label: SharedString = if all_paused {
+                fl!("device-tags-resume-group", group = label.as_str())
+            } else {
+                fl!("device-tags-pause-group", group = label.as_str())
+            }
+            .into();
+            let hint = pause_label.clone();
+            let (foreground, surface) = (theme.foreground, theme.surface);
+            let section = tag.map(str::to_owned);
+            let button = div()
+                .id(SharedString::from(pause_name.clone()))
+                .debug_selector(move || pause_name.clone());
+            self.sidebar_button(button, pause_label)
+                .flex_none()
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(corners::SMALL))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme.active)))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::usage::Hint {
+                        text: hint.clone(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_tag_section_paused(section.as_deref(), cx);
+                }))
+                .child(
+                    svg()
+                        .path(if all_paused {
+                            "icons/play.svg"
+                        } else {
+                            "icons/pause.svg"
+                        })
+                        .size(px(icon))
+                        .text_color(rgb(if all_paused {
+                            theme.subtext()
+                        } else {
+                            theme.muted
+                        })),
+                )
+        });
         div()
             .id(SharedString::from(name.clone()))
             .debug_selector(move || name.clone())
@@ -253,7 +357,7 @@ impl SheprdWindow {
             .gap(px(look.density.host_gap()))
             .px(px(look.content_x()))
             .pt_1()
-            .h(px(line_height(font) + 4.))
+            .h(px(height))
             .text_size(px(font.size - 2.))
             // The host's arrow, in its place and at its size, over the
             // heading's smaller text.
@@ -275,7 +379,7 @@ impl SheprdWindow {
                     .flex_none()
                     .size(px(dot))
                     .rounded_full()
-                    .bg(rgb(color)),
+                    .bg(rgb(heading_color)),
             )
             .child(
                 div()
@@ -283,7 +387,7 @@ impl SheprdWindow {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(color))
+                    .text_color(rgb(heading_color))
                     .child(label.to_uppercase()),
             )
             .child(
@@ -292,6 +396,7 @@ impl SheprdWindow {
                     .text_color(rgb(theme.subtext()))
                     .child(count.to_string()), // i18n: data
             )
+            .children(pause_button)
     }
 
     /// How many listed devices share `section`.

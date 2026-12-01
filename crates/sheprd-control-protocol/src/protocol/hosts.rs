@@ -9,6 +9,8 @@ pub const FORWARD_WAIT_SECONDS: u64 = 20;
 /// How long `ports all` and `ports stop|pause|resume` may wait for a fresh
 /// scan of this computer.
 pub const LOCAL_PORTS_WAIT_SECONDS: u64 = 20;
+/// How long `host pause|resume --tag` may wait for every device's pause write.
+pub const PAUSE_TAG_WAIT_SECONDS: u64 = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -30,6 +32,12 @@ pub enum HostOp {
     /// it stays listed but is not connected until resumed (`paused` false).
     Pause {
         host: String,
+        paused: bool,
+    },
+    /// Pause every saved SSH or cloud device carrying `tag` (or resume them
+    /// when `paused` is false).
+    PauseTag {
+        tag: String,
         paused: bool,
     },
     /// Replaces the tags that group `id` in the sidebar.
@@ -135,6 +143,7 @@ impl HostOp {
             Self::OpenPort { .. } => FORWARD_WAIT_SECONDS,
             // A command waits for a fresh scan before it lists or asks.
             Self::LocalPorts | Self::SignalPort { .. } => LOCAL_PORTS_WAIT_SECONDS,
+            Self::PauseTag { .. } => PAUSE_TAG_WAIT_SECONDS,
             _ => 0,
         }
     }
