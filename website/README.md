@@ -47,6 +47,12 @@ again. Clients ignore a list neither signer signed and keep their last good
 one (`docs/relay-plan.md`), so rerun the workflow (**Actions → Deploy website
 → Run workflow**) after a manual deploy.
 
+If `sign-relays` fails, for instance when the `relays` environment lacks
+`RELAYS_SIGNING_KEY`, the workflow still deploys the site, without
+`relays.json.sig`, and the run stays red. Clients then take the list through
+the committed `relays.json.asc`; fix the job and rerun the workflow to publish
+the signature.
+
 `herdrui/` is the separate Cloudflare Worker for herdrui.dev, and is not
 published by Netlify; see [`herdrui/README.md`](herdrui/README.md).
 
