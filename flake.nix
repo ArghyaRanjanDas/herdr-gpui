@@ -118,6 +118,9 @@
             # All Moonframe crates share this pinned Git checkout, including
             # when the optional feature is off and Cargo only vendors it.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
+            # moonframe-diagram is pinned to its own, newer Moonframe commit in
+            # Cargo.toml, so that checkout needs a hash of its own.
+            outputHashes."moonframe-diagram-1.8.0" = "sha256-RMJwCtqyK3tItWgq2VCVf9jOdsxOi/yGu3DLcg0MEHk=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
