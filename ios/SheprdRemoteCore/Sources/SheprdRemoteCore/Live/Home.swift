@@ -192,10 +192,26 @@ public struct Home: Codable, Hashable, Sendable {
         /// It replied since anyone last read it, on any device. Older
         /// computers leave it out, and so does a chat read.
         public var unread: Bool? = nil
+        /// The terminal backend its pane runs on (`herdr`, `herdr-core`,
+        /// `tmux`); absent from older computers.
+        public var backend: String? = nil
         /// Absent until the daemon has linked the chat.
         public var summary: Summary?
 
         public var id: String { pane }
+
+        /// The backend as the desktop names it, such as `Herdr 2`; a
+        /// backend this app does not know shows as sent.
+        public var backendName: String? {
+            backend.map { backend in
+                switch backend {
+                case "herdr": "Herdr 1"
+                case "herdr-core": "Herdr 2"
+                case "tmux": "tmux"
+                default: backend
+                }
+            }
+        }
     }
 
     /// A chat as a row shows it, from the daemon's live transcript.
