@@ -1,66 +1,52 @@
-//! The Overview page as drawn: a summary line, then the list beside the
-//! host column. A row shows its state, agent, title, checkout, host, pull
-//! request, and how long it has been so; hovering it offers Reply, Snooze,
-//! Settle, Pin, and Open, or on a closed agent Reopen and Forget. Shift or
-//! Cmd/Ctrl click selects rows for the batch bar. With nothing to list, the
-//! page says what it is for.
+//! The Overview page as drawn: a summary line with the List and Board
+//! switch, the host chips, then the list (`row`) or the board (`board`)
+//! beside the inspector of the row last clicked (`inspector`), or else the
+//! host column. With nothing to list, the page says what it is for.
 
-use super::{Key, Marks, Row, Sections, State, presets};
+use super::{Key, Row, Sections, State, presets, row::Shelf};
 use crate::{
     SheprdWindow, config::corners, devices_overview::Look, fonts::StyledFont, i18n::fl,
-    icons::AgentIcon, pull_request::Outcome,
+    pull_request::Outcome,
 };
 use chrono::{DateTime, Local};
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
 use std::time::SystemTime;
 
-const ROW_HEIGHT: f32 = 44.;
-const BRANCH_WIDTH: f32 = 170.;
-const HOST_WIDTH: f32 = 110.;
-const PR_WIDTH: f32 = 64.;
-const SINCE_WIDTH: f32 = 40.;
-/// The least a title keeps when the branch and host columns give way.
-const TITLE_MIN: f32 = 140.;
-/// The least the branch and host columns shrink to.
-const COLUMN_MIN: f32 = 56.;
 /// How tall a [`pill`] is.
 const PILL_HEIGHT: f32 = 22.;
-
-/// Where a row is drawn, which decides its actions.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shelf {
-    Active,
-    Snoozed(SystemTime),
-    Settled,
-    /// With the closed agent's id and when it closed.
-    Closed(u64, SystemTime),
-}
 
 /// What every row of one frame draws with.
 pub(super) struct Frame<'a> {
     pub(super) look: Look<'a>,
     pub(super) now: SystemTime,
-    local: DateTime<Local>,
+    pub(super) local: DateTime<Local>,
 }
 
 impl SheprdWindow {
     /// The page across the window's body.
-    pub(crate) fn render_overview(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_overview(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let frame = Frame {
             look: self.overview_look(cx),
             now: SystemTime::now(),
             local: Local::now(),
         };
-        let sections = self.overview_sections(cx);
+        let every = self.overview_sections(cx);
+        let sections = self.overview_page_sections(cx);
         let theme = frame.look.theme;
-        let nothing = sections.is_empty()
+        let nothing = every.is_empty()
             && self.overview.closed.is_empty()
             && self.overview_alerts().is_empty();
         let list = if nothing {
             overview_empty(&frame.look)
+        } else if self.overview.board {
+            self.overview_board(&frame, &sections, cx)
         } else {
             self.overview_list(&frame, &sections, cx)
+        };
+        let side = match self.render_overview_inspector(&frame, &sections, window, cx) {
+            Some(inspector) => inspector,
+            None => self.render_overview_hosts(&frame.look, cx),
         };
         div()
             .id("overview")
@@ -76,6 +62,7 @@ impl SheprdWindow {
             .text_font(frame.look.ui)
             .text_size(px(frame.look.ui.size))
             .child(self.overview_summary(&frame.look, &sections, cx))
+            .children(self.overview_host_filter(&frame.look, &every, cx))
             .children(self.overview_batch(&frame.look, &sections, cx))
             .child(
                 div()
@@ -92,7 +79,7 @@ impl SheprdWindow {
                             .track_scroll(&self.overview.scroll)
                             .child(list),
                     )
-                    .child(self.render_overview_hosts(&frame.look, cx)),
+                    .child(side),
             )
             .into_any_element()
     }
@@ -150,9 +137,53 @@ impl SheprdWindow {
                 |count| fl!("overview-stat-ready", count = count),
                 AgentStatus::Done,
             ))
-            .when_some(self.overview_clear_all(look, cx), |summary, clear| {
-                summary.child(div().flex_1()).child(clear)
-            })
+            .child(div().flex_1())
+            .child(self.overview_mode_switch(look, cx))
+            .children(self.overview_clear_all(look, cx))
+    }
+
+    /// The switch between the list and the board.
+    fn overview_mode_switch(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+        let theme = look.theme;
+        let mode = |id: &'static str, label: String, board: bool| {
+            let on = self.overview.board == board;
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .h(px(PILL_HEIGHT))
+                .px_3()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_size(look.small())
+                .child(label)
+                .when(on, |mode| {
+                    mode.bg(rgb(theme.active))
+                        .text_color(rgb(theme.foreground))
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!on, |mode| {
+                    mode.text_color(rgb(theme.subtext()))
+                        .hover(|style| style.bg(rgb(theme.active)))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.overview.board = board;
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .rounded(px(corners::CONTROL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .overflow_hidden()
+            .child(mode("overview-mode-list", fl!("overview-mode-list"), false))
+            .child(mode(
+                "overview-mode-board",
+                fl!("overview-mode-board"),
+                true,
+            ))
     }
 
     fn overview_list(&self, frame: &Frame, sections: &Sections, cx: &mut Context<Self>) -> Div {
@@ -160,7 +191,7 @@ impl SheprdWindow {
         let theme = look.theme;
         let row = |row: &Row, shelf: Shelf, cx: &mut Context<Self>| {
             let drawn = self.overview_row(frame, row, shelf, cx);
-            match self.overview_row_notes(look, row, shelf == Shelf::Active, cx) {
+            match self.overview_row_notes(look, row, cx) {
                 Some(notes) => div()
                     .flex_none()
                     .flex()
@@ -182,33 +213,16 @@ impl SheprdWindow {
                 list = list.child(row(pinned, Shelf::Active, cx));
             }
         }
-        let blocked = look.status(AgentStatus::Blocked);
         let mut needs = div()
             .debug_selector(|| "overview-needs".into())
-            .mt_3()
-            .p_1()
             .flex()
             .flex_col()
-            .rounded(px(corners::PANEL))
-            .border_1()
-            .border_color(rgb(crate::config::mix(theme.background, blocked, 35)))
-            .bg(rgb(crate::config::mix(theme.background, blocked, 6)))
-            .child(
-                div()
-                    .px_2()
-                    .pt_1()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(look.dot(AgentStatus::Blocked))
-                    .child(fl!("overview-needs-you"))
-                    .child(
-                        div()
-                            .text_color(rgb(theme.muted))
-                            .child(sections.needs.len().to_string()),
-                    ),
-            );
+            .child(status_heading(
+                look,
+                fl!("overview-needs-you"),
+                sections.needs.len(),
+                AgentStatus::Blocked,
+            ));
         for waiting in &sections.needs {
             needs = needs.child(row(waiting, Shelf::Active, cx));
         }
@@ -219,56 +233,34 @@ impl SheprdWindow {
         }
         // Finished work waits on the user too; working agents do not.
         if !sections.ready.is_empty() {
-            list = list.child(heading(
+            list = list.child(status_heading(
                 look,
                 fl!("overview-ready-for-review"),
-                Some(sections.ready.len()),
+                sections.ready.len(),
+                AgentStatus::Done,
             ));
         }
         for ready in &sections.ready {
             list = list.child(row(ready, Shelf::Active, cx));
         }
         if !sections.working.is_empty() {
-            list = list.child(heading(
+            list = list.child(status_heading(
                 look,
                 fl!("overview-working"),
-                Some(sections.working.len()),
+                sections.working.len(),
+                AgentStatus::Working,
             ));
         }
-        let mut host: Option<&str> = None;
+        // Each row names its host, so they are not grouped by it.
         for working in &sections.working {
-            // Rows arrive in sidebar order, so each host's run together.
-            if host != Some(working.endpoint.as_str()) {
-                host = Some(working.endpoint.as_str());
-                list = list.child(
-                    div()
-                        .pt_2()
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_size(look.small())
-                        .text_color(rgb(theme.subtext()))
-                        .child(
-                            svg()
-                                .path("icons/computer.svg")
-                                .size(px(12.))
-                                .text_color(rgb(theme.subtext())),
-                        )
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(working.host.clone()),
-                        ),
-                );
-            }
             list = list.child(row(working, Shelf::Active, cx));
         }
         if !sections.idle.is_empty() || !sections.long_idle.is_empty() {
-            list = list.child(heading(
+            list = list.child(status_heading(
                 look,
                 fl!("overview-idle"),
-                Some(sections.idle.len() + sections.long_idle.len()),
+                sections.idle.len() + sections.long_idle.len(),
+                AgentStatus::Idle,
             ));
             for idle in &sections.idle {
                 list = list.child(row(idle, Shelf::Active, cx));
@@ -418,334 +410,6 @@ impl SheprdWindow {
             }))
     }
 
-    fn overview_row(
-        &self,
-        frame: &Frame,
-        row: &Row,
-        shelf: Shelf,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = &frame.look;
-        let theme = look.theme;
-        // A closed agent may share its key with others, closed or running.
-        let selector = match shelf {
-            Shelf::Closed(id, _) => format!("overview-closed-{id}"),
-            _ => format!("overview-row-{}", row.key.selector()),
-        };
-        let group = SharedString::from(selector.clone());
-        let woke = Marks::of(cx)
-            .and_then(|marks| marks.get(&row.key))
-            .is_some_and(|mark| mark.woke && shelf == Shelf::Active);
-        let pinned = Marks::of(cx)
-            .and_then(|marks| marks.get(&row.key))
-            .is_some_and(|mark| mark.pinned);
-        let menu_open = self.overview.menu.as_ref() == Some(&row.key);
-        let selected = shelf == Shelf::Active && self.overview.selection.contains(&row.pick());
-        let glyph = match row.state {
-            State::Failed => svg()
-                .path("icons/error.svg")
-                .size(px(12.))
-                .flex_none()
-                .text_color(rgb(look.status(AgentStatus::Blocked)))
-                .into_any_element(),
-            state => look.dot(state.status()).into_any_element(),
-        };
-        let icon = if row.identity.is_none() && matches!(row.open, super::Open::Run(_)) {
-            "icons/fan-out.svg"
-        } else {
-            AgentIcon::from_identity(row.identity.as_deref()).path()
-        };
-        let second = match shelf {
-            Shelf::Snoozed(until) => {
-                fl!("overview-wakes", time = presets::wakes(until, &frame.local))
-            }
-            _ if row.workspace.is_empty() => row.detail.clone(),
-            _ => fl!(
-                "overview-row-detail",
-                workspace = row.workspace.as_str(),
-                detail = row.detail.as_str()
-            ),
-        };
-        let actions = self.overview_actions(row, shelf, pinned, &group, menu_open, look, cx);
-        let clicked = row.clone();
-        let title_selector = match shelf {
-            Shelf::Closed(id, _) => format!("overview-closed-title-{id}"),
-            _ => format!("overview-title-{}", row.key.selector()),
-        };
-        let since = match shelf {
-            Shelf::Closed(_, closed) => Some(closed),
-            _ => row.since,
-        };
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .group(group)
-            .relative()
-            .h(px(ROW_HEIGHT))
-            .flex_none()
-            .px_2()
-            .flex()
-            .items_center()
-            .gap_3()
-            .rounded(px(corners::CONTROL))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme.active)))
-            .when(selected, |row| row.bg(rgb(theme.active)))
-            .when(shelf != Shelf::Active, |row| row.opacity(0.7))
-            .child(div().w(px(12.)).flex().justify_center().child(glyph))
-            .child(crate::icons::icon(icon, 15., theme.foreground))
-            .child(
-                div()
-                    .debug_selector(move || title_selector.clone())
-                    .flex_1()
-                    .min_w(px(TITLE_MIN))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(row.title.clone()),
-                            )
-                            .when(woke, |title| title.child(tag(look, fl!("overview-woke"))))
-                            .when(row.muted, |title| {
-                                title.child(muted_mark(row.key.selector(), theme))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(look.small())
-                            .text_color(rgb(theme.muted))
-                            .child(second),
-                    ),
-            )
-            .child(
-                look.mono(row.branch.clone().unwrap_or_default())
-                    .w(px(BRANCH_WIDTH))
-                    .min_w(px(COLUMN_MIN))
-                    .flex_shrink_1()
-                    .truncate(),
-            )
-            .child(
-                div()
-                    .w(px(HOST_WIDTH))
-                    .min_w(px(COLUMN_MIN))
-                    .flex_shrink_1()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(look.small())
-                    .text_color(rgb(theme.muted))
-                    .child(
-                        svg()
-                            .path("icons/computer.svg")
-                            .size(px(11.))
-                            .flex_none()
-                            .text_color(rgb(theme.muted)),
-                    )
-                    .child(div().min_w_0().truncate().child(row.host.clone())),
-            )
-            .child(
-                div()
-                    .w(px(PR_WIDTH))
-                    .flex_none()
-                    .when_some(row.pr, |cell, pr| cell.child(pr_chip(look, pr))),
-            )
-            .child(
-                div()
-                    .w(px(SINCE_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        look.mono(
-                            since
-                                .map(|since| presets::elapsed(since, frame.now))
-                                .unwrap_or_default(),
-                        ),
-                    ),
-            )
-            .child(actions)
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                let modifiers = event.modifiers();
-                if shelf == Shelf::Active && (modifiers.shift || modifiers.secondary(cx)) {
-                    this.select_overview_row(&clicked, modifiers.shift, cx);
-                } else if let Shelf::Closed(id, _) = shelf {
-                    this.open_closed_agent(id, window, cx);
-                } else {
-                    this.open_overview_row(&clicked, window, cx);
-                }
-            }))
-            .into_any_element()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn overview_actions(
-        &self,
-        row: &Row,
-        shelf: Shelf,
-        pinned: bool,
-        group: &SharedString,
-        menu_open: bool,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let theme = look.theme;
-        let key = match shelf {
-            Shelf::Closed(id, _) => id.to_string(),
-            _ => row.key.selector(),
-        };
-        let action = |name: &'static str, icon: &'static str, label: String| {
-            pill(format!("overview-{name}-{key}"), icon, label, look)
-        };
-        let (snooze, settle, pin, restore, open, reply) = (
-            row.key.clone(),
-            (row.key.clone(), row.state),
-            row.key.clone(),
-            row.key.clone(),
-            row.clone(),
-            row.clone(),
-        );
-        let mut actions = div()
-            .absolute()
-            .right(px(SINCE_WIDTH + 12.))
-            .top(px(6.))
-            .p(px(4.))
-            .flex()
-            .gap_1()
-            .rounded(px(corners::CONTROL))
-            .bg(rgb(theme.active))
-            .when(!menu_open, |actions| {
-                actions
-                    .opacity(0.)
-                    .group_hover(group.clone(), |style| style.opacity(1.))
-            });
-        if let Shelf::Closed(id, _) = shelf {
-            let reopenable = self
-                .overview
-                .closed
-                .get(id)
-                .and_then(super::reopen::kind)
-                .is_some();
-            if reopenable {
-                actions = actions.child(
-                    action("reopen", "icons/play.svg", fl!("overview-reopen")).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.show_activity_panel(
-                                crate::sidebar::ActivityPanel::Workspaces,
-                                window,
-                                cx,
-                            );
-                            this.activity.return_to = Some(crate::sidebar::ActivityPanel::Overview);
-                            this.reopen_closed_agent(id, cx);
-                            window.focus(&this.focus, cx);
-                        }),
-                    ),
-                );
-            }
-            return actions.child(
-                action("forget", "icons/close.svg", fl!("overview-forget")).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.overview.closed.forget(id);
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        if shelf == Shelf::Active {
-            if row.reply_pane().is_some() {
-                actions = actions.child(
-                    action("reply", "icons/pencil.svg", fl!("overview-reply")).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.open_overview_reply(vec![reply.clone()], window, cx);
-                        }),
-                    ),
-                );
-            }
-            actions = actions
-                .child(
-                    action("snooze", "icons/coffee.svg", fl!("overview-snooze")).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.overview.menu = (this.overview.menu.as_ref() != Some(&snooze))
-                                .then(|| snooze.clone());
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    action("settle", "icons/check.svg", fl!("overview-settle")).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            let (key, state) = &settle;
-                            this.mark_overview_row(cx, |marks| marks.settle(key, *state));
-                        }),
-                    ),
-                )
-                .child(
-                    action(
-                        "pin",
-                        "icons/lock.svg",
-                        if pinned {
-                            fl!("overview-unpin")
-                        } else {
-                            fl!("overview-pin")
-                        },
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.mark_overview_row(cx, |marks| marks.toggle_pin(&pin));
-                    })),
-                );
-        } else {
-            let label = if shelf == Shelf::Settled {
-                fl!("overview-unsettle")
-            } else {
-                fl!("overview-wake-now")
-            };
-            actions = actions.child(action("restore", "icons/refresh.svg", label).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.mark_overview_row(cx, |marks| marks.release(&restore));
-                }),
-            ));
-        }
-        actions = actions.child(
-            action("open", "icons/arrow-right.svg", fl!("overview-open")).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.open_overview_row(&open, window, cx);
-                },
-            )),
-        );
-        if menu_open {
-            actions = actions.child(
-                deferred(
-                    div()
-                        .absolute()
-                        .top(px(30.))
-                        .right_0()
-                        .child(crate::motion::pop_in(
-                            self.snooze_menu(vec![(row.key.clone(), row.state)], look, cx),
-                            "overview-snooze-menu",
-                        )),
-                )
-                .with_priority(1),
-            );
-        }
-        actions
-    }
-
     /// The times `targets` can be snoozed until.
     pub(super) fn snooze_menu(
         &self,
@@ -884,6 +548,24 @@ pub(super) fn pill(id: String, icon: &'static str, label: String, look: &Look) -
         .child(label)
 }
 
+/// A section's heading, after the dot of the state its rows share.
+fn status_heading(look: &Look, label: String, count: usize, status: AgentStatus) -> Div {
+    let theme = look.theme;
+    div()
+        .pt_4()
+        .pb_1()
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(look.small())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(theme.subtext()))
+        .child(look.dot(status))
+        .child(label)
+        .child(div().text_color(rgb(theme.muted)).child(count.to_string()))
+}
+
 fn heading(look: &Look, label: String, count: Option<usize>) -> Div {
     let theme = look.theme;
     div()
@@ -913,7 +595,7 @@ pub(super) fn muted_mark(key: String, theme: &crate::config::Theme) -> Stateful<
     .debug_selector(move || selector.clone())
 }
 
-fn tag(look: &Look, text: String) -> Div {
+pub(super) fn tag(look: &Look, text: String) -> Div {
     let theme = look.theme;
     let color = look.status(AgentStatus::Done);
     div()
@@ -946,7 +628,7 @@ fn stressed_count(text: String, count: usize, color: u32) -> StyledText {
     StyledText::new(text).with_highlights(highlights)
 }
 
-fn pr_chip(look: &Look, pr: super::model::Pr) -> Div {
+pub(super) fn pr_chip(look: &Look, pr: super::model::Pr) -> Div {
     let theme = look.theme;
     let color = match pr.checks {
         Some(Outcome::Failed) => Some(look.status(AgentStatus::Blocked)),

@@ -8,6 +8,7 @@ use crate::{
     i18n::fl,
 };
 use gpui::{prelude::*, *};
+use sheprd_chat_protocol::Agent;
 
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
@@ -226,11 +227,57 @@ impl SettingsWindow {
 
         page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
             .child(view_card)
+            .child(self.chat_agent_controls(enabled, cx))
             .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
             .child(code_card)
             .child(self.long_text_controls(cx))
             .child(drill_section)
             .children(self.render_chat_env_controls(cx))
+    }
+
+    /// A switch for each agent chats may be offered with. The last one on
+    /// cannot be turned off, as a list of none would offer no chat.
+    fn chat_agent_controls(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let agents = &self.config.chat.agents;
+        let mut card = ui::card(theme).child(
+            ui::row(theme, "chat-agents", fl!("settings-chat-agents"))
+                .description(fl!("settings-chat-agents-description")),
+        );
+        let count = Agent::ALL.len();
+        for (index, &agent) in Agent::ALL.iter().enumerate() {
+            let on = agents.allows(agent);
+            let next = agents.toggled(agent);
+            // Unchanged when this is the last agent on.
+            let can = enabled && next != *agents;
+            let mut switch = ui::toggle(
+                theme,
+                format!("chat-agents-{}-toggle", agent.name()),
+                on,
+                can,
+            );
+            if can {
+                switch = switch.on_click(cx.listener(move |this, _, _, cx| {
+                    this.save_preference(Preference::ChatAgents(next.clone()), cx)
+                }));
+            }
+            let mut row = ui::row(
+                theme,
+                format!("chat-agents-{}", agent.name()),
+                agent.display_name(),
+            );
+            if index + 1 == count {
+                row = row.last();
+            }
+            card = card.child(row.switch(switch));
+        }
+        div()
+            .child(ui::section(
+                theme,
+                &fl!("settings-chat-section-agents"),
+                None,
+            ))
+            .child(card)
     }
 
     /// Each long-text rule's switch, then its limits, which only take edits

@@ -73,6 +73,7 @@ impl Store {
         scope: &Scope,
         boot: &str,
         workspace: &Workspace,
+        pr: Option<crate::pull_request::SavedPullRequest>,
     ) {
         if self.suppressed.iter().any(|(host, generation, id)| {
             host == scope.as_str() && generation == boot && id == &workspace.id
@@ -93,6 +94,15 @@ impl Store {
             || format!("{PREFIX}{}", uuid::Uuid::new_v4()),
             |at| self.closed_projects[at].id.clone(),
         );
+        let prior_pr = existing.and_then(|at| {
+            let prior = &self.closed_projects[at];
+            let same_branch = prior.branch == workspace.branch;
+            let same_repo = prior.worktree.as_ref().map(|tree| tree.key.as_str())
+                == workspace.worktree.as_ref().map(|tree| tree.key.as_str());
+            (same_branch && same_repo)
+                .then(|| prior.pr.clone())
+                .flatten()
+        });
         let closed = ClosedProject {
             id,
             scope: scope.as_str().to_owned(),
@@ -108,6 +118,9 @@ impl Store {
                     label: tree.label.clone(),
                     linked: tree.linked,
                 }),
+            pr: pr
+                .filter(crate::pull_request::SavedPullRequest::valid)
+                .or(prior_pr),
         };
         if !closed.valid() {
             return;
@@ -119,6 +132,32 @@ impl Store {
         }
         self.closed_projects.push(closed);
         self.persist_closed_projects();
+    }
+
+    /// Records or refreshes the pull request summary cached for a retained
+    /// closed project so merged links stay available across restarts.
+    pub(crate) fn update_closed_project_pr(
+        &mut self,
+        scope: &Scope,
+        id: &str,
+        pr: crate::pull_request::SavedPullRequest,
+    ) -> bool {
+        if !pr.valid() {
+            return false;
+        }
+        let Some(project) = self
+            .closed_projects
+            .iter_mut()
+            .find(|project| project.scope == scope.as_str() && project.id == id)
+        else {
+            return false;
+        };
+        if project.pr.as_ref() == Some(&pr) {
+            return false;
+        }
+        project.pr = Some(pr);
+        self.persist_closed_projects();
+        true
     }
 
     /// Forgets a retained project by its sidebar id, so its row leaves.

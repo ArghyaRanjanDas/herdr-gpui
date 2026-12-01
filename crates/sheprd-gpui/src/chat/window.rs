@@ -139,7 +139,10 @@ impl SheprdWindow {
         let mut changed = self.chats.reconcile_within(targets, &known, now, connect) || discovered;
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
-        changed |= self.chats.rewidth(self.config.chat.max_width);
+        // The reading width, and whether the column leaves a ruler's gutter.
+        changed |= self
+            .chats
+            .rewidth((self.config.chat.max_width, self.chat_ruler()));
         changed |= self.chats.recode(&self.config.chat);
         #[cfg(feature = "diagram")]
         {

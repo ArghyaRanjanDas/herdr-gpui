@@ -41,7 +41,7 @@ struct PullRequestDetailQuery: Sendable, Equatable {
           id number title url state isDraft reviewDecision body createdAt
           viewerCanReact
           reactionGroups { content viewerHasReacted reactors { totalCount } }
-          additions deletions changedFiles baseRefName headRefName
+          additions deletions changedFiles baseRefName headRefName headRepositoryOwner { login }
           author { login }
           reviewRequests(first: \(reviewerLimit)) { nodes { requestedReviewer { \(reviewee) } } }
           latestReviews(first: \(reviewerLimit)) { nodes { state author { login } } }
@@ -174,6 +174,7 @@ enum PullRequestDetailAnswer {
         var changedFiles: Int?
         var baseRefName: String?
         var headRefName: String?
+        var headRepositoryOwner: Login?
         var author: Login?
         var reviewRequests: Nodes<Request>?
         var latestReviews: Nodes<LatestReview>?
@@ -217,6 +218,7 @@ enum PullRequestDetailAnswer {
                 reactions: PullRequestDetailAnswer.parseReactions(reactionGroups),
                 baseRef: PullRequestAnswer.clean(baseRefName ?? ""),
                 headRef: PullRequestAnswer.clean(headRefName ?? ""),
+                headOwner: PullRequestSearchAnswer.name(headRepositoryOwner?.login),
                 createdAt: RemoteText.date(createdAt),
                 additions: max(additions ?? 0, 0),
                 deletions: max(deletions ?? 0, 0),

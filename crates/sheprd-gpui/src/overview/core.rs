@@ -143,6 +143,8 @@ impl SheprdWindow {
                     identity: Some(name),
                     workspace,
                     branch: None,
+                    place: super::place::Place::of_folder(folder),
+                    doing: None,
                     host: host.clone(),
                     endpoint: endpoint.clone(),
                     since: since.get(ENDPOINT, info.id.as_str()),

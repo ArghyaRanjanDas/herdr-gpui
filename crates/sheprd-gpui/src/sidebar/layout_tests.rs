@@ -67,6 +67,8 @@ mod host_origin;
 #[cfg(test)]
 mod host_wash;
 #[cfg(test)]
+mod hub_worktree_depth;
+#[cfg(test)]
 mod layouts;
 #[cfg(test)]
 mod listening_ports;
@@ -112,6 +114,8 @@ mod rtl_layouts;
 mod search;
 #[cfg(test)]
 mod selection_scroll;
+#[cfg(test)]
+mod shared_checkout_popover;
 #[cfg(test)]
 mod short_list_scroll;
 #[cfg(test)]
@@ -509,7 +513,7 @@ pub(crate) fn snapshot(workspace_count: usize) -> ClientShellSnapshot {
 
 /// A second enabled device for multi-host sidebar fixtures.
 #[cfg(test)]
-pub(super) fn fixture_remote() -> crate::endpoint::Endpoint {
+pub(crate) fn fixture_remote() -> crate::endpoint::Endpoint {
     crate::endpoint::Endpoint::new(
         "ssh:test".into(),
         "Remote".into(),
@@ -830,6 +834,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         hover_menu: None,
         local_error: None,
         local_ports: Default::default(),
+        local_ports_search: crate::local_ports::LocalPortsSearch::new(cx),
         menu: crate::menu::MenuState::new(cx),
         settings: Default::default(),
         integrations: Default::default(),

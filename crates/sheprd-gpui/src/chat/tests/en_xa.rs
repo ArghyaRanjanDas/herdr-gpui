@@ -88,8 +88,11 @@ fn a_chat_shows_only_messages_and_its_conversation_under_en_xa() {
         draw(cx);
         recorder.take();
         let _stream = attach_with(&view, &program, working(), cx);
+        // The tool pane names a command's group by the program it runs.
+        let program_name = TITLE.split_whitespace().next().unwrap_or(TITLE);
         let data: Vec<String> = ["Claude", PROMPT, ANSWER, TITLE, OUTPUT, SHELL]
             .into_iter()
+            .chain([program_name])
             .chain(STEPS)
             .map(str::to_owned)
             .chain(view.read_with(cx, |view, cx| {

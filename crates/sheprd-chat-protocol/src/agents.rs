@@ -15,6 +15,10 @@ macro_rules! agents {
         impl Agent {
             pub const ALL: &[Self] = &[$(Self::$variant,)+];
 
+            /// Each agent's [`Self::name`], in [`Self::ALL`] order, for errors
+            /// that list the names a setting may hold.
+            pub const NAMES: &[&str] = &[$($name,)+];
+
             pub fn name(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name,)+

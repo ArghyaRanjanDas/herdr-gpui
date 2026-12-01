@@ -4,7 +4,7 @@
 //! `:::` or end-of-message while streaming), plus single-line `::cue <name>`.
 
 use sheprd_control_protocol::protocol::modal::{
-    CueKind, MAX_BODY, MAX_CHOICES, MAX_STEPS, MAX_TITLE, ModalScope, RunbookStep,
+    CueKind, HudSpaces, MAX_BODY, MAX_CHOICES, MAX_STEPS, MAX_TITLE, ModalScope, RunbookStep,
 };
 
 /// The directive keyword that opened an interaction block.
@@ -69,6 +69,24 @@ impl BlockDirective {
             | Self::Runbook
             | Self::Diff
             | Self::Spotlight => ModalScope::Window,
+        }
+    }
+
+    /// Default Spaces for the floating HUD when the directive does not
+    /// override `spaces:`. Only unmissable blockers (such as a YubiKey touch)
+    /// follow the person to every Space; progress pills and other floating
+    /// cards stay on the Space they opened on.
+    pub(crate) const fn default_spaces(self) -> HudSpaces {
+        match self {
+            Self::Urgent | Self::Otp | Self::Oauth => HudSpaces::All,
+            Self::Modal
+            | Self::Countdown
+            | Self::Secret
+            | Self::Runbook
+            | Self::Diff
+            | Self::Spotlight
+            | Self::Progress
+            | Self::Drop => HudSpaces::Current,
         }
     }
 
@@ -139,6 +157,8 @@ pub(crate) enum Payload {
 pub(crate) struct ParsedInteraction {
     pub(crate) directive: BlockDirective,
     pub(crate) scope: ModalScope,
+    /// macOS Spaces the global HUD joins while showing this interaction.
+    pub(crate) spaces: HudSpaces,
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) cue: Option<CueKind>,
@@ -184,6 +204,7 @@ pub(crate) fn parse_block(
     inner: &str,
 ) -> ParsedInteraction {
     let mut scope = directive.default_scope();
+    let mut spaces = directive.default_spaces();
     let mut cue = directive.default_cue();
     let mut auto_clear = directive.default_auto_clear();
     let mut preset = None;
@@ -226,6 +247,12 @@ pub(crate) fn parse_block(
                         "window" => ModalScope::Window,
                         _ => scope,
                     };
+                    continue;
+                }
+                "spaces" => {
+                    if let Some(parsed) = HudSpaces::parse(v) {
+                        spaces = parsed;
+                    }
                     continue;
                 }
                 "cue" => {
@@ -367,6 +394,7 @@ pub(crate) fn parse_block(
     ParsedInteraction {
         directive,
         scope,
+        spaces,
         title,
         body: if directive == BlockDirective::Diff {
             String::new()

@@ -215,6 +215,7 @@ pub(super) struct SpaceContext<'a> {
     pub(super) label: &'a str,
     pub(super) branch: Option<&'a str>,
     pub(super) status: AgentStatus,
+    pub(super) closed: bool,
     pub(super) ahead_behind: Option<(usize, usize)>,
     pub(super) tokens: &'a [(String, String)],
     pub(super) indented: bool,
@@ -224,11 +225,20 @@ pub(super) fn space_rows(
     layout: &SpaceLayout,
     context: SpaceContext<'_>,
 ) -> Vec<Vec<ResolvedToken>> {
-    let state = status_text(context.status);
+    let state = if context.closed {
+        crate::i18n::fl!("sidebar-status-closed")
+    } else {
+        status_text(context.status)
+    };
+    let rule_state = if context.closed {
+        "closed"
+    } else {
+        status_key(context.status)
+    };
     let mut strings = HashMap::new();
     let mut text = |value, role| TokenKind::Text(shared_text(&mut strings, value), role);
     let tokens = token_values(context.tokens);
-    let mut rows = resolve_rows(&layout.rows, status_key(context.status), |token| {
+    let mut rows = resolve_rows(&layout.rows, rule_state, |token| {
         Some(match token {
             SpaceToken::StateIcon => TokenKind::StateIcon,
             SpaceToken::StateText => text(&state, TextRole::Status),

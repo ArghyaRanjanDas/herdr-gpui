@@ -1124,8 +1124,15 @@ that `IdentityFile` with `IdentitiesOnly`, the machine's own known hosts
 file (`UserKnownHostsFile=…/known_hosts.d/%h`, OpenSSH 8.4 or later), and
 `StrictHostKeyChecking=yes`, ahead of the user's own options.
 `.invalid` never resolves, so nothing else can reach it. `relay-connect`
-dials B's route with A's dial key on the first relay that lets it
-through. B's daemon admits that tunnel key, sees that the device has an
+dials B's route with A's dial key on B's relays: the one that last
+carried a connection first (`desktop/paths/ID`, 0600), then each next one
+1.5 s after the one before or as soon as one fails, and the first tunnel
+through its handshake wins. A relay that routes the dial but never
+completes it, such as one answering `Busy` because A's dial key holds all
+the sessions a public relay allows it, so costs a head start rather than
+the whole 10 s attempt. The tunnel must open within 12 s, and `ssh` gets
+`ConnectTimeout=15` for these machines (`relay_host::CONNECT_TIMEOUT`),
+leaving the banner time to cross. B's daemon admits that tunnel key, sees that the device has an
 SSH key, splices the session to its SSH server instead of serving the
 API, and marks the device seen.
 

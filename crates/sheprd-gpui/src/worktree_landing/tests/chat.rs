@@ -149,3 +149,37 @@ fn every_chat_agent_has_a_non_fetcher_binary_for_host_lookup() {
     assert!(chat_binaries(Agent::Antigravity).any(|bin| bin == "agy"));
     assert!(chat_binaries(Agent::Gemini).any(|bin| bin == "gemini"));
 }
+
+#[test]
+fn only_allowed_chats_are_offered_and_a_remembered_one_left_out_falls_back() {
+    let allowed = ChatAgents::only(&[Agent::Pi, Agent::Codex]);
+    let mut picker = picker_with(Landing::Chat(Agent::Claude), true).allowing(allowed.clone());
+    // Before the host answers, a remembered chat the list leaves out is
+    // already not the choice, so creating the worktree now starts no Claude.
+    assert_eq!(picker.chosen, Landing::Terminal);
+    assert!(picker.offered_chats().is_empty());
+    picker.offer_chats(vec![Agent::Claude, Agent::Codex, Agent::Pi]);
+    assert_eq!(
+        picker.offered_chats(),
+        [Landing::Chat(Agent::Codex), Landing::Chat(Agent::Pi)]
+    );
+    assert_eq!(picker.chosen, Landing::Terminal);
+    assert!(!picker.choose(Landing::Chat(Agent::Claude)));
+    assert!(picker.choose(Landing::Chat(Agent::Pi)));
+}
+
+#[test]
+fn a_widened_list_shows_its_agents_in_the_open_dialog() {
+    let mut picker = picker_with(Landing::Terminal, true).allowing(ChatAgents::only(&[Agent::Pi]));
+    picker.offer_chats(vec![Agent::Codex, Agent::Pi]);
+    assert_eq!(picker.offered_chats(), [Landing::Chat(Agent::Pi)]);
+    picker.allow(ChatAgents::All);
+    assert_eq!(
+        picker.offered_chats(),
+        [Landing::Chat(Agent::Codex), Landing::Chat(Agent::Pi)]
+    );
+    // Narrowing it again drops a chosen chat it leaves out.
+    assert!(picker.choose(Landing::Chat(Agent::Codex)));
+    picker.allow(ChatAgents::only(&[Agent::Pi]));
+    assert_eq!(picker.chosen, Landing::Terminal);
+}

@@ -314,6 +314,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_error: Option<String>,
     /// Every port this computer's user listens on, for the Ports section.
     pub(crate) local_ports: crate::local_ports::LocalPorts,
+    /// The Ports section's search field.
+    pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -791,7 +793,10 @@ impl SheprdWindow {
         if self.poll_gitlab_avatars() {
             cx.notify();
         }
-        if self.update_workspace_pr() {
+        let closed_pr_inputs = self.closed_project_pr_inputs(cx);
+        if self.update_workspace_pr_with_closed(&closed_pr_inputs)
+            | self.sync_closed_project_prs(cx)
+        {
             cx.notify();
         }
         self.publish_remote_pull_requests(cx);

@@ -11,11 +11,13 @@ use super::{
     label_text, layout, line_height,
     reorder::{self, Plan},
     repository,
-    row::{RowIcon, RowLift, RowTree},
+    row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
-    visible_workspace_entries,
-    workspaces::{displayed_workspace_status, workspace_badge, workspace_label, workspace_note},
+    workspaces::{
+        displayed_workspace_status, visible_workspace_rows, workspace_badge_with_saved_pr,
+        workspace_label, workspace_note,
+    },
 };
 use crate::direction::Logical;
 use crate::i18n::fl;
@@ -33,6 +35,7 @@ mod fold_hosts;
 mod header;
 mod menu_overlay;
 mod nested_agents;
+mod nesting;
 mod sections;
 
 pub(super) use header::header;
@@ -271,7 +274,8 @@ impl SheprdWindow {
                 &endpoint.collapsed_repos
             };
             let kept_front = self.kept_in_front();
-            for (keeper, session) in sessions.keyed() {
+            let sharing = crate::shared_checkout::HostSharing::of(&sessions);
+            for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
                 let front = selected
                     .then(|| crate::session_model::Sessions::front_of(keeper, session, kept_front))
                     .flatten();
@@ -281,7 +285,7 @@ impl SheprdWindow {
                     collapsed_repos,
                     &self.config.sidebar_style.workspace_groups,
                 );
-                let entries = visible_workspace_entries(
+                let entries = visible_workspace_rows(
                     workspaces,
                     collapsed_repos,
                     &self.config.sidebar_style.workspace_groups,
@@ -319,7 +323,7 @@ impl SheprdWindow {
                             self.sidebar_scroll[0].bounds_for_item(base + position),
                         ) {
                             heights[unit] += f32::from(bounds.size.height);
-                            if !entry.1 {
+                            if entry.1 == 0 {
                                 heights[unit] += repository_gap;
                             }
                         }
@@ -329,19 +333,35 @@ impl SheprdWindow {
                         .map_or(plan.dragged(), |target| target.slot);
                     crate::reorder::preview(&heights, plan.dragged(), slot)
                 });
-                // A child closes the group when no child follows it.
-                let closes: Vec<bool> = (0..entries.len())
-                    .map(|position| {
-                        entries[position].1 && !entries.get(position + 1).is_some_and(|next| next.1)
-                    })
-                    .collect();
+                let places = nesting::places(&entries.iter().map(|e| e.1).collect::<Vec<_>>());
                 // Gap separates one repository from the next, not a parent from
                 // the linked worktrees under it. Reset per host.
                 let mut previous_indented = None;
-                for (position, (index, indented, group)) in entries.into_iter().enumerate() {
+                for (position, (index, depth, group)) in entries.into_iter().enumerate() {
                     if multi && endpoint.collapsed {
                         break;
                     }
+                    let indented = depth > 0;
+                    let nesting::Place { tree, passing } = places[position];
+                    // A hub child's worktree steps in one more indent, under
+                    // its own checkout; the hub's trunk passes it to the next.
+                    let parent_cx = &row_cx;
+                    let row_cx = RowContext {
+                        nest: parent_cx.nest
+                            + if depth > 1 {
+                                rows.child_step(parent_cx)
+                            } else {
+                                0.
+                            },
+                        ..*parent_cx
+                    };
+                    let pass = |suffix: &str| {
+                        let key = format!("pass-{endpoint_id}-{}{suffix}", workspaces[index].id);
+                        passing
+                            .then(|| rows.trunk_below(&key, RowTree::Child, parent_cx))
+                            .flatten()
+                    };
+                    let (pass_row, pass_below) = (pass(""), pass("-below"));
                     let workspace = &workspaces[index];
                     let linked = crate::worktree_identity::is_linked(workspace);
                     let focused = front == Some(workspace.id.as_str());
@@ -369,7 +389,11 @@ impl SheprdWindow {
                     }
                     space_rows += 1;
                     let id = workspace.id.clone();
-                    let closed_project = self.is_closed_project_row(&endpoint_id, &id, cx);
+                    let closed_record = self.closed_project(&endpoint_id, &id, cx);
+                    let closed_project = closed_record.is_some();
+                    let saved_pr = closed_record
+                        .as_ref()
+                        .and_then(|project| project.pr.as_ref());
                     let press_id = id.clone();
                     let context_id = id.clone();
                     let hover_id = id.clone();
@@ -377,11 +401,6 @@ impl SheprdWindow {
                     let navigate_endpoint = endpoint_id.clone();
                     let collapse_endpoint = endpoint_id.clone();
                     let grouped = group.is_some() || indented;
-                    let tree = match (indented, closes[position]) {
-                        (false, _) => RowTree::None,
-                        (true, false) => RowTree::Child,
-                        (true, true) => RowTree::LastChild,
-                    };
                     let fold_toggle = group.clone().map(|key| (endpoint_id.clone(), key));
                     let fold = group.map(|key| Fold {
                         id: SharedString::from(format!("collapse-{endpoint_id}-{id}")).into(),
@@ -411,6 +430,7 @@ impl SheprdWindow {
                                 label,
                                 branch: workspace.branch.as_deref(),
                                 status: shown_status,
+                                closed: closed_project,
                                 ahead_behind: workspace.ahead_behind,
                                 tokens: &workspace.tokens,
                                 indented,
@@ -522,7 +542,7 @@ impl SheprdWindow {
                         });
                     let element = Cell::new(
                         rows,
-                        RowData::Workspace(WorkspaceRow {
+                        RowData::Workspace(Box::new(WorkspaceRow {
                             workspace,
                             label,
                             tree,
@@ -556,21 +576,26 @@ impl SheprdWindow {
                             },
                             fold,
                             grouped,
-                            badge: workspace_badge(
-                                workspace,
-                                pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
-                                (
-                                    (endpoint_index == 0).then_some(&self.git),
-                                    self.config.sidebar_style.change_counts,
+                            badge: RowBadge::with_shared(
+                                workspace_badge_with_saved_pr(
+                                    workspace,
+                                    pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+                                    saved_pr,
+                                    (
+                                        (endpoint_index == 0).then_some(&self.git),
+                                        self.config.sidebar_style.change_counts,
+                                    ),
+                                    (&self.teleport_marks, &endpoint.id),
+                                    (note.as_deref(), muted),
+                                    theme,
                                 ),
-                                (&self.teleport_marks, &endpoint.id),
-                                (note.as_deref(), muted),
-                                theme,
+                                SharedMark::of(&sharing, session_no, index),
                             ),
                             removing: removing_row,
+                            closed: closed_project,
                             status: shown_status,
                             lines,
-                        }),
+                        })),
                         &row_cx,
                     )
                     .selected(focused)
@@ -581,6 +606,7 @@ impl SheprdWindow {
                         (false, false) => RowLift::Resting,
                     })
                     .row()
+                    .when_some(pass_row, |row, pass| row.relative().child(pass))
                     .when_some(mark.gap(gap, &look), |row, wash| row.child(wash))
                     .when(
                         self.config.layout.mode == crate::config::LayoutMode::Minimal && gap > 0.,
@@ -626,6 +652,8 @@ impl SheprdWindow {
                         let name = super::accessibility::workspace_name(
                             label,
                             linked,
+                            closed_project,
+                            sharing.mark(session_no, index).map(|mark| mark.sharing),
                             shown_status,
                             muted,
                             row_cx.host,
@@ -735,7 +763,8 @@ impl SheprdWindow {
                                     // Last, so a selected nested agent's fill does
                                     // not hide it, as a row draws its guide over
                                     // its own fill.
-                                    .children(trunk),
+                                    .children(trunk)
+                                    .children(pass_below),
                             )
                             .into_any_element()
                     };

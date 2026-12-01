@@ -35,14 +35,25 @@ fn the_ports_section_and_its_question_show_only_messages_under_en_xa() {
         let data = [
             "node".to_owned(),
             "vite".to_owned(),
+            "/home/dev/app".to_owned(),
             "node /home/dev/app/node_modules/.bin/vite".to_owned(),
             "localhost:3000".to_owned(),
             "localhost:8080".to_owned(),
             // Truncating a line measures its first character alone.
             "v".to_owned(),
             "n".to_owned(),
+            "l".to_owned(),
         ];
         assert_translated("Ports", &recorder.take(), &data);
+
+        // Open the slide-over inspector pane and confirm every label is translated.
+        recorder.take();
+        let first_row = cx.debug_bounds("local-port-0").unwrap().center();
+        cx.simulate_click(first_row, gpui::Modifiers::default());
+        cx.update(|window, _| window.refresh());
+        draw(cx);
+        assert!(cx.debug_bounds("local-ports-inspector").is_some());
+        assert_translated("Ports > Inspector", &recorder.take(), &data);
 
         recorder.take();
         cx.update(|window, cx| {

@@ -101,6 +101,7 @@ impl SheprdWindow {
         // Starts the thread that reads and saves the marks file.
         let teleport_marks = crate::teleport::Marks::start();
         let sidebar_search = sidebar::SidebarSearch::new(cx);
+        let local_ports_search = crate::local_ports::LocalPortsSearch::new(cx);
         let security_search = crate::security::SecuritySearch::new(cx);
         let surface_signal = cx.new(|_| SurfaceSignal);
         let sidebar_invalidation = Self::invalidate_sidebar(cx);
@@ -266,6 +267,7 @@ impl SheprdWindow {
             live: LiveState::default(),
             local_error: error,
             local_ports: Default::default(),
+            local_ports_search,
             mark_layer,
             marked: String::new(),
             marked_selection: None,

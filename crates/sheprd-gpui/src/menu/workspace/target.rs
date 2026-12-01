@@ -21,6 +21,8 @@ pub(crate) struct WorkspaceTarget {
     pub(in crate::menu) keeper: sheprd_session::Keeper,
     /// A remembered folder with no live daemon workspace behind its row.
     pub(in crate::menu) retained: bool,
+    /// Last known pull request persisted on a retained closed folder.
+    pub(in crate::menu) retained_pr: Option<crate::pull_request::SavedPullRequest>,
     /// Whether the user muted the workspace's notifications when the menu
     /// opened, which picks what the toggle in its header does.
     pub(in crate::menu) muted: bool,
@@ -42,12 +44,14 @@ impl WorkspaceTarget {
         label: String,
         cwd: String,
         branch: Option<String>,
+        worktree: Option<ClientShellWorktree>,
+        retained_pr: Option<crate::pull_request::SavedPullRequest>,
     ) -> Self {
         Self {
             boot_id: String::new(),
             id,
             label,
-            worktree: None,
+            worktree,
             close_members: Vec::new(),
             fold_key: None,
             branch,
@@ -56,6 +60,7 @@ impl WorkspaceTarget {
             keeper: sheprd_session::Keeper::Herdr1,
             muted: false,
             retained: true,
+            retained_pr,
         }
     }
 }

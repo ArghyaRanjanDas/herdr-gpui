@@ -49,7 +49,7 @@ fn slider_preview_reaches_windows_before_any_write_and_release_writes_once(
     cx: &mut TestAppContext,
 ) {
     let (source, view, cx, edits) = settings_with_source(cx);
-    cx.simulate_resize(size(px(960.), px(1400.)));
+    cx.simulate_resize(size(px(960.), px(1500.)));
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     let slider = cx.debug_bounds("sidebar-indent-control-slider").unwrap();
     let start = point(slider.left() + px(1.), slider.center().y);
@@ -226,7 +226,7 @@ fn host_rows_merge_configured_and_connected_hosts(cx: &mut TestAppContext) {
 #[gpui::test]
 fn host_colours_say_how_to_get_a_row_when_there_is_none(cx: &mut TestAppContext) {
     let (_, view, cx, _) = settings_with_source(cx);
-    cx.simulate_resize(size(px(960.), px(1400.)));
+    cx.simulate_resize(size(px(960.), px(1500.)));
     // The fixture's endpoint is not connected and no colour is configured.
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     let heading = cx.debug_bounds("sidebar-host-colours").unwrap();
@@ -248,7 +248,7 @@ fn host_colours_say_how_to_get_a_row_when_there_is_none(cx: &mut TestAppContext)
 #[gpui::test]
 fn reset_glyph_shows_only_for_an_override_and_commits_none(cx: &mut TestAppContext) {
     let (_, view, cx, edits) = settings_with_source(cx);
-    cx.simulate_resize(size(px(960.), px(1400.)));
+    cx.simulate_resize(size(px(960.), px(1500.)));
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     assert!(cx.debug_bounds("sidebar-indent-reset").is_none());
     view.update(cx, |view, cx| {
@@ -499,7 +499,7 @@ fn a_reload_during_a_drag_keeps_an_external_edit_to_an_untouched_key(cx: &mut Te
     view.update(cx, |view, _| {
         view.controls.preference_io = Some(disk_io_from(edits.clone(), edited.clone()));
     });
-    cx.simulate_resize(size(px(960.), px(1400.)));
+    cx.simulate_resize(size(px(960.), px(1500.)));
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     let slider = cx.debug_bounds("sidebar-indent-control-slider").unwrap();
     let start = point(slider.left() + px(1.), slider.center().y);

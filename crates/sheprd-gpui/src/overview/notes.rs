@@ -1,66 +1,50 @@
-//! What a row shows beneath itself: the last lines of a blocked agent's pane,
-//! and the replies queued for the agent.
+//! What a row shows beneath itself: the replies queued for its agent. What
+//! a blocked agent asks is the row's own third line.
 
 use super::{
-    Row, State,
+    Row,
     replies::{Phase, Reply},
 };
 use crate::{SheprdWindow, devices_overview::Look, i18n::fl};
 use gpui::{prelude::*, *};
 
-/// Lines up with the row's title: its padding, dot and icon columns, and gaps.
-const INSET: f32 = 59.;
+/// Lines up with the row's title: its padding, its disc, and the gap.
+const INSET: f32 = 8. + super::row::DISC + 12.;
 
 impl SheprdWindow {
-    /// What goes beneath `row`, when anything does. `active` is whether the
-    /// row is in the live list rather than on a shelf.
+    /// What goes beneath `row`, when anything does.
     pub(super) fn overview_row_notes(
         &self,
         look: &Look,
         row: &Row,
-        active: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let notes = self.overview_reply_notes(look, row, cx)?;
+        let selector = format!("overview-notes-{}", row.key.selector());
+        Some(
+            notes
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .pl(px(INSET))
+                .pr_2()
+                .pb_2(),
+        )
+    }
+
+    /// The replies queued for `row`'s agent, one line each, when it has
+    /// any: under a row, on a card, and in the inspector.
+    pub(super) fn overview_reply_notes(
+        &self,
+        look: &Look,
+        row: &Row,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let (endpoint, pane) = row.reply_pane()?;
-        let excerpt = self
-            .overview
-            .excerpts
-            .iter()
-            .find(|excerpt| excerpt.endpoint == endpoint && excerpt.pane == pane)
-            .filter(|_| active && row.state == State::Blocked);
         let replies: Vec<_> = self.overview.replies.of(endpoint, pane).cloned().collect();
-        if excerpt.is_none() && replies.is_empty() {
+        if replies.is_empty() {
             return None;
         }
-        let theme = look.theme;
-        let selector = format!("overview-notes-{}", row.key.selector());
-        let mut notes = div()
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .pl(px(INSET))
-            .pr_2()
-            .pb_2()
-            .flex()
-            .flex_col()
-            .gap_1();
-        if let Some(excerpt) = excerpt {
-            let selector = format!("overview-excerpt-{}", row.key.selector());
-            notes = notes.child(
-                div()
-                    .debug_selector(move || selector.clone())
-                    .px_2()
-                    .py_1()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(crate::config::corners::SMALL))
-                    .bg(rgb(theme.active))
-                    .children(excerpt.lines.iter().map(|line| {
-                        look.mono(line.clone())
-                            .text_color(rgb(theme.subtext()))
-                            .truncate()
-                    })),
-            );
-        }
+        let mut notes = div().flex().flex_col().gap_1();
         for reply in replies {
             notes = notes.child(self.overview_reply_line(look, reply, cx));
         }

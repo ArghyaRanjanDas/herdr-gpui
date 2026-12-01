@@ -5,7 +5,7 @@ use crate::{
     SheprdWindow,
     overview::{Marks, State},
 };
-use gpui::{Entity, Modifiers, VisualTestContext};
+use gpui::{Entity, Modifiers, VisualTestContext, px};
 use sheprd_client::{ConnectTarget, protocol::AgentStatus};
 use std::{
     sync::Arc,
@@ -159,7 +159,7 @@ fn long_idle_agents_fold_into_one_row_that_opens(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
-fn a_blocked_rows_excerpt_shows_under_it(cx: &mut gpui::TestAppContext) {
+fn a_blocked_rows_excerpt_is_its_last_line(cx: &mut gpui::TestAppContext) {
     let (view, cx) = fixture(cx);
     let blocked = row(&view, cx, State::Blocked);
     assert!(bounds(cx, format!("overview-excerpt-{blocked}")).is_none());
@@ -181,5 +181,15 @@ fn a_blocked_rows_excerpt_shows_under_it(cx: &mut gpui::TestAppContext) {
     draw(cx);
     let row_bounds = bounds(cx, format!("overview-row-{blocked}")).unwrap();
     let excerpt = bounds(cx, format!("overview-excerpt-{blocked}")).unwrap();
-    assert!(excerpt.top() >= row_bounds.bottom());
+    // What it asks is the row's third line, under its title and place.
+    assert!(row_bounds.contains(&excerpt.center()));
+    let title = bounds(cx, format!("overview-title-{blocked}")).unwrap();
+    assert!(
+        excerpt.top() > title.top() + px(20.),
+        "{excerpt:?} {title:?}"
+    );
+    // The inspector shows it in full, with a way to answer.
+    click(cx, format!("overview-row-{blocked}"));
+    assert!(cx.debug_bounds("overview-inspector-asks").is_some());
+    assert!(cx.debug_bounds("overview-inspector-reply").is_some());
 }

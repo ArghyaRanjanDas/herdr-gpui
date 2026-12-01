@@ -325,6 +325,7 @@ embedded_icons! {
     "hand.svg",
     "issue.svg",
     "keyboard.svg",
+    "link.svg",
     "lock.svg",
     "mic-off.svg",
     "mic.svg",
@@ -334,6 +335,7 @@ embedded_icons! {
     "panel-left.svg",
     "panel-right.svg",
     "pass.svg",
+    "pause.svg",
     "pencil.svg",
     "phone.svg",
     "play.svg",
@@ -351,6 +353,7 @@ embedded_icons! {
     "star-full.svg",
     "star.svg",
     "status-bar.svg",
+    "status-closed.svg",
     "status-orbit.svg",
     "status-orca-blocked.svg",
     "status-orca-working.svg",
@@ -369,7 +372,7 @@ embedded_icons! {
     "window-maximize.svg",
     "window-minimize.svg",
     "window-restore.svg",
-    "x.svg",
+    "x-logo.svg",
     "zoom.svg",
     // keep-sorted end
 }

@@ -2,18 +2,21 @@
 //! its linked worktrees form one group, folded or unfolded locally: collapsing
 //! changes this client's view only, never the daemon's state.
 //!
-//! Grouping follows the TUI: every checkout that is not a linked worktree is a
-//! parent, never another parent's child, and a repository only forms a group
-//! once it has both a parent and at least one linked worktree open. Membership
-//! comes from the daemon alone, so a checkout the daemon restored while it was
-//! unavailable keeps its group.
+//! Grouping follows the TUI: the first workspace on a repository's main
+//! checkout is a parent, never another parent's child, and a repository only
+//! forms a group once it has both a parent and at least one child open: a
+//! linked worktree, or a later workspace on the same main checkout
+//! ([`SharedCheckouts`]), which comes first. Membership comes from the daemon,
+//! or from Git for a folder the daemon reports none for, so a checkout the
+//! daemon restored while it was unavailable keeps its group.
 
 use super::{
     RowBadge,
     agents::status_priority,
     row::{Counts, PrBadge, first_text},
 };
-use crate::config::{ChangeCounts, Theme};
+use crate::config::{ChangeCounts, Theme, WorkspaceGroups};
+use crate::shared_checkout::SharedCheckouts;
 use sheprd_client::protocol::AgentStatus;
 use sheprd_session::Workspace;
 use std::collections::{HashMap, HashSet};
@@ -71,10 +74,20 @@ fn trim_group_path(path: &str) -> &str {
 /// selectable, foldable head; the children are ordinary workspaces and keep
 /// their own daemon ids. A linked worktree is never a folder child: it stays
 /// under its own repository's row, inside the hub or out of it.
-fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup> {
+fn folder_groups(workspaces: &[Workspace], groups: &WorkspaceGroups) -> Vec<FolderGroup> {
+    // A later workspace on a shared checkout stays under its repository's
+    // row, as a linked worktree does.
+    let shared = SharedCheckouts::of(workspaces);
+    let child = |index: usize| {
+        shared.is_later(index)
+            || workspaces[index]
+                .worktree
+                .as_ref()
+                .is_some_and(|tree| tree.linked)
+    };
     let mut by_parent: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, workspace) in workspaces.iter().enumerate() {
-        if workspace.worktree.as_ref().is_some_and(|tree| tree.linked) {
+        if child(index) {
             continue;
         }
         if let Some(parent) = Path::new(&workspace.cwd).parent().and_then(Path::to_str) {
@@ -84,7 +97,8 @@ fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup>
                 .push(index);
         }
     }
-    let configured: HashSet<_> = roots
+    let configured: HashSet<_> = groups
+        .roots
         .iter()
         .filter_map(|root| expand_group_root(root))
         .collect();
@@ -94,10 +108,7 @@ fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup>
         let Some(children) = by_parent.get(root) else {
             continue;
         };
-        if parent.worktree.as_ref().is_some_and(|tree| tree.linked)
-            || root.is_empty()
-            || candidates.contains_key(root)
-        {
+        if child(head) || root.is_empty() || candidates.contains_key(root) {
             continue;
         }
         let prefix = Path::new(root)
@@ -114,6 +125,8 @@ fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup>
         });
         let rule = if configured.contains(root) {
             FolderRule::All
+        } else if !groups.automatic {
+            continue;
         } else if let Some(prefix) = named {
             FolderRule::Prefix(prefix)
         } else if children
@@ -185,13 +198,18 @@ fn known_git(workspace: &Workspace) -> bool {
 }
 
 /// The repositories that form a group: those with at least one parent and at
-/// least one linked worktree among `workspaces`.
-pub(super) fn grouped_keys(workspaces: &[Workspace]) -> HashSet<&str> {
+/// least one child, a linked worktree or a later workspace on the main
+/// checkout, among `workspaces`.
+fn grouped_keys<'a>(workspaces: &'a [Workspace], shared: &SharedCheckouts) -> HashSet<&'a str> {
     let mut kinds = HashMap::<&str, (bool, bool)>::new();
-    for tree in workspaces.iter().filter_map(|w| w.worktree.as_ref()) {
+    for (index, workspace) in workspaces.iter().enumerate() {
+        let Some(tree) = workspace.worktree.as_ref() else {
+            continue;
+        };
+        let child = tree.linked || shared.is_later(index);
         let (parent, linked) = kinds.entry(&tree.key).or_default();
-        *parent |= !tree.linked;
-        *linked |= tree.linked;
+        *parent |= !child;
+        *linked |= child;
     }
     kinds
         .into_iter()
@@ -201,27 +219,41 @@ pub(super) fn grouped_keys(workspaces: &[Workspace]) -> HashSet<&str> {
 }
 
 /// Display order as `(index, child)`. A group shows where its earliest member
-/// sits: all its parents first, in daemon order, then its linked worktrees.
+/// sits: its parent first, then the later workspaces on its main checkout,
+/// then its linked worktrees, each in daemon order.
 pub(crate) fn workspace_entries(workspaces: &[Workspace]) -> Vec<(usize, bool)> {
-    let grouped = grouped_keys(workspaces);
-    workspace_entries_with(workspaces, &grouped)
+    let shared = SharedCheckouts::of(workspaces);
+    let grouped = grouped_keys(workspaces, &shared);
+    workspace_entries_with(workspaces, &grouped, &shared)
 }
 
-fn workspace_entries_with(workspaces: &[Workspace], grouped: &HashSet<&str>) -> Vec<(usize, bool)> {
+fn workspace_entries_with(
+    workspaces: &[Workspace],
+    grouped: &HashSet<&str>,
+    shared: &SharedCheckouts,
+) -> Vec<(usize, bool)> {
     let mut members = HashMap::<&str, (Vec<usize>, Vec<usize>)>::new();
+    let mut linked = HashMap::<&str, Vec<usize>>::new();
     for (index, workspace) in workspaces.iter().enumerate() {
         if let Some(tree) = workspace
             .worktree
             .as_ref()
             .filter(|tree| grouped.contains(tree.key.as_str()))
         {
-            let (parents, children) = members.entry(&tree.key).or_default();
             if tree.linked {
+                linked.entry(&tree.key).or_default().push(index);
+                continue;
+            }
+            let (parents, children) = members.entry(&tree.key).or_default();
+            if shared.is_later(index) {
                 children.push(index);
             } else {
                 parents.push(index);
             }
         }
+    }
+    for (key, trees) in linked {
+        members.entry(key).or_default().1.extend(trees);
     }
     let mut entries = Vec::with_capacity(workspaces.len());
     for (index, workspace) in workspaces.iter().enumerate() {
@@ -267,15 +299,33 @@ fn linked_by_parent(workspaces: &[Workspace]) -> HashMap<usize, Vec<usize>> {
 pub(super) fn visible_workspace_entries(
     workspaces: &[Workspace],
     collapsed: &HashSet<String>,
-    workspace_groups: &[String],
+    workspace_groups: &WorkspaceGroups,
 ) -> Vec<(usize, bool, Option<String>)> {
-    let grouped = grouped_keys(workspaces);
+    visible_workspace_rows(workspaces, collapsed, workspace_groups)
+        .into_iter()
+        .map(|(index, depth, group)| (index, depth > 0, group))
+        .collect()
+}
+
+/// [`visible_workspace_entries`] with each row's depth instead of whether it
+/// is a child: 0 for a top-level row, 1 for a child, and 2 for a linked
+/// worktree of a repository that is itself a folder hub's child, so it sits
+/// under its own checkout rather than beside it.
+pub(super) fn visible_workspace_rows(
+    workspaces: &[Workspace],
+    collapsed: &HashSet<String>,
+    workspace_groups: &WorkspaceGroups,
+) -> Vec<(usize, u8, Option<String>)> {
+    let shared = SharedCheckouts::of(workspaces);
+    let grouped = grouped_keys(workspaces, &shared);
     // The repository key a parent workspace folds, when it heads a group.
     let folded_group = |index: usize| {
         workspaces[index]
             .worktree
             .as_ref()
-            .filter(|tree| !tree.linked && grouped.contains(tree.key.as_str()))
+            .filter(|tree| {
+                !tree.linked && !shared.is_later(index) && grouped.contains(tree.key.as_str())
+            })
             .map(|tree| tree.key.clone())
     };
     // Each parent's linked worktrees, in the order `workspace_entries` lays
@@ -315,12 +365,12 @@ pub(super) fn visible_workspace_entries(
     let mut placed = HashSet::new();
     let place_linked = |linked: &HashMap<usize, Vec<usize>>,
                         placed: &mut HashSet<usize>,
-                        parent: usize,
-                        entries: &mut Vec<(usize, bool, Option<String>)>| {
+                        (parent, depth): (usize, u8),
+                        entries: &mut Vec<(usize, u8, Option<String>)>| {
         if let Some(children) = linked.get(&parent) {
             for &child in children {
                 if placed.insert(child) {
-                    entries.push((child, true, None));
+                    entries.push((child, depth, None));
                 }
             }
         }
@@ -334,19 +384,19 @@ pub(super) fn visible_workspace_entries(
         }
         if let Some(&group) = folder_head.get(&index) {
             let folder = &folders[group];
-            entries.push((folder.head, false, Some(folder.key.clone())));
+            entries.push((folder.head, 0, Some(folder.key.clone())));
             if collapsed.contains(&folder.key) {
                 continue;
             }
             // The hub itself may parent a repository group.
             if folded_group(folder.head).is_some() {
-                place_linked(&linked, &mut placed, folder.head, &mut entries);
+                place_linked(&linked, &mut placed, (folder.head, 1), &mut entries);
             }
             for &child in &folder.children {
                 let key = folded_group(child);
-                entries.push((child, true, key.clone()));
+                entries.push((child, 1, key.clone()));
                 if key.is_none_or(|key| !collapsed.contains(&key)) {
-                    place_linked(&linked, &mut placed, child, &mut entries);
+                    place_linked(&linked, &mut placed, (child, 2), &mut entries);
                 }
             }
             continue;
@@ -360,7 +410,7 @@ pub(super) fn visible_workspace_entries(
             continue;
         }
         let group = key.filter(|_| !child).map(str::to_owned);
-        entries.push((index, child, group));
+        entries.push((index, u8::from(child), group));
     }
     entries
 }
@@ -396,9 +446,22 @@ fn workspace_git_input(workspace: &Workspace) -> Option<crate::pull_request::Inp
 /// `pr` pairs the PR cache with the view of the device the row is on, whether
 /// or not it is selected, and is `None` for a device whose pull requests are
 /// not looked up. Any workspace, Git checkout or not, carries its muted mark.
+#[cfg(test)]
 pub(super) fn workspace_badge(
     workspace: &Workspace,
     pr: Option<(&crate::pull_request::Cache, &crate::pull_request::View)>,
+    git: (Option<&crate::git::Git>, ChangeCounts),
+    marks: (&crate::teleport::Marks, &str),
+    (note, muted): (Option<&str>, bool),
+    theme: &Theme,
+) -> Option<RowBadge> {
+    workspace_badge_with_saved_pr(workspace, pr, None, git, marks, (note, muted), theme)
+}
+
+pub(super) fn workspace_badge_with_saved_pr(
+    workspace: &Workspace,
+    pr: Option<(&crate::pull_request::Cache, &crate::pull_request::View)>,
+    saved_pr: Option<&crate::pull_request::SavedPullRequest>,
     git: (Option<&crate::git::Git>, ChangeCounts),
     marks: (&crate::teleport::Marks, &str),
     (note, muted): (Option<&str>, bool),
@@ -442,13 +505,19 @@ pub(super) fn workspace_badge(
         .map(|tree| tree.key.as_str())
         .zip(workspace.branch.as_deref());
     let Some((key, branch)) = checkout else {
-        return RowBadge::new(
-            None,
-            (git.1 == ChangeCounts::Local)
-                .then(|| focused_counts.or(cached_counts))
-                .flatten()
+        let pr = saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request);
+        let counts = match git.1 {
+            ChangeCounts::PullRequest => pr
+                .as_ref()
+                .map(|pr| Counts::new(pr.additions, pr.deletions)),
+            ChangeCounts::Local => focused_counts
+                .or(cached_counts)
                 .filter(|status| status.additions > 0 || status.deletions > 0)
                 .map(|status| Counts::local(status.additions, status.deletions)),
+        };
+        return RowBadge::new(
+            pr.map(|pr| PrBadge::new(&pr, theme)),
+            counts,
             focused_dirty.or(cached_dirty).unwrap_or(false),
             false,
             false,
@@ -472,8 +541,9 @@ pub(super) fn workspace_badge(
     let ahead = git.and_then(|git| git.ahead(key, branch));
     // Commits past a merged pull request need a new one, so its number and
     // counts give way rather than read as covering them.
-    let unopened =
-        pr.zip(ahead)
+    let unopened = saved_pr.is_none()
+        && pr
+            .zip(ahead)
             .zip(input.as_ref())
             .is_some_and(|(((cache, view), ahead), input)| {
                 cache.unopened_input(view, input, &ahead.head)
@@ -481,7 +551,8 @@ pub(super) fn workspace_badge(
     let pr = pr
         .filter(|_| !unopened)
         .zip(input.as_ref())
-        .and_then(|((cache, view), input)| cache.peek_input(view, input));
+        .and_then(|((cache, view), input)| cache.peek_input(view, input).map(|pr| pr.clone()))
+        .or_else(|| saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request));
     let counts = match counts {
         ChangeCounts::PullRequest => pr
             .as_ref()
@@ -557,7 +628,7 @@ impl FolderStatuses {
     pub(super) fn of(
         workspaces: &[Workspace],
         collapsed: &HashSet<String>,
-        workspace_groups: &[String],
+        workspace_groups: &WorkspaceGroups,
     ) -> Self {
         // Only a folded hub has a status to carry; repository keys are bare
         // paths, so no other collapse asks for this.

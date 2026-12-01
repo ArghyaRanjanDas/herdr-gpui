@@ -18,14 +18,47 @@ overview-closed = Closed
 overview-alerts = Recent alerts
 # The row agents idle for over an hour fold into.
 overview-long-idle = +{ $count } idle
-# A row's second line: its workspace, then the agent and its state.
-overview-row-detail = { $workspace } · { $detail }
+# A row's third line when the agent's integration says nothing of what it
+# does: its name, then its state, as "pi · blocked".
+overview-row-doing = { $agent } · { $state }
+# Where a row's agent works, when it is the repository's own folder rather
+# than a linked worktree.
+overview-main-checkout = main checkout
+# The switch beside the summary between the list and the board.
+overview-mode-list = List
+overview-mode-board = Board
+# Under the board's columns; clicking it shows the list, which has them.
+overview-board-idle = { $count ->
+        [one] { $count } idle agent · show in the list
+       *[other] { $count } idle agents · show in the list
+    }
+# The chip that shows every host's agents, before a chip per host.
+overview-all-hosts = All hosts
 # A snoozed row's second line; $time is when it wakes, such as 18:00 or Mon 09:00.
 overview-wakes = Wakes { $time }
 # A tag on a row whose snooze ended.
 overview-woke = Woke
 # A failed orchestrator run; $title is its issue or pull request.
 overview-run-failed = Run failed: { $title }
+
+# The inspector beside the list, which shows the row last clicked.
+overview-inspector-where = Where
+overview-inspector-host = Runs on
+overview-inspector-repository = Repository
+overview-inspector-workspace = Workspace
+overview-inspector-folder = Folder
+overview-inspector-checkout = Checkout
+overview-inspector-branch = Branch
+# Commits the branch is ahead of and behind its upstream.
+overview-inspector-drift = ↑{ $ahead } ↓{ $behind }
+overview-inspector-pull-request = Pull request
+overview-checks-passed = Checks passed
+overview-checks-failed = Checks failed
+overview-checks-pending = Checks running
+overview-inspector-doing = What it is doing
+overview-inspector-output = Last output
+# The replies queued for the inspected agent.
+overview-inspector-replies = Replies
 
 # Row actions.
 overview-reopen = Reopen

@@ -22,6 +22,7 @@ pub(super) enum SidebarKey {
     ActivityBar,
     Automations,
     PortsCount,
+    AutoWorkspaceGroups,
     ChangeCounts,
     Host(String),
 }
@@ -37,6 +38,7 @@ impl SidebarKey {
         Self::ActivityBar,
         Self::Automations,
         Self::PortsCount,
+        Self::AutoWorkspaceGroups,
         Self::ChangeCounts,
     ];
 
@@ -53,6 +55,9 @@ impl SidebarKey {
             Self::ActivityBar => to.activity_bar = from.activity_bar,
             Self::Automations => to.automations = from.automations,
             Self::PortsCount => to.ports_count = from.ports_count,
+            Self::AutoWorkspaceGroups => {
+                to.workspace_groups.automatic = from.workspace_groups.automatic;
+            }
             Self::ChangeCounts => to.change_counts = from.change_counts,
             Self::Host(host) => match from.hosts.get(host) {
                 Some(color) => {
@@ -78,6 +83,9 @@ impl SidebarKey {
             Self::ActivityBar => Preference::SidebarActivityBar(style.activity_bar),
             Self::Automations => Preference::SidebarAutomations(style.automations),
             Self::PortsCount => Preference::SidebarPortsCount(style.ports_count),
+            Self::AutoWorkspaceGroups => {
+                Preference::SidebarAutoWorkspaceGroups(style.workspace_groups.automatic)
+            }
             Self::ChangeCounts => Preference::SidebarChangeCounts(style.change_counts),
             Self::Host(host) => Preference::HostColor {
                 host: host.clone(),
@@ -98,6 +106,9 @@ impl SidebarKey {
             Self::ActivityBar => before.activity_bar != after.activity_bar,
             Self::Automations => before.automations != after.automations,
             Self::PortsCount => before.ports_count != after.ports_count,
+            Self::AutoWorkspaceGroups => {
+                before.workspace_groups.automatic != after.workspace_groups.automatic
+            }
             Self::ChangeCounts => before.change_counts != after.change_counts,
             Self::Host(host) => before.hosts.get(host) != after.hosts.get(host),
         }

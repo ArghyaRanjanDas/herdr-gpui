@@ -33,6 +33,7 @@ fn closed_projects_are_scoped_deduplicated_and_persisted() {
         &scope,
         "boot",
         &workspace(project_dir().as_str(), "Project"),
+        None,
     );
     let first = store.closed_projects(&scope).next().unwrap().clone();
     assert!(store.closed_project(&scope, &first.id).is_some());
@@ -42,6 +43,7 @@ fn closed_projects_are_scoped_deduplicated_and_persisted() {
         &scope,
         "boot",
         &workspace(project_dir().as_str(), "Renamed"),
+        None,
     );
     assert_eq!(store.closed_projects(&scope).count(), 1);
     assert_eq!(
@@ -102,6 +104,18 @@ fn the_largest_valid_closed_project_list_fits_the_read_limit() {
                 label: label.clone(),
                 linked: true,
             }),
+            pr: Some(crate::pull_request::SavedPullRequest {
+                number: u64::MAX,
+                url: format!("https://github.com/org/repo/pull/{}", "1".repeat(2000)),
+                title: "あ".repeat(512),
+                state: crate::pull_request::State::Merged,
+                is_draft: false,
+                head_ref_name: branch.clone(),
+                base_ref_name: branch.clone(),
+                additions: 1000,
+                deletions: 500,
+                changed_files: 42,
+            }),
         })
         .collect();
     let bytes = serde_json::to_vec(&SavedClosedProjects { projects }).unwrap();
@@ -118,6 +132,7 @@ fn closed_projects_survive_store_reload_in_their_own_state_file() {
         &scope,
         "boot",
         &workspace(project_dir().as_str(), "Project"),
+        None,
     );
     store.closed_project_writer.take().unwrap().finish();
     store.writer.take().unwrap().finish();
@@ -139,6 +154,7 @@ fn an_explicit_close_removes_the_row_for_good() {
         &scope,
         "boot",
         &workspace(project_dir().as_str(), "Project"),
+        None,
     );
     let id = store.closed_projects(&scope).next().unwrap().id.clone();
     assert!(store.forget_closed_project(&scope, &id));
@@ -149,11 +165,13 @@ fn an_explicit_close_removes_the_row_for_good() {
         &scope,
         "boot",
         &workspace(project_dir().as_str(), "Project"),
+        None,
     );
     store.remember_closed_project(
         &scope,
         "boot",
         &workspace(project_dir().as_str(), "Project"),
+        None,
     );
     assert_eq!(
         store.closed_projects(&scope).count(),
@@ -168,4 +186,81 @@ fn project_dir() -> String {
         .join("project")
         .to_string_lossy()
         .into_owned()
+}
+
+#[test]
+fn closed_projects_persist_and_validate_merged_pr_links() {
+    let scope = Scope::local("/tmp/herdr.sock".as_ref());
+    let mut store = Store::default();
+    let merged = crate::pull_request::SavedPullRequest {
+        number: 1742,
+        url: "https://github.com/org/repo/pull/1742".into(),
+        title: "feat(memory): share repository memory".into(),
+        state: crate::pull_request::State::Merged,
+        is_draft: false,
+        head_ref_name: "worktree/memory".into(),
+        base_ref_name: "main".into(),
+        additions: 312,
+        deletions: 48,
+        changed_files: 6,
+    };
+    store.remember_closed_project(
+        &scope,
+        "boot",
+        &workspace(project_dir().as_str(), "memory"),
+        Some(merged.clone()),
+    );
+    let id = store.closed_projects(&scope).next().unwrap().id.clone();
+    assert_eq!(
+        store.closed_project(&scope, &id).unwrap().pr,
+        Some(merged.clone())
+    );
+
+    // Re-remembering without a fresh PR keeps the saved merged PR link when
+    // the repository and branch still match.
+    store.remember_closed_project(
+        &scope,
+        "boot",
+        &workspace(project_dir().as_str(), "memory"),
+        None,
+    );
+    assert_eq!(
+        store.closed_project(&scope, &id).unwrap().pr,
+        Some(merged.clone())
+    );
+
+    // Switching branches before closing drops the old branch's saved PR.
+    let mut switched = workspace(project_dir().as_str(), "memory");
+    switched.branch = Some("feature/other-branch".into());
+    store.remember_closed_project(&scope, "boot", &switched, None);
+    assert_eq!(store.closed_project(&scope, &id).unwrap().pr, None);
+
+    // Restore merged PR on the original branch for JSON round-trip validation.
+    store.remember_closed_project(
+        &scope,
+        "boot",
+        &workspace(project_dir().as_str(), "memory"),
+        Some(merged.clone()),
+    );
+
+    // Non-ASCII titles up to 512 characters (over 512 bytes) remain valid.
+    let mut non_ascii = merged.clone();
+    non_ascii.title = "あ".repeat(200);
+    assert!(non_ascii.title.len() > 512);
+    assert!(non_ascii.valid());
+    assert!(store.update_closed_project_pr(&scope, &id, non_ascii));
+    assert!(store.update_closed_project_pr(&scope, &id, merged.clone()));
+
+    // Round-trip through JSON and verify invalid PR URLs are rejected.
+    let bytes = serde_json::to_vec(&SavedClosedProjects {
+        projects: store.closed_projects.clone(),
+    })
+    .unwrap();
+    let restored: SavedClosedProjects = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(restored.projects[0].pr, Some(merged.clone()));
+
+    let mut bad = restored.projects[0].clone();
+    bad.pr.as_mut().unwrap().url = "javascript:alert(1)".into();
+    assert!(!bad.valid());
+    assert!(!store.update_closed_project_pr(&scope, &id, bad.pr.unwrap()));
 }

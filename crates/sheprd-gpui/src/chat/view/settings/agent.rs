@@ -3,7 +3,7 @@
 //! running and opens a menu of the others installed where the chat runs.
 
 use super::super::super::chats::{ChatPane, Menu};
-use crate::{SheprdWindow, chat::short_text, i18n::fl, icons::AgentIcon};
+use crate::{SheprdWindow, chat::short_text, config::ChatAgents, i18n::fl, icons::AgentIcon};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Agent, Command, Transcript};
 use sheprd_usage::pick::pick;
@@ -11,11 +11,21 @@ use sheprd_usage::pick::pick;
 /// The agent's mark on the button and in the menu.
 const MARK: f32 = 12.;
 
-/// The agents the chat could switch to, the running one among them, when
-/// there is more than one to choose from.
-pub(super) fn offered(transcript: &Transcript) -> Option<(&[Agent], Option<Agent>)> {
+/// The agents the chat could switch to that `allowed` offers, the running
+/// one among them whether offered or not, when there is more than one to
+/// choose from.
+pub(super) fn offered(
+    transcript: &Transcript,
+    allowed: &ChatAgents,
+) -> Option<(Vec<Agent>, Option<Agent>)> {
     let harnesses = transcript.harnesses.as_ref()?;
-    (harnesses.available.len() > 1).then_some((harnesses.available.as_slice(), harnesses.current))
+    let agents: Vec<Agent> = harnesses
+        .available
+        .iter()
+        .copied()
+        .filter(|&agent| allowed.allows(agent) || harnesses.current == Some(agent))
+        .collect();
+    (agents.len() > 1).then_some((agents, harnesses.current))
 }
 
 /// `agent`'s mark, found by its name as on the command line: the transcript
@@ -32,7 +42,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let transcript = chat.session.transcript();
-        let (_, current) = offered(transcript)?;
+        let (_, current) = offered(transcript, &self.config.chat.agents)?;
         let name = transcript.agent.clone();
         let pane = chat.target.pane_id.clone();
         Some(
@@ -69,14 +79,15 @@ impl SheprdWindow {
         row: impl Fn(usize, bool) -> Stateful<Div>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some((agents, current)) = offered(chat.session.transcript()) else {
+        let Some((agents, current)) = offered(chat.session.transcript(), &self.config.chat.agents)
+        else {
             return Vec::new();
         };
         let pane_id = chat.target.pane_id.clone();
         agents
-            .iter()
+            .into_iter()
             .enumerate()
-            .map(|(index, &agent)| {
+            .map(|(index, agent)| {
                 let pane = pane_id.clone();
                 row(index, current == Some(agent))
                     .child(
@@ -107,9 +118,9 @@ impl SheprdWindow {
         size: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let (agents, current) = offered(chat.session.transcript())?;
+        let (agents, current) = offered(chat.session.transcript(), &self.config.chat.agents)?;
         let current = current?;
-        let rooms = self.chat_agent_rooms(agents, std::time::SystemTime::now());
+        let rooms = self.chat_agent_rooms(&agents, std::time::SystemTime::now());
         let line = div()
             .id("chat-agent-advice")
             .debug_selector(|| "chat-agent-advice".into())
@@ -169,8 +180,9 @@ impl SheprdWindow {
     ) {
         let current = self
             .chats
-            .pane_mut(pane_id)
-            .and_then(|pane| offered(pane.session.transcript()).and_then(|(_, current)| current));
+            .pane(pane_id)
+            .and_then(|pane| pane.session.transcript().harnesses.as_ref())
+            .and_then(|harnesses| harnesses.current);
         if current == Some(agent) {
             return;
         }

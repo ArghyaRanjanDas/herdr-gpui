@@ -4,7 +4,7 @@
 use super::flow::{allow, other, ssh_key};
 use super::*;
 use crate::control::{PairingState, pairing_link::PairingLink};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt as _;
 
 /// What the control socket's `PairLink` does: a link for the open
@@ -94,4 +94,72 @@ async fn a_spent_link_dials_no_more() {
             .unwrap(),
         PairingState::Approved { .. }
     ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_never_answers_gives_way_and_the_one_that_did_goes_first() {
+    let other = other().await;
+    let here = tempfile::tempdir().unwrap();
+    let keys = Keys::load_or_create(here.path()).unwrap();
+    let opened: Opened = link(&other).parse::<PairingLink>().unwrap().into();
+    let ssh_key = ssh_key();
+    let claimant = claim::Claimant {
+        keys: &keys,
+        name: "Laptop",
+        ssh_key: &ssh_key,
+        fleet: None,
+    };
+    let (allowed, _) = tokio::join!(claim::claim(&opened, &claimant, |_| {}), allow(&other));
+    let mut allowed = allowed.unwrap();
+    let working = allowed.record.relays[0].clone();
+
+    // A relay that takes the connection and never answers, listed first.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = silent.local_addr().unwrap();
+    let held = tokio::spawn(async move {
+        let mut kept = Vec::new();
+        while let Ok((socket, _)) = silent.accept().await {
+            kept.push(socket);
+        }
+    });
+    allowed.record.relays.insert(0, format!("http://{address}"));
+    let id = allowed
+        .record
+        .save(here.path(), &allowed.login.host_keys)
+        .unwrap();
+    let host = sheprd_client::relay_host::host_name(&id);
+
+    for round in 0..2 {
+        let begun = Instant::now();
+        let (_connection, mut tunnel) = connect::open(here.path(), &host).await.unwrap();
+        let took = begun.elapsed();
+        // First the silent relay costs its head start, not the 10 seconds
+        // it took alone; then the relay that worked is tried first.
+        if round == 0 {
+            assert!(took >= Duration::from_millis(1_500), "{took:?}");
+            assert!(took < Duration::from_secs(5), "{took:?}");
+        } else {
+            assert!(took < Duration::from_millis(1_500), "{took:?}");
+        }
+        let mut greeting = [0; 14];
+        tokio::time::timeout(Duration::from_secs(5), tunnel.io.read_exact(&mut greeting))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&greeting, b"SSH-2.0-test\r\n");
+        // Kept beside the session rather than ahead of it.
+        let kept = async {
+            loop {
+                let last = crate::desktop::record::Record::last_relay(here.path(), &id);
+                if last.as_deref() == Some(working.as_str()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), kept)
+            .await
+            .unwrap();
+    }
+    held.abort();
 }

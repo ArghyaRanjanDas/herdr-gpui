@@ -8,6 +8,8 @@ settings-sidebar-activity-bar-hint = ウインドウの左端にあるアイコ�
 settings-sidebar-automations-title = オートメーションを表示
 settings-sidebar-ports-count-title = 「Ports」にサーバー数を表示
 settings-sidebar-ports-count-hint = このコンピュータで実行中のサーバーの数を、アクティビティバーの「Ports」アイコンに表示します。オンの場合、「Ports」セクションが閉じている間、Sheprd は 30 秒ごとにこのコンピュータのポートを一覧取得します。
+settings-sidebar-auto-workspace-groups-title = フォルダを自動でグループ化
+settings-sidebar-auto-workspace-groups-hint = 開いているフォルダの中で 2 つの Git プロジェクト（またはフォルダ名とアンダースコアで始まる名前のプロジェクト 2 つ）も開いていると、そのフォルダが折りたためるグループの見出しになります。オフの場合、[sidebar] workspace_groups に記載したフォルダだけがプロジェクトをグループ化します。
 settings-sidebar-automations-hint = アクティビティバーの「Automations」セクションです。オフの場合、Sheprd はどのホストのオートメーションデーモンも読み取らず、起動もしません。
 settings-sidebar-agents-header-hint = 並べ替えの切り替えがある「Agents」のタイトル行です。非表示の場合、並び順は Herdr の ui.agent_panel_sort に従います。ただし、プラグインがエージェントビューを設定している場合、この行は残ります。
 

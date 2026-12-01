@@ -239,6 +239,7 @@ impl RowLayout for Superset {
             fold,
             badge,
             removing,
+            closed,
             lines,
             ..
         } = row;
@@ -289,6 +290,17 @@ impl RowLayout for Superset {
                 &m,
                 cx,
             )
+        } else if closed {
+            slot(
+                label,
+                div()
+                    .debug_selector(|| "workspace-closed".into())
+                    .child(parts::icon("icons/status-closed.svg", size, theme.muted))
+                    .opacity(0.8),
+                (status, None),
+                &m,
+                cx,
+            )
         } else {
             slot(label, glyph, slot_dot, &m, cx)
         };
@@ -304,6 +316,8 @@ impl RowLayout for Superset {
                     .debug_selector(|| format!("name-{label}"))
                     .text_color(rgb(if teleported {
                         left_behind(text_color(state, theme), theme)
+                    } else if closed {
+                        theme.muted
                     } else {
                         text_color(state, theme)
                     })),
@@ -324,6 +338,7 @@ impl RowLayout for Superset {
                         status,
                         focused: state.selected,
                         teleported,
+                        closed,
                     },
                     width,
                     cx,
@@ -371,6 +386,10 @@ impl RowLayout for Superset {
         super::super::row::trunk_below(key, tree, gutter(cx), cx)
     }
 
+    fn child_step(&self, cx: &RowContext<'_>) -> f32 {
+        cx.look.density.card_indent()
+    }
+
     fn agent(&self, agent: AgentRow<'_>, state: RowState, cx: &RowContext<'_>) -> Div {
         let theme = cx.theme;
         let m = Metrics::new(cx);
@@ -390,6 +409,7 @@ impl RowLayout for Superset {
                         status: agent.status,
                         focused: state.selected,
                         teleported: false,
+                        closed: false,
                     },
                     width,
                     cx,
