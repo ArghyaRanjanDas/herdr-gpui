@@ -5,7 +5,7 @@
 //! them: Herdr 1's workspaces, then those the app keeps for herdr-core.
 
 use super::{hex, status_name};
-use crate::sidebar::{cell::Fold, repository, row::shared_pill::SharedPill};
+use crate::sidebar::{cell::Fold, repository, row::shared_mark::SharedMark};
 use crate::{
     config::status_bar::Detail,
     endpoint::Endpoint,
@@ -39,7 +39,7 @@ struct Place<'a> {
     /// config shows statuses inline, as the window's own row does.
     status: sheprd_client::protocol::AgentStatus,
     /// The main checkout it shares with another workspace, if it does.
-    shared: Option<SharedPill>,
+    shared: Option<SharedMark>,
 }
 
 impl SheprdWindow {
@@ -184,7 +184,7 @@ impl SheprdWindow {
                     focused: front == Some(workspace.id.as_str()),
                     number,
                     status: workspace.status,
-                    shared: SharedPill::of(&sharing, session_no, row),
+                    shared: SharedMark::of(&sharing, session_no, row),
                 };
                 rows.push(self.hosted_row(workspace, child, &place, cx));
             }
@@ -267,7 +267,7 @@ impl SheprdWindow {
                     } else {
                         workspace.status
                     },
-                    shared: SharedPill::of(&sharing, session_no, row),
+                    shared: SharedMark::of(&sharing, session_no, row),
                 };
                 rows.push(self.hosted_row(workspace, child, &place, cx));
             }

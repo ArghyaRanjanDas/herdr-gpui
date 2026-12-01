@@ -116,13 +116,10 @@ sidebar-coordinator-row = Coordinator: { $row }
 sidebar-origin-created-from = Created from { $identifier }: { $title }
 sidebar-origin-created-from-id = Created from { $identifier }
 
-# The pill on a workspace row whose folder is a repository's main checkout
-# that an earlier workspace already works in: not a linked worktree of its
-# own. Keep it one short word.
-sidebar-shared-checkout = checkout
-# The same pill while agents work in this workspace and in another one on the
-# same checkout at once, so their changes can overwrite each other's.
-sidebar-shared-checkout-contended = shared
-# Hovering the pill; $workspace is the other workspace's name.
+# Hovering the link mark on a workspace row whose folder is a repository's
+# main checkout that an earlier workspace already works in: not a linked
+# worktree of its own. $workspace is the other workspace's name.
 sidebar-shared-checkout-hint = Not a linked worktree: this works in the same folder as { $workspace }, so both see the same files and branch. Right-click it for a worktree of its own.
+# The same, while agents work in this workspace and in the other one at once,
+# so their changes can overwrite each other's.
 sidebar-shared-checkout-contended-hint = Agents work here and in { $workspace } at once, in the same folder: their changes can overwrite each other's. Right-click it for a worktree of its own.

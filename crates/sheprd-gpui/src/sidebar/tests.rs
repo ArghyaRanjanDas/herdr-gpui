@@ -36,7 +36,7 @@ mod mark_sizes;
 mod pane_names;
 mod row_text;
 mod shared_checkout;
-mod shared_pill_fit;
+mod shared_mark;
 mod stacked_badge;
 mod statuses;
 mod sticky_hosts;
