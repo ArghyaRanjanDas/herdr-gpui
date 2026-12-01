@@ -162,6 +162,11 @@ fn the_systems_listeners_follow_the_users_and_sorting_reorders(cx: &mut gpui::Te
     let (view, cx, _channels) = fixture(cx, vec![system, listener(3000, 4242, 10), busy]);
     let heading = cx.debug_bounds("local-ports-system").unwrap();
     assert!(cx.debug_bounds("local-port-1").unwrap().bottom() <= heading.top());
+    // System listeners start collapsed by default and expand when clicked.
+    assert!(cx.debug_bounds("local-port-2").is_none());
+    cx.simulate_click(heading.center(), Modifiers::default());
+    redraw(cx);
+    let heading = cx.debug_bounds("local-ports-system").unwrap();
     assert!(heading.bottom() <= cx.debug_bounds("local-port-2").unwrap().top());
     let first = |cx: &mut VisualTestContext| {
         view.read_with(cx, |v, _| {
@@ -175,6 +180,261 @@ fn the_systems_listeners_follow_the_users_and_sorting_reorders(cx: &mut gpui::Te
     assert_eq!(view.read_with(cx, |v, _| v.local_ports.sort), Sort::Cpu);
     assert_eq!(first(cx), 8080);
     assert!(cx.debug_bounds("local-port-0-usage").is_some());
+}
+
+#[gpui::test]
+fn clicking_a_row_opens_and_closes_the_inspector_pane(cx: &mut gpui::TestAppContext) {
+    let (_, cx, _channels) = fixture(cx, vec![listener(3000, 4242, 10)]);
+    assert!(cx.debug_bounds("local-ports-inspector").is_none());
+
+    let row = cx.debug_bounds("local-port-0").unwrap().center();
+    cx.simulate_click(row, Modifiers::default());
+    redraw(cx);
+    for selector in [
+        "local-ports-inspector",
+        "local-ports-inspector-open",
+        "local-ports-inspector-copy",
+        "local-ports-inspector-copy-cmd",
+        "local-ports-inspector-stop",
+        "local-ports-inspector-close",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+
+    let close = cx
+        .debug_bounds("local-ports-inspector-close")
+        .unwrap()
+        .center();
+    cx.simulate_click(close, Modifiers::default());
+    redraw(cx);
+    assert!(cx.debug_bounds("local-ports-inspector").is_none());
+}
+
+#[gpui::test]
+fn inspector_clamps_wide_saved_width_and_goes_solo_at_640px(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _channels) = fixture(cx, vec![listener(3000, 4242, 10)]);
+    let row = cx.debug_bounds("local-port-0").unwrap().center();
+    cx.simulate_click(row, Modifiers::default());
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.local_ports.pane_width = 950.;
+            cx.notify();
+        });
+    });
+    redraw(cx);
+
+    let section = cx.debug_bounds("local-ports-section").unwrap();
+    let pane = cx.debug_bounds("local-ports-inspector-pane").unwrap();
+    let row_bounds = cx.debug_bounds("local-port-0").unwrap();
+    let stop_bounds = cx.debug_bounds("local-port-0-stop").unwrap();
+    assert!(pane.right() <= section.right(), "{pane:?} {section:?}");
+    assert!(
+        row_bounds.right() <= pane.left(),
+        "{row_bounds:?} overlaps {pane:?}"
+    );
+    assert!(
+        stop_bounds.right() <= pane.left(),
+        "{stop_bounds:?} overflows table into {pane:?}"
+    );
+
+    // At 640px (native minimum window width), both panes cannot fit so the
+    // inspector renders alone without crowding out the table.
+    cx.simulate_resize(size(px(640.), px(700.)));
+    redraw(cx);
+    let section = cx.debug_bounds("local-ports-section").unwrap();
+    let inspector = cx.debug_bounds("local-ports-inspector").unwrap();
+    assert!(cx.debug_bounds("local-port-0").is_none());
+    assert!(inspector.left() >= section.left() && inspector.right() <= section.right());
+
+    let close = cx
+        .debug_bounds("local-ports-inspector-close")
+        .unwrap()
+        .center();
+    cx.simulate_click(close, Modifiers::default());
+    redraw(cx);
+    assert!(cx.debug_bounds("local-ports-inspector").is_none());
+    assert!(cx.debug_bounds("local-port-0").is_some());
+}
+
+#[gpui::test]
+fn scope_tabs_and_search_filter_listeners(cx: &mut gpui::TestAppContext) {
+    let discord = Listener {
+        name: "Discord".into(),
+        process: "Discord Helper".into(),
+        command: "/Applications/Discord.app/Contents/MacOS/Discord".into(),
+        directory: Some(PathBuf::from("/")),
+        project: Some("/".into()),
+        desktop_app: true,
+        ..listener(6463, 200, 5)
+    };
+    let exposed = Listener {
+        name: "Sheprd".into(),
+        process: "sheprd-remote-control".into(),
+        command: "/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control serve".into(),
+        bind: Bind::Any,
+        ..listener(7443, 300, 6)
+    };
+    let system = Listener {
+        name: "ControlCenter".into(),
+        process: "ControlCenter".into(),
+        system: true,
+        ..listener(5000, 100, 1)
+    };
+    let (view, cx, _channels) =
+        fixture(cx, vec![listener(3000, 4242, 10), discord, exposed, system]);
+
+    // Smart View shows Dev rows and separates Desktop Apps + collapsed System.
+    assert!(cx.debug_bounds("local-ports-apps").is_some());
+    assert!(cx.debug_bounds("local-ports-system").is_some());
+    assert!(cx.debug_bounds("local-port-2").is_some());
+    assert!(cx.debug_bounds("local-port-3").is_none());
+
+    // Switching to Exposed shows only the *:7443 listener.
+    let exposed_tab = cx
+        .debug_bounds("local-ports-scope-exposed")
+        .unwrap()
+        .center();
+    cx.simulate_click(exposed_tab, Modifiers::default());
+    redraw(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.local_ports.scope),
+        Scope::Exposed
+    );
+    assert!(cx.debug_bounds("local-port-0").is_some());
+    assert!(cx.debug_bounds("local-port-1").is_none());
+
+    // Switching to Desktop Apps shows only Discord.
+    let apps_tab = cx.debug_bounds("local-ports-scope-apps").unwrap().center();
+    cx.simulate_click(apps_tab, Modifiers::default());
+    redraw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.local_ports.scope), Scope::Apps);
+    assert!(cx.debug_bounds("local-port-0").is_some());
+    assert!(cx.debug_bounds("local-port-1").is_none());
+
+    // Search narrows across fields and shows a no-match note when empty.
+    // On Windows the search input is hidden because local port scanning is
+    // unsupported, so update the SearchInput entity directly there.
+    if SUPPORTED {
+        cx.update(|window, cx| {
+            let focus = view
+                .read(cx)
+                .local_ports_search
+                .input
+                .read(cx)
+                .focus
+                .clone();
+            window.focus(&focus, cx);
+        });
+        cx.simulate_input("no-such-port");
+    } else {
+        assert!(cx.debug_bounds("local-ports-search").is_none());
+        let input = view.read_with(cx, |v, _| v.local_ports_search.input.clone());
+        cx.update(|_, cx| {
+            input.update(cx, |input, cx| {
+                input.set_text_at("no-such-port", "no-such-port".len(), cx);
+            });
+        });
+    }
+    redraw(cx);
+    assert!(cx.debug_bounds("local-ports-no-match").is_some());
+    assert!(cx.debug_bounds("local-port-0").is_none());
+    assert_eq!(
+        cx.debug_bounds("local-ports-search-clear").is_some(),
+        SUPPORTED
+    );
+}
+
+#[test]
+fn desktop_app_classification_and_clean_directory_filter_noise() {
+    use crate::local_ports::filter::is_desktop_app_executable;
+
+    let args = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+
+    // Desktop & background .app/.appex executables classify as Desktop Apps.
+    assert!(is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper"
+        )),
+        "Discord Helper",
+        "Discord",
+        &args(
+            "/Applications/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper"
+        ),
+    ));
+    assert!(is_desktop_app_executable(
+        Some(Path::new("/Applications/Ollama.app/Contents/MacOS/Ollama")),
+        "Ollama",
+        "Ollama",
+        &args("/Applications/Ollama.app/Contents/MacOS/Ollama"),
+    ));
+    assert!(is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension"
+        )),
+        "IPNExtension",
+        "Tailscale",
+        &args(
+            "/Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension"
+        ),
+    ));
+
+    // Bundled CLI servers and dev infrastructure stay in Dev & Services.
+    assert!(!is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Ollama.app/Contents/Resources/ollama"
+        )),
+        "ollama",
+        "Ollama",
+        &args("/Applications/Ollama.app/Contents/Resources/ollama serve"),
+    ));
+    assert!(!is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper"
+        )),
+        "OrbStack Helper",
+        "OrbStack",
+        &args(
+            "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr"
+        ),
+    ));
+    assert!(!is_desktop_app_executable(
+        Some(Path::new(
+            "/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control"
+        )),
+        "sheprd-remote-control",
+        "Sheprd",
+        &args("/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control serve"),
+    ));
+
+    // Arguments referencing an .app path must never reclassify a CLI server.
+    let python_args = args(
+        "python3 -m http.server 8000 --directory /Applications/Foo.app/Contents/Resources/site",
+    );
+    assert!(!is_desktop_app_executable(
+        Some(Path::new("/usr/bin/python3")),
+        "python3",
+        "http.server 8000",
+        &python_args,
+    ));
+    assert!(!is_desktop_app_executable(
+        None,
+        "python3",
+        "http.server 8000",
+        &python_args,
+    ));
+
+    let discord = Listener {
+        name: "Discord".into(),
+        desktop_app: true,
+        ..listener(6463, 10, 1)
+    };
+    assert_eq!(discord.category(false), Category::App);
+    assert_eq!(discord.category(true), Category::Dev);
+    assert_eq!(clean_directory(Path::new("/"), None), None);
+    assert_eq!(
+        clean_directory(Path::new("/Users/dev/app"), Some(Path::new("/Users/dev"))).as_deref(),
+        Some("~/app")
+    );
 }
 
 #[gpui::test]

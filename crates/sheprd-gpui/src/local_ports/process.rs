@@ -7,7 +7,7 @@
 //! that process alone, never to a group or a name, and through [`Pinned`]
 //! where the OS can hold it.
 
-use super::{Listener, Outcome, naming, pinned::Pinned, scan::Socket};
+use super::{Listener, Outcome, filter, naming, pinned::Pinned, scan::Socket};
 use crate::processes::Identity;
 use sheprd_control_protocol::protocol::hosts::PortAction;
 use std::{
@@ -186,13 +186,21 @@ pub(super) fn describe(
                     .clone()
             });
             let (cpu, memory) = usage.get(&identity).copied().unwrap_or_default();
+            let display_name = naming::name(&process_name, process.exe(), &arguments);
+            let desktop_app = filter::is_desktop_app_executable(
+                process.exe(),
+                &process_name,
+                &display_name,
+                &arguments,
+            );
             Some(Listener {
                 identity,
                 number: socket.number,
                 bind: socket.bind,
-                name: naming::name(&process_name, process.exe(), &arguments),
+                name: display_name,
                 command: display(&arguments.join(" "), COMMAND_LIMIT),
                 system: naming::system(&process_name),
+                desktop_app,
                 process: process_name,
                 directory,
                 project,

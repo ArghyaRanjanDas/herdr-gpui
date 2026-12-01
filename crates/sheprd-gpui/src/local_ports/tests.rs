@@ -36,6 +36,7 @@ pub(super) fn listener(number: u16, pid: u32, started: u64) -> Listener {
         cpu: None,
         memory: 0,
         system: false,
+        desktop_app: false,
         paused: false,
     }
 }

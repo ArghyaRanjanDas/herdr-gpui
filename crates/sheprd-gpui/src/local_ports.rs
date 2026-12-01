@@ -10,6 +10,8 @@
 // i18n: migrated
 
 mod error;
+mod filter;
+mod inspector;
 #[cfg(unix)]
 mod naming;
 #[cfg(unix)]
@@ -27,6 +29,13 @@ mod worker;
 mod tests;
 
 pub(crate) use error::Error;
+pub(crate) use filter::{Category, LocalPortsSearch, PortKey, Scope, clean_directory};
+
+/// Terminal ANSI palette slots used for status dots, badges, and resource bars.
+pub(super) const RED: usize = 1;
+pub(super) const GREEN: usize = 2;
+pub(super) const YELLOW: usize = 3;
+pub(super) const MAGENTA: usize = 5;
 
 use crate::{
     Result,
@@ -79,6 +88,9 @@ pub(crate) struct Listener {
     pub memory: u64,
     /// One of the listeners every computer of its kind runs.
     pub system: bool,
+    /// A desktop or background macOS app bundle (`.app`/`.appex`), separated
+    /// from developer servers unless started inside a Herdr workspace.
+    pub desktop_app: bool,
     /// Stopped by SIGSTOP or a debugger.
     pub paused: bool,
 }
@@ -95,29 +107,51 @@ pub(crate) enum Sort {
     Memory,
 }
 
-impl Sort {
-    pub(crate) const ALL: [Self; 3] = [Self::Port, Self::Cpu, Self::Memory];
+/// Compares two listeners by category, active sort key, port, and pid.
+pub(super) fn compare(
+    a: &Listener,
+    a_category: Category,
+    b: &Listener,
+    b_category: Category,
+    sort: Sort,
+) -> std::cmp::Ordering {
+    let by = match sort {
+        Sort::Port => std::cmp::Ordering::Equal,
+        Sort::Cpu => b.cpu.unwrap_or(-1.).total_cmp(&a.cpu.unwrap_or(-1.)),
+        Sort::Memory => b.memory.cmp(&a.memory),
+    };
+    a_category
+        .cmp(&b_category)
+        .then(by)
+        .then((a.number, a.identity.pid).cmp(&(b.number, b.identity.pid)))
 }
 
-/// `listeners` in the order `sort` shows them: the user's servers, then
-/// the system's, each by `sort`, ties by port and pid.
+/// `listeners` in the order `sort` shows them: developer servers, then
+/// desktop apps, then system listeners, each by `sort`, ties by port and pid.
+#[cfg(test)]
 pub(crate) fn order(listeners: &[Listener], sort: Sort) -> Vec<&Listener> {
     let mut ordered: Vec<&Listener> = listeners.iter().collect();
-    ordered.sort_by(|a, b| {
-        let by = match sort {
-            Sort::Port => std::cmp::Ordering::Equal,
-            Sort::Cpu => b.cpu.unwrap_or(-1.).total_cmp(&a.cpu.unwrap_or(-1.)),
-            Sort::Memory => b.memory.cmp(&a.memory),
-        };
-        a.system
-            .cmp(&b.system)
-            .then(by)
-            .then((a.number, a.identity.pid).cmp(&(b.number, b.identity.pid)))
-    });
+    ordered.sort_by(|a, b| compare(a, a.category(false), b, b.category(false), sort));
     ordered
 }
 
 impl Listener {
+    pub(crate) fn key(&self) -> PortKey {
+        PortKey {
+            number: self.number,
+            identity: self.identity,
+        }
+    }
+
+    pub(crate) fn category(&self, owned: bool) -> Category {
+        filter::classify(self, owned)
+    }
+
+    /// Whether this socket listens beyond loopback (`*:port` or a LAN IP).
+    pub(crate) fn exposed(&self) -> bool {
+        filter::is_exposed(self)
+    }
+
     fn port(&self) -> Port {
         Port {
             number: self.number,
@@ -264,8 +298,10 @@ fn start() -> Result<Worker> {
     Err(Error::Unsupported.into())
 }
 
+/// Default width of the right-hand port inspector pane.
+const INSPECTOR_WIDTH: f32 = 360.;
+
 /// The window's view of this computer's ports.
-#[derive(Default)]
 pub(crate) struct LocalPorts {
     /// None while nothing asks for ports, or when it could not start.
     worker: Option<Worker>,
@@ -289,9 +325,46 @@ pub(crate) struct LocalPorts {
     demand: Option<Instant>,
     /// How the section orders its rows.
     pub(crate) sort: Sort,
+    /// Which subset of listeners the table shows.
+    pub(crate) scope: Scope,
+    /// Whether the Desktop Apps group is folded in Smart View.
+    pub(crate) apps_collapsed: bool,
+    /// Whether the System Listeners group is folded in Smart View.
+    pub(crate) system_collapsed: bool,
+    /// The row currently shown in the right-hand inspector pane, if open.
+    pub(crate) selected: Option<PortKey>,
+    /// Resizable width of the inspector pane.
+    pub(crate) pane_width: f32,
+    pub(crate) scroll: gpui::ScrollHandle,
+    pub(crate) inspector_scroll: gpui::ScrollHandle,
     /// Whether the bar counts the user's servers, which keeps a slower
     /// scan running while the section is closed.
     pub(crate) counted: bool,
+}
+
+impl Default for LocalPorts {
+    fn default() -> Self {
+        Self {
+            worker: None,
+            start_failed: false,
+            shown: false,
+            listing: None,
+            error: None,
+            scanned: None,
+            acting: false,
+            report: None,
+            demand: None,
+            sort: Sort::default(),
+            scope: Scope::default(),
+            apps_collapsed: false,
+            system_collapsed: true,
+            selected: None,
+            pane_width: INSPECTOR_WIDTH,
+            scroll: gpui::ScrollHandle::new(),
+            inspector_scroll: gpui::ScrollHandle::new(),
+            counted: false,
+        }
+    }
 }
 
 /// Why the port list failed: in the app's language for the section, and in
@@ -411,18 +484,26 @@ impl LocalPorts {
         self.listing.as_deref()
     }
 
-    /// How many of the user's own servers listen, leaving out the system's,
-    /// each process once; `None` before the first scan.
-    pub(crate) fn serving(&self) -> Option<usize> {
+    /// How many of the user's developer servers and local services listen,
+    /// leaving out desktop apps and the system's, each process once; `None`
+    /// before the first scan. `owned` reports whether a pid belongs to a Herdr
+    /// workspace so bundled workspace servers match the Ports table.
+    pub(crate) fn serving_with(&self, mut owned: impl FnMut(u32) -> bool) -> Option<usize> {
         let mut processes: Vec<Identity> = self
             .listing()?
             .iter()
-            .filter(|listener| !listener.system)
+            .filter(|listener| listener.category(owned(listener.identity.pid)) == Category::Dev)
             .map(|listener| listener.identity)
             .collect();
         processes.sort_unstable();
         processes.dedup();
         Some(processes.len())
+    }
+
+    /// Like [`Self::serving_with`] without workspace ownership information.
+    #[cfg(test)]
+    pub(crate) fn serving(&self) -> Option<usize> {
+        self.serving_with(|_| false)
     }
 
     /// Why the latest scan failed, in the app's language.
