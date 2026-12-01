@@ -117,6 +117,11 @@ pub enum Error {
         model: Option<String>,
         detail: String,
     },
+    /// A dispatched agent did not take its prompt, even sent again.
+    #[error(
+        "{agent} started but has not taken its prompt, even sent again; it is waiting in its pane. Open it and send the task there."
+    )]
+    PromptNotTaken { agent: String },
     /// A worktree or agent of a Herdr 2 dispatch; a cancel is [`Self::Cancelled`].
     #[error(transparent)]
     Work(sheprd_remote::work::Error),

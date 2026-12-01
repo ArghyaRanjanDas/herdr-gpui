@@ -547,7 +547,7 @@ impl Worker {
             let _ = commands.try_send(Command::Acted { resync });
             if let (Some(run), Action::Dispatch(request)) = (started, &action)
                 && let Some(error) =
-                    super::actions::refusal::watch(&site, &run, &request.prompt, cancelled)
+                    super::actions::first_answer::watch(&site, &run, &request.prompt, cancelled)
             {
                 push(
                     &notices,

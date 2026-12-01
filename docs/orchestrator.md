@@ -77,14 +77,21 @@ keeps beside its restore records, read through `sheprd_chat_protocol::picks`),
 and the dialog says which. With no pick, or on another host, the agent uses its
 own default.
 
-An agent can start and then refuse its model at its first answer, as Copilot
-refuses a model it does not offer the agent, leaving it waiting at its prompt.
-After a Herdr 1 launch, and with the actions' lease let go, the action thread
-reads the pane's recent output every two seconds for up to twenty
-(`actions/refusal.rs`). A line that names the model and says a provider refused
-it, and that the prompt itself does not hold, is told as a failure banner
-naming the model and kept, cleaned and cut short, as the run's message. The run
-stays running, so the person can switch models in its pane.
+After a dispatch, with the actions' lease let go, the action thread watches
+what the agent does with its prompt (`actions/first_answer.rs`), reading its
+Herdr 1 pane or herdr-core terminal every two seconds for twenty:
+
+- An agent can start and then refuse its model at its first answer, as Copilot
+  refuses a model it does not offer the agent. A line that names the model and
+  says a provider refused it, and that the prompt itself does not hold, is told
+  as a failure banner naming the model and kept, cleaned and cut short, as the
+  run's message. The run stays running, so the model can be switched in its
+  pane.
+- A new pane can report the agent ready while the agent still drops what is
+  typed. When the agent never said it was working and never showed the
+  prompt's opening, the prompt is sent once more and watched again; if it is
+  still not taken, a banner says so. A prompt the agent showed or worked on is
+  never sent again.
 
 ## Branches name their item
 

@@ -8,6 +8,7 @@ pub enum Step {
     List,
     Prompt,
     Pull,
+    Read,
     Remove,
     StartAgent,
     // keep-sorted end
@@ -20,6 +21,7 @@ impl fmt::Display for Step {
             Self::List => "listing the repository's worktrees",
             Self::Prompt => "sending the agent its prompt",
             Self::Pull => "pulling the existing worktree",
+            Self::Read => "reading the agent's output",
             Self::Remove => "removing the worktree",
             Self::StartAgent => "starting the agent",
         })

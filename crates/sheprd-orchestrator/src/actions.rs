@@ -21,11 +21,11 @@ use sheprd_remote::{
 };
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
+pub(crate) mod first_answer;
 mod herdr2;
 pub mod legacy;
 pub(crate) mod lock;
 mod parent;
-pub(crate) mod refusal;
 mod restart;
 mod start;
 
@@ -164,7 +164,7 @@ pub enum Done {
 }
 
 /// Starts the agent `request` asks for, as [`perform`] does; the id of the
-/// run it started, for [`refusal::watch`] once the lease is let go.
+/// run it started, for [`first_answer::watch`] once the lease is let go.
 pub fn perform_dispatch(
     site: &Site,
     request: &DispatchRequest,

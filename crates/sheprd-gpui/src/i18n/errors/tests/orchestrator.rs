@@ -94,6 +94,7 @@ fn every_variant_has_a_message() {
         Error::HostCannotTake,
         Error::Teleport(sheprd_remote::teleport::Error::UnsupportedHost),
         Error::PullRequestChanged,
+        Error::PromptNotTaken { agent: "pi".into() },
         Error::ModelRefused {
             agent: "pi".into(),
             model: None,

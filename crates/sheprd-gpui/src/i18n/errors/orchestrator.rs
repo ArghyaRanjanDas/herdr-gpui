@@ -98,6 +98,12 @@ impl Localize for Error {
                 model = model.as_str(),
                 detail = detail.as_str()
             ),
+            Self::PromptNotTaken { agent } => {
+                fl!(
+                    "error-orchestrator-prompt-not-taken",
+                    agent = agent.as_str()
+                )
+            }
             Self::ModelRefused { agent, detail, .. } => fl!(
                 "error-orchestrator-model-refused",
                 agent = agent.as_str(),

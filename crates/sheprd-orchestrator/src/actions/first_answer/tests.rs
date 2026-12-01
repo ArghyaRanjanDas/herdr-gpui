@@ -44,3 +44,14 @@ fn control_characters_in_the_refusal_are_not_shown() {
     let found = refusal("Error: model_not_found \u{1b}[31mx\u{7}", "").unwrap();
     assert!(!found.chars().any(char::is_control), "{found:?}");
 }
+
+#[test]
+fn a_prompt_is_shown_by_its_opening_under_whatever_the_agent_draws_before_it() {
+    use super::shows;
+    let prompt = "Implement this issue.\n\nProvider: github";
+    assert!(shows(" │ › Implement this issue.\n", prompt));
+    assert!(shows("Implement this issue.", prompt));
+    assert!(!shows("Pi can explain its own features\n", prompt));
+    // An empty prompt has nothing to show.
+    assert!(shows("", " \n"));
+}
