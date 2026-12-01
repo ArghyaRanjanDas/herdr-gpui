@@ -17,7 +17,7 @@
 //! never parsed, and a refusal is shown cleaned and cut short. Lines the
 //! prompt itself holds, as an agent echoes it, are not the agent's answer.
 
-use super::{Error, Host, Pane, Site, host_of, lock, owned};
+use super::{Error, Host, Pane, RunState, Site, host_of, lock, owned};
 use chrono::Utc;
 use sheprd_remote::work::{self, Started};
 use std::{
@@ -54,24 +54,34 @@ enum Seen {
 pub(crate) fn watch(site: &Site, id: &str, prompt: &str, cancelled: &AtomicBool) -> Option<Error> {
     let (_, run, session) = owned(site, id).ok()?;
     let session = session?;
-    let started = match &session.pane {
-        Pane::Herdr1 { pane_id, .. } => Started::Herdr1 {
-            pane_id: pane_id.clone(),
-        },
-        Pane::Herdr2 { terminal } => Started::Herdr2 {
-            terminal: terminal.clone(),
-        },
-        Pane::Pending => return None,
-    };
+    let started = started_of(&session.pane)?;
     let host = host_of(site, &session).ok()?;
     let mut seen = first_answer(&host, &started, prompt, cancelled);
     if seen == Seen::Nothing && !cancelled.load(Ordering::Relaxed) {
-        // Typed into an agent that was not listening yet: send it once more.
-        if let Err(error) = work::prompt(&host, &started, prompt, cancelled) {
-            tracing::warn!(category = "orchestrator", %error, "Could not send an untaken prompt again");
-            return None;
+        // Typed into an agent that was not listening yet: send it once
+        // more, under the lease, and only to the run's own agent while it
+        // runs, so a run stopped or moved meanwhile gets nothing.
+        let resent = lock::take(site).map(|_lease| {
+            still_running(site, id, &started)
+                .then(|| work::prompt(&host, &started, prompt, cancelled))
+        });
+        match resent {
+            Ok(Some(Ok(()))) => {}
+            Ok(None) => return None,
+            Ok(Some(Err(error))) => {
+                tracing::warn!(category = "orchestrator", %error, "Could not send an untaken prompt again");
+                return None;
+            }
+            Err(error) => {
+                tracing::warn!(category = "orchestrator", %error, "Could not send an untaken prompt again");
+                return None;
+            }
         }
         seen = first_answer(&host, &started, prompt, cancelled);
+    }
+    // A run stopped meanwhile is the person's to tell about.
+    if seen != Seen::Took && !still_running(site, id, &started) {
+        return None;
     }
     match seen {
         Seen::Refused(detail) => {
@@ -87,6 +97,31 @@ pub(crate) fn watch(site: &Site, id: &str, prompt: &str, cancelled: &AtomicBool)
         }
         Seen::Took | Seen::Nothing => None,
     }
+}
+
+/// Where a session's agent runs, once its launch recorded it.
+fn started_of(pane: &Pane) -> Option<Started> {
+    match pane {
+        Pane::Herdr1 { pane_id, .. } => Some(Started::Herdr1 {
+            pane_id: pane_id.clone(),
+        }),
+        Pane::Herdr2 { terminal } => Some(Started::Herdr2 {
+            terminal: terminal.clone(),
+        }),
+        Pane::Pending => None,
+    }
+}
+
+/// Whether run `id` still runs, with its agent where it was started.
+fn still_running(site: &Site, id: &str, started: &Started) -> bool {
+    owned(site, id).is_ok_and(|(_, run, session)| {
+        run.state == RunState::Running
+            && session
+                .as_ref()
+                .and_then(|session| started_of(&session.pane))
+                .as_ref()
+                == Some(started)
+    })
 }
 
 /// Reads the agent's output until a refusal or the deadline. A read that

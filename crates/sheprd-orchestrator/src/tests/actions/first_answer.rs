@@ -107,3 +107,14 @@ fn a_pane_that_cannot_be_read_ends_the_watch_at_once() {
     // Nothing is known, so nothing is sent again.
     assert_eq!(prompts(dir.path()), 1);
 }
+
+#[test]
+fn a_run_stopped_during_the_watch_is_not_sent_its_prompt_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(dir.path(), "");
+    let run = perform_dispatch(&site, &request(), &AtomicBool::new(false)).unwrap();
+    let cancelled = AtomicBool::new(false);
+    perform(&site, &Action::Stop { run: run.clone() }, &cancelled).unwrap();
+    assert!(first_answer::watch(&site, &run, &request().prompt, &cancelled).is_none());
+    assert_eq!(prompts(dir.path()), 1);
+}

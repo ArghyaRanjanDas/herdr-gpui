@@ -89,9 +89,10 @@ Herdr 1 pane or herdr-core terminal every two seconds for twenty:
   pane.
 - A new pane can report the agent ready while the agent still drops what is
   typed. When the agent never said it was working and never showed the
-  prompt's opening, the prompt is sent once more and watched again; if it is
-  still not taken, a banner says so. A prompt the agent showed or worked on is
-  never sent again.
+  prompt's opening, the prompt is sent once more, under the actions' lease and
+  only while the run is still running with the same agent, and watched again;
+  if it is still not taken, a banner says so. A prompt the agent showed or
+  worked on, or a run stopped meanwhile, is never sent it again.
 
 ## Branches name their item
 
