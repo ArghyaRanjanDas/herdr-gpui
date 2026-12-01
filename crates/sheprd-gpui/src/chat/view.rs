@@ -92,17 +92,24 @@ fn text_ink(color: u32, background: u32) -> u32 {
 }
 
 impl SheprdWindow {
-    /// The configured reading width, or the entire available conversation area.
+    /// The configured reading width, or the entire available conversation
+    /// area, less a host's ruler on either side.
     pub(super) fn chat_column(&self, content: impl IntoElement) -> Div {
         let width = self.config.chat.max_width;
-        div().w_full().flex().justify_center().child(
-            div()
-                .debug_selector(|| "chat-reading-column".into())
-                .w_full()
-                .min_w_0()
-                .when(width != 0, |column| column.max_w(px(f32::from(width))))
-                .child(content),
-        )
+        let ruler = self.chat_ruler().then_some(px(super::turns::MIN_GUTTER));
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .when_some(ruler, Styled::px)
+            .child(
+                div()
+                    .debug_selector(|| "chat-reading-column".into())
+                    .w_full()
+                    .min_w_0()
+                    .when(width != 0, |column| column.max_w(px(f32::from(width))))
+                    .child(content),
+            )
     }
 
     /// Messages use the terminal's configured size and follow its zoom controls.

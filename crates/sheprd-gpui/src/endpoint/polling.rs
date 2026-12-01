@@ -286,6 +286,7 @@ impl SheprdWindow {
                     state.dirty = true;
                     endpoint.initial_surface = true;
                     self.live = state.clone();
+                    self.live.folder_checkouts = endpoint.live.folder_checkouts.clone();
                     // take_update already moved this response out of the inbox.
                     // Installing an activation fence must not discard that delivery.
                     self.live.dialog_response = endpoint.live.dialog_response.clone();

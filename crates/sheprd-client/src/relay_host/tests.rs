@@ -71,6 +71,9 @@ fn a_relay_machine_gets_the_proxy_identity_and_its_own_known_hosts() {
     assert!(values.contains(&"AddKeysToAgent=no"));
     assert!(values.contains(&"StrictHostKeyChecking=yes"));
     assert!(values.contains(&"ControlPersist=no"));
+    // Placed before the bridge's own `ConnectTimeout=10`, so it wins: the
+    // proxy may try several relays before the banner can arrive.
+    assert!(values.contains(&"ConnectTimeout=15"));
     assert!(values.contains(
         // OpenSSH expands `%h` to the machine's host name: a file each.
         &"UserKnownHostsFile=\"/Users/me/Library/Application Support/100%%h/remote/desktop/known_hosts.d/%h\""
@@ -136,7 +139,7 @@ fn a_ban_line_survives_a_persistent_control_path_in_the_user_config() {
         SshFailure::classify(output.status.code(), &output.stderr),
         SshFailure::RelayBanned(sheprd_relay::ban::Ban {
             reason: Some(sheprd_relay::ban::BanReason::Probe),
-            remaining: Some(std::time::Duration::from_secs(540)),
+            remaining: Some(Duration::from_secs(540)),
         }),
         "{}",
         String::from_utf8_lossy(&output.stderr)

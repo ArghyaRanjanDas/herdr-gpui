@@ -308,6 +308,7 @@ impl SheprdWindow {
                     .row()
                     .items_center()
                     .gap(px(columns.gap))
+                    .when(closed_project, |marks| marks.opacity(0.55))
                     .child(repository_marks::workspace_mark(
                         &key,
                         &number,

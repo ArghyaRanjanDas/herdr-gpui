@@ -5,14 +5,15 @@
 //! them: Herdr 1's workspaces, then those the app keeps for herdr-core.
 
 use super::{hex, status_name};
-use crate::sidebar::{cell::Fold, repository};
+use crate::sidebar::{cell::Fold, repository, row::shared_mark::SharedMark};
 use crate::{
     config::status_bar::Detail,
     endpoint::Endpoint,
     session_model::Sessions,
+    shared_checkout::HostSharing,
     sidebar::workspaces::{
-        displayed_workspace_status, visible_workspace_entries, workspace_badge, workspace_entries,
-        workspace_label, workspace_note,
+        displayed_workspace_status, visible_workspace_entries, workspace_badge_with_saved_pr,
+        workspace_entries, workspace_label, workspace_note,
     },
     window::SheprdWindow,
 };
@@ -37,6 +38,8 @@ struct Place<'a> {
     /// The status its dot shows: a folded group's most urgent, when the
     /// config shows statuses inline, as the window's own row does.
     status: sheprd_client::protocol::AgentStatus,
+    /// The main checkout it shares with another workspace, if it does.
+    shared: Option<SharedMark>,
 }
 
 impl SheprdWindow {
@@ -166,7 +169,8 @@ impl SheprdWindow {
         let kept_front = self.kept_in_front();
         let mut number = 0;
         let mut rows = Vec::new();
-        for (keeper, session) in sessions.keyed() {
+        let sharing = HostSharing::of(&sessions);
+        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
             let front = Sessions::front_of(keeper, session, kept_front);
             for (row, child) in workspace_entries(&session.workspaces) {
                 let workspace = &session.workspaces[row];
@@ -180,6 +184,7 @@ impl SheprdWindow {
                     focused: front == Some(workspace.id.as_str()),
                     number,
                     status: workspace.status,
+                    shared: SharedMark::of(&sharing, session_no, row),
                 };
                 rows.push(self.hosted_row(workspace, child, &place, cx));
             }
@@ -227,7 +232,8 @@ impl SheprdWindow {
         let kept_front = self.kept_in_front();
         let mut number = 0;
         let mut rows = Vec::new();
-        for (keeper, session) in sessions.keyed() {
+        let sharing = HostSharing::of(sessions);
+        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
             let front = selected
                 .then(|| Sessions::front_of(keeper, session, kept_front))
                 .flatten();
@@ -261,6 +267,7 @@ impl SheprdWindow {
                     } else {
                         workspace.status
                     },
+                    shared: SharedMark::of(&sharing, session_no, row),
                 };
                 rows.push(self.hosted_row(workspace, child, &place, cx));
             }
@@ -279,16 +286,19 @@ impl SheprdWindow {
                     "title": origin.title,
                 })
             });
-        let retained = self.is_closed_project_row(&place.endpoint.id, &workspace.id, cx);
+        let closed = self.closed_project(&place.endpoint.id, &workspace.id, cx);
+        let retained = closed.is_some();
+        let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,
             crate::worktree_notes::Notes::of(cx),
             &place.endpoint.id,
         );
         let pr_view = self.endpoint_pr_view(place.index);
-        let badge = workspace_badge(
+        let badge = workspace_badge_with_saved_pr(
             workspace,
             pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+            saved_pr,
             // Only this computer's checkouts are probed; a remote one with
             // the same repository and branch is another checkout.
             (
@@ -365,6 +375,10 @@ impl SheprdWindow {
             "repo_tile": tile,
             "repo_key": tree.map(|tree| tree.key.clone()),
             "teleported": badge.as_ref().is_some_and(|badge| badge.teleported),
+            // On a main checkout another workspace shares: `checkout`, or
+            // `contended` while agents work in both, with the other's name.
+            "shared_checkout": place.shared.as_ref().map(|shared| shared.sharing.name()),
+            "shared_with": place.shared.as_ref().map(|shared| shared.partner.as_str()),
         })
     }
 }

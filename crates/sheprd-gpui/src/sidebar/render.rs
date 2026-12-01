@@ -11,12 +11,12 @@ use super::{
     label_text, layout, line_height,
     reorder::{self, Plan},
     repository,
-    row::{RowIcon, RowLift, RowTree},
+    row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
     workspaces::{
-        displayed_workspace_status, visible_workspace_rows, workspace_badge, workspace_label,
-        workspace_note,
+        displayed_workspace_status, visible_workspace_rows, workspace_badge_with_saved_pr,
+        workspace_label, workspace_note,
     },
 };
 use crate::direction::Logical;
@@ -274,7 +274,8 @@ impl SheprdWindow {
                 &endpoint.collapsed_repos
             };
             let kept_front = self.kept_in_front();
-            for (keeper, session) in sessions.keyed() {
+            let sharing = crate::shared_checkout::HostSharing::of(&sessions);
+            for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
                 let front = selected
                     .then(|| crate::session_model::Sessions::front_of(keeper, session, kept_front))
                     .flatten();
@@ -388,7 +389,11 @@ impl SheprdWindow {
                     }
                     space_rows += 1;
                     let id = workspace.id.clone();
-                    let closed_project = self.is_closed_project_row(&endpoint_id, &id, cx);
+                    let closed_record = self.closed_project(&endpoint_id, &id, cx);
+                    let closed_project = closed_record.is_some();
+                    let saved_pr = closed_record
+                        .as_ref()
+                        .and_then(|project| project.pr.as_ref());
                     let press_id = id.clone();
                     let context_id = id.clone();
                     let hover_id = id.clone();
@@ -425,6 +430,7 @@ impl SheprdWindow {
                                 label,
                                 branch: workspace.branch.as_deref(),
                                 status: shown_status,
+                                closed: closed_project,
                                 ahead_behind: workspace.ahead_behind,
                                 tokens: &workspace.tokens,
                                 indented,
@@ -536,7 +542,7 @@ impl SheprdWindow {
                         });
                     let element = Cell::new(
                         rows,
-                        RowData::Workspace(WorkspaceRow {
+                        RowData::Workspace(Box::new(WorkspaceRow {
                             workspace,
                             label,
                             tree,
@@ -570,21 +576,26 @@ impl SheprdWindow {
                             },
                             fold,
                             grouped,
-                            badge: workspace_badge(
-                                workspace,
-                                pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
-                                (
-                                    (endpoint_index == 0).then_some(&self.git),
-                                    self.config.sidebar_style.change_counts,
+                            badge: RowBadge::with_shared(
+                                workspace_badge_with_saved_pr(
+                                    workspace,
+                                    pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+                                    saved_pr,
+                                    (
+                                        (endpoint_index == 0).then_some(&self.git),
+                                        self.config.sidebar_style.change_counts,
+                                    ),
+                                    (&self.teleport_marks, &endpoint.id),
+                                    (note.as_deref(), muted),
+                                    theme,
                                 ),
-                                (&self.teleport_marks, &endpoint.id),
-                                (note.as_deref(), muted),
-                                theme,
+                                SharedMark::of(&sharing, session_no, index),
                             ),
                             removing: removing_row,
+                            closed: closed_project,
                             status: shown_status,
                             lines,
-                        }),
+                        })),
                         &row_cx,
                     )
                     .selected(focused)
@@ -641,6 +652,8 @@ impl SheprdWindow {
                         let name = super::accessibility::workspace_name(
                             label,
                             linked,
+                            closed_project,
+                            sharing.mark(session_no, index).map(|mark| mark.sharing),
                             shown_status,
                             muted,
                             row_cx.host,

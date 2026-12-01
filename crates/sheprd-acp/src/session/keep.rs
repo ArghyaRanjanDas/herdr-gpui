@@ -14,7 +14,7 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    Change, Entry, EntryId, EntryKind, OptionCategory, OptionKind, Transcript,
+    Change, Entry, EntryId, EntryKind, OptionCategory, OptionKind, ToolContent, Transcript,
     thread::{self, Record, Thread, ThreadId, file},
 };
 
@@ -66,6 +66,9 @@ impl Start {
 /// What the session keeps of its thread on disk.
 #[derive(Debug)]
 pub(super) struct Keep {
+    /// Entries the transcript holds with their output clipped, written
+    /// whole before they were: each is written with the saved output.
+    clipped: BTreeSet<EntryId>,
     /// When the conversation started, once it has: only then is the thread
     /// kept.
     created_ms: Option<u64>,
@@ -142,6 +145,7 @@ impl Keep {
             }
         }
         let mut keep = Self {
+            clipped: BTreeSet::new(),
             created_ms: None,
             cwd,
             dir,
@@ -213,10 +217,19 @@ impl Keep {
         {
             self.write_record(thread)?;
         }
-        let entries: Vec<_> = std::mem::take(&mut self.marked)
-            .into_iter()
-            .filter_map(|id| transcript.entry(id))
+        let marked = std::mem::take(&mut self.marked);
+        let entries: Vec<_> = marked
+            .iter()
+            .filter_map(|id| transcript.entry(*id))
             .collect();
+        let whole = match self.whole_outputs(&entries) {
+            Ok(whole) => whole,
+            Err(error) => {
+                // Written clipped, they would lose what the file holds.
+                self.marked = marked;
+                return Err(error);
+            }
+        };
         let entries: Vec<_> = entries
             .into_iter()
             .map(|entry| {
@@ -229,14 +242,45 @@ impl Keep {
                     let saved = self.recovery.remove(at);
                     self.recovered.insert(entry.id, saved);
                 }
+                let output = whole.get(&entry.id);
                 let mut entry = entry.clone();
                 if let Some(saved) = self.recovered.get(&entry.id) {
                     merge_recovered(saved, &mut entry);
+                }
+                if let (Some(content), EntryKind::Tool(tool)) = (output, &mut entry.kind) {
+                    tool.content.clone_from(content);
                 }
                 entry
             })
             .collect();
         self.writer.append(&entries.iter().collect::<Vec<_>>())
+    }
+
+    /// The saved output of the clipped calls among `entries`, by their id
+    /// in the transcript, read from the file only when there are some. A
+    /// call matched in recovery is saved under the id it had there.
+    fn whole_outputs(
+        &self,
+        entries: &[&Entry],
+    ) -> Result<BTreeMap<EntryId, Vec<ToolContent>>, thread::Error> {
+        let clipped: BTreeMap<EntryId, EntryId> = entries
+            .iter()
+            .map(|entry| entry.id)
+            .filter(|id| self.clipped.contains(id))
+            .map(|id| (self.recovered.get(&id).map_or(id, |saved| saved.id), id))
+            .collect();
+        if clipped.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let saved = file::Contents::read(self.writer.path())?;
+        Ok(saved
+            .entries
+            .into_iter()
+            .filter_map(|entry| match entry.kind {
+                EntryKind::Tool(tool) => Some((*clipped.get(&entry.id)?, tool.content)),
+                _ => None,
+            })
+            .collect())
     }
 }
 
@@ -345,6 +389,41 @@ impl<R: FnMut(Update)> Session<R> {
             && let Err(error) = keep.flush(&self.transcript)
         {
             self.keep_failed(&error);
+        }
+    }
+
+    /// `change`, about to apply, clips an old call's output (`clipping`),
+    /// which the kept thread already holds whole, or updates one clipped
+    /// before: new output makes it whole again, and anything else is
+    /// written with the saved output. Dropped entries are forgotten.
+    pub(super) fn keep_clipping(&mut self, change: &Change, clipping: bool) {
+        let Some(keep) = &mut self.keep else {
+            return;
+        };
+        let entry = match change {
+            Change::Replace { entry } => entry,
+            Change::Truncate { before } => {
+                keep.clipped = keep.clipped.split_off(before);
+                return;
+            }
+            _ => return,
+        };
+        if clipping {
+            keep.clipped.insert(entry.id);
+            return;
+        }
+        fn content(entry: &Entry) -> Option<&Vec<ToolContent>> {
+            match &entry.kind {
+                EntryKind::Tool(tool) => Some(&tool.content),
+                _ => None,
+            }
+        }
+        let same = self
+            .transcript
+            .entry(entry.id)
+            .is_some_and(|old| content(old) == content(entry));
+        if !same {
+            keep.clipped.remove(&entry.id);
         }
     }
 

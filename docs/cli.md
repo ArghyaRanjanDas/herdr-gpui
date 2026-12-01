@@ -211,7 +211,7 @@ share at least two of its keywords and were not shown yet in that chat.
 | `memory add [--branch] [--kind KIND] [--name NAME] [--pin] [--details TEXT] TEXT` | Keep TEXT (at most 500 bytes; details up to 16 KiB) for the next agent in any worktree, tab, or chat of the repository, or with `--branch` for the current branch only. KIND is `fact` (default), `gotcha`, `command`, `decision`, `preference`, or `handoff`. With `--name`, a later add of that name updates the entry; the same text again only marks it used. Secrets, tokens, invisible characters, and prompt markup are refused (no app needed) |
 | `memory pin\|unpin ID`, `memory forget ID` | Pin an entry (first in every listing, never dropped; at most 50), unpin it, or remove it; exits 5 when there is none (no app needed) |
 | `worktree [status]`, `worktree mute\|unmute` | JSON includes the worktree backend when known (`herdr`, `herdr-core`, `tmux`, or `mixed`). Reports whether your worktree's notifications are muted; silence them or let them through again |
-| `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker |
+| `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker. A workspace on a main checkout another one already uses gets a fifth column, `shared:checkout`, or `shared:contended` while agents work in both; JSON has it as `shared_checkout` |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
 | `worktree create [BRANCH] [--backend BACKEND]`, `worktree open`, `worktree delete` | Open the caller's Herdr 2 new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend. Host identity follows the caller, including SSH, cloud and WSL devices |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
@@ -741,19 +741,25 @@ sheprd wait window            # also waits for the app to start
 
 ```sh
 sheprd modal [list]
-sheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [BODY...]
-sheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [BODY...]
-sheprd modal otp [--title TITLE] [BODY...]
-sheprd modal oauth --url URL [--code CODE] [--title TITLE] [BODY...]
+sheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [--spaces current|all] [BODY...]
+sheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [--spaces current|all] [BODY...]
+sheprd modal otp [--title TITLE] [--spaces current|all] [BODY...]
+sheprd modal oauth --url URL [--code CODE] [--title TITLE] [--spaces current|all] [BODY...]
 sheprd modal secret --key NAME --dest env-file:PATH|keychain:NAME [--title TITLE] [--reason TEXT] [--save-keychain]
-sheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done]
+sheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done] [--spaces current|all]
 sheprd modal runbook --title TITLE 'agent: Step 1 | you: Tap YubiKey'
-sheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window]
+sheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window] [--spaces current|all]
 sheprd modal diff [--title TITLE] [--file PATH] DIFF...
 sheprd modal spotlight --title TITLE --target TARGET [--step '1/2'] [BODY...]
 sheprd modal cue yubikey|decision|secret|countdown|done
 sheprd modal clear [--id ID | --all]
 ```
+
+The floating HUD and progress pill stay on the macOS Space they opened on.
+`urgent`, `otp`, and `oauth` follow the person to every Space so a blocker
+such as a YubiKey touch is never missed. Pass `--spaces all` (or the
+`spaces: all` header in a chat directive) to show anything on every Space,
+or `--spaces current` to keep a blocker on its Space.
 
 ## Updating Sheprd on other machines
 

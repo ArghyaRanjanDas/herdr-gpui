@@ -7,6 +7,8 @@ pub(crate) enum Preference {
     AgentsPlacement(AgentsPlacement),
     /// `[chat] agent_modals`: whether agents can trigger persistent window modals.
     ChatAgentModals(bool),
+    /// `[chat] agents`: the installed agents chats are offered with.
+    ChatAgents(ChatAgents),
     /// `[chat] auto_convert`: whether new terminal agents move into chats.
     ChatAutoConvert(bool),
     /// `[chat] code_line_numbers`: whether code blocks number their lines.
@@ -174,6 +176,7 @@ impl Config {
                 Preference::ChatAgentModals(value) => {
                     (Some("chat"), "agent_modals", Some(value.into()))
                 }
+                Preference::ChatAgents(agents) => (Some("chat"), "agents", agents.value()),
                 Preference::ChatAutoConvert(value) => {
                     (Some("chat"), "auto_convert", Some(value.into()))
                 }

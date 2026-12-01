@@ -171,6 +171,7 @@ fn option_at_launch_opens_the_other_window() {
     assert!(super::choose(false, true));
 }
 
+mod details;
 mod devices;
 mod keys;
 mod pages;

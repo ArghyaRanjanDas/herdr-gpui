@@ -48,7 +48,7 @@ fn line(frame: &FrameData, rect: SurfaceRect, y: u16) -> Option<String> {
 
 /// The last lines of `pane` in `surface` that say something, oldest first:
 /// a rule or box edge drawn around a prompt says nothing.
-fn lines(surface: &PaneSurfaceFrame, pane: &str) -> Option<Vec<String>> {
+fn lines(surface: &PaneSurfaceFrame, pane: &str, count: usize) -> Option<Vec<String>> {
     let rect = surface
         .panes
         .iter()
@@ -59,7 +59,7 @@ fn lines(surface: &PaneSurfaceFrame, pane: &str) -> Option<Vec<String>> {
         .rev()
         .filter_map(|y| line(&surface.frame, rect, y))
         .filter(|text| text.chars().any(char::is_alphanumeric))
-        .take(LINES)
+        .take(count)
         .collect();
     found.reverse();
     (!found.is_empty()).then_some(found)
@@ -76,14 +76,28 @@ pub(super) fn of_pane(
     pane: &str,
     since: Option<SystemTime>,
 ) -> Option<Vec<String>> {
+    of_pane_lines(live, last_seen, boot, pane, since, LINES)
+}
+
+/// [`of_pane`] with up to `count` lines, as the inspector shows any agent's
+/// pane: a frame remembered from before the agent entered its state at
+/// `since` is not shown, as it would tell of what it did before.
+pub(super) fn of_pane_lines(
+    live: Option<&Arc<PaneSurfaceFrame>>,
+    last_seen: &LastSeen,
+    boot: &str,
+    pane: &str,
+    since: Option<SystemTime>,
+    count: usize,
+) -> Option<Vec<String>> {
     let current = live
         .filter(|surface| surface.boot_id == boot)
-        .and_then(|surface| lines(surface, pane));
+        .and_then(|surface| lines(surface, pane, count));
     current.or_else(|| {
         let since = since?.duration_since(UNIX_EPOCH).ok()?.as_secs();
         last_seen
             .frames(boot)
             .filter(|(_, at)| *at > since)
-            .find_map(|(surface, _)| lines(surface, pane))
+            .find_map(|(surface, _)| lines(surface, pane, count))
     })
 }

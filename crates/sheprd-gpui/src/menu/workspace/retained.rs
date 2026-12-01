@@ -38,13 +38,28 @@ impl SheprdWindow {
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
         );
+        let worktree = project
+            .worktree
+            .map(|tree| sheprd_client::protocol::ClientShellWorktree {
+                key: tree.key,
+                label: tree.label,
+                is_linked_worktree: tree.linked,
+            });
         self.menu.target = Some(WorkspaceTarget {
             fold_key: self.sidebar_fold_key(id, cx),
-            ..WorkspaceTarget::retained(project.id, project.label, project.cwd, project.branch)
+            ..WorkspaceTarget::retained(
+                project.id,
+                project.label,
+                project.cwd,
+                project.branch,
+                worktree,
+                project.pr,
+            )
         });
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Workspace);
         self.menu.opening_right_click = true;
+        self.refresh_workspace_pr();
         self.discard_composition(cx);
         window.focus(&self.menu.focus, cx);
         cx.notify();

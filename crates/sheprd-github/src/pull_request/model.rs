@@ -121,8 +121,8 @@ impl MergeMethod {
 /// GitHub's `PullRequestState`. A value this client does not know is not a
 /// lifecycle it can present, so `parse` rejects it as an identity failure
 /// rather than showing the PR as open.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(from = "String")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(from = "String", into = "String")]
 pub enum State {
     Open,
     Closed,
@@ -138,6 +138,107 @@ impl From<String> for State {
             "CLOSED" => Self::Closed,
             "MERGED" => Self::Merged,
             _ => Self::Unknown,
+        }
+    }
+}
+
+impl From<State> for String {
+    fn from(state: State) -> Self {
+        match state {
+            State::Open => "OPEN",
+            State::Closed => "CLOSED",
+            State::Merged => "MERGED",
+            State::Unknown => "UNKNOWN",
+        }
+        .to_owned()
+    }
+}
+
+/// Compact persisted pull request summary, kept with a retained closed folder
+/// so its badge and GitHub link survive tab closure, branch deletion, and
+/// restart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPullRequest {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub state: State,
+    #[serde(default)]
+    pub is_draft: bool,
+    #[serde(default)]
+    pub head_ref_name: String,
+    #[serde(default)]
+    pub base_ref_name: String,
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+    #[serde(default)]
+    pub changed_files: u64,
+}
+
+impl SavedPullRequest {
+    pub fn from_pr(pr: &PullRequest) -> Self {
+        Self {
+            number: pr.number,
+            url: pr.url.clone(),
+            title: pr.title.clone(),
+            state: pr.state,
+            is_draft: pr.is_draft,
+            head_ref_name: pr.head_ref_name.clone(),
+            base_ref_name: pr.base_ref_name.clone(),
+            additions: pr.additions,
+            deletions: pr.deletions,
+            changed_files: pr.changed_files,
+        }
+    }
+
+    /// Rejects malformed or oversized persisted entries read from disk.
+    pub fn valid(&self) -> bool {
+        self.number > 0
+            && self.state != State::Unknown
+            && self.url.starts_with("https://")
+            && self.url.len() <= 2048
+            && !self
+                .url
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace())
+            && self.title.chars().count() <= 512
+            && !self.title.chars().any(char::is_control)
+            && self.head_ref_name.len() <= 1024
+            && !self.head_ref_name.chars().any(char::is_control)
+            && self.base_ref_name.len() <= 1024
+            && !self.base_ref_name.chars().any(char::is_control)
+    }
+
+    pub fn to_pull_request(&self) -> PullRequest {
+        PullRequest {
+            number: self.number,
+            url: self.url.clone(),
+            title: self.title.clone(),
+            state: self.state,
+            is_draft: self.is_draft,
+            head_ref_name: self.head_ref_name.clone(),
+            base_ref_name: self.base_ref_name.clone(),
+            additions: self.additions,
+            deletions: self.deletions,
+            changed_files: self.changed_files,
+            updated_at: String::new(),
+            merge_state_status: MergeState::Unknown,
+            review_decision: ReviewDecision::None,
+            is_in_merge_queue: false,
+            checks_summary: "No checks reported".into(),
+            status_check_rollup: None,
+            head_repository_owner: Owner {
+                login: String::new(),
+            },
+            id: String::new(),
+            head_ref_oid: String::new(),
+            merge_methods: Vec::new(),
+            stack: None,
+            stack_entry: None,
+            queue: None,
+            merge_queue: false,
         }
     }
 }

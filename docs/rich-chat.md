@@ -102,6 +102,15 @@ found on this machine's `PATH`: Sheprd asks for the choice only when the
 program's `--help` offers `--choose`. The other launcher placements put a
 button per agent in the strip instead, and those chats can switch too.
 
+To see only the agents you use, turn the others off in **Settings > Chat >
+Agents**, or name them in `[chat] agents` (`sheprd config set chat.agents
+'["pi"]'`). Left out, every installed agent is offered. The list narrows the
+tab strip's launcher, the group menu, the composer's agent menu (the running
+agent still shows there), and the new worktree dialog's chat row; at least
+one agent stays on. A chat started by name, as `sheprd chat new codex` does,
+still starts. The phone's agent menu comes from the chat's own program and
+is not narrowed.
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher
@@ -444,9 +453,14 @@ composer shows that meter in its header, when the pane is wide enough.
 ## Tool calls
 
 During a turn, the tool activity pane above the composer shows up to five rows.
-**By tool** groups calls by kind and shows the count and latest call in each
-group. A group keeps pending, running, failed and stopped states visible even
+Its header counts the turn's calls and how many are running, waiting, failed,
+and done. **By tool** groups calls by kind, and commands by the program they
+run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
+tool still shows what it did. Each group shows its count and latest call, and
+a command that starts with `cd DIR &&` shows the folder as a tag before what
+ran there. A group keeps pending, running, failed and stopped states visible even
 when a newer call succeeds. Expand the group to inspect individual calls.
+A running call shows how long it has run.
 Screen readers can expand and collapse both groups and completed-turn summaries.
 **Timeline** shows calls in the order
 they started. Scroll up to read earlier calls and click **Latest** to follow

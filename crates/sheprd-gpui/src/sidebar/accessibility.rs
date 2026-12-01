@@ -47,22 +47,36 @@ impl SheprdWindow {
     }
 }
 
-/// A workspace row: its label, whether it is a linked worktree, then its
-/// status and whether its notifications are muted. A row on another device
-/// names that device too, since the list is flat. The worktree is named
-/// whatever the sidebar draws, since its hue and glyph reach no screen reader.
+/// A workspace row: its label, whether it is a linked worktree or shares a
+/// main checkout, then its status and whether its notifications are muted.
+/// A row on another device names that device too, since the list is flat.
+/// The worktree is named whatever the sidebar draws, since its hue, glyph,
+/// and pill reach no screen reader.
 pub(super) fn workspace_name(
     label: &str,
     linked: bool,
+    closed: bool,
+    shared: Option<crate::shared_checkout::Sharing>,
     status: AgentStatus,
     muted: bool,
     host: Option<&str>,
 ) -> String {
     let linked = linked.then(|| fl!("sidebar-spoken-linked-worktree"));
-    let status = status_word(status);
+    let shared = shared.map(|sharing| match sharing {
+        crate::shared_checkout::Sharing::Quiet => fl!("sidebar-spoken-shared-checkout"),
+        crate::shared_checkout::Sharing::Contended => {
+            fl!("sidebar-spoken-shared-checkout-contended")
+        }
+    });
+    let status = if closed {
+        Some(fl!("sidebar-spoken-closed-folder"))
+    } else {
+        status_word(status)
+    };
     join([
         Some(label),
         linked.as_deref(),
+        shared.as_deref(),
         status.as_deref(),
         muted.then(|| fl!("sidebar-spoken-muted")).as_deref(),
         host,

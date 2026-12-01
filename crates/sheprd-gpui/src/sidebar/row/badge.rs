@@ -1,6 +1,6 @@
 //! The trailing badges a row reserves room for: its pull request, change
-//! counts, dirty, note, teleported, and muted marks, and the upstream drift
-//! counts.
+//! counts, dirty, note, teleported, muted, and shared checkout marks, and the
+//! upstream drift counts.
 
 use super::label_text;
 use crate::{
@@ -25,13 +25,42 @@ pub(in crate::sidebar) struct RowBadge {
     pub(in crate::sidebar) noted: bool,
     /// The user muted the workspace's notifications.
     pub(in crate::sidebar) muted: bool,
+    /// The workspace shares its main checkout with another one.
+    pub(in crate::sidebar) shared: Option<super::shared_mark::SharedMark>,
 }
 
 impl RowBadge {
     /// Whether it says anything about the checkout, beyond the workspace's
     /// mute, which card layouts put on the name's line instead.
     pub(in crate::sidebar) fn checkout_marks(&self) -> bool {
-        self.pr.is_some() || self.counts.is_some() || self.dirty || self.teleported || self.noted
+        self.pr.is_some()
+            || self.counts.is_some()
+            || self.dirty
+            || self.teleported
+            || self.noted
+            || self.shared.is_some()
+    }
+
+    /// `badge` with the shared checkout mark, made for it when the row had
+    /// nothing else to show.
+    pub(in crate::sidebar) fn with_shared(
+        badge: Option<Self>,
+        shared: Option<super::shared_mark::SharedMark>,
+    ) -> Option<Self> {
+        let Some(shared) = shared else {
+            return badge;
+        };
+        let mut badge = badge.unwrap_or(Self {
+            pr: None,
+            counts: None,
+            dirty: false,
+            teleported: false,
+            noted: false,
+            muted: false,
+            shared: None,
+        });
+        badge.shared = Some(shared);
+        Some(badge)
     }
 
     /// How many lines the badge needs in a row that draws `details`, its
@@ -58,6 +87,7 @@ impl RowBadge {
                 teleported,
                 noted,
                 muted,
+                shared: None,
             },
         )
     }
@@ -87,11 +117,11 @@ impl RowBadge {
         layout: &SidebarMetrics,
     ) -> f32 {
         let glyph = glyph_width(font);
-        let counts = self.shown_counts(layout);
-        counts.map_or(0., |counts| match counts.local {
-            true => counts.chip_width(glyph, chip_icon(font)),
-            false => (glyph * counts.glyphs() as f32).ceil(),
-        })
+        self.shown_counts(layout)
+            .map_or(0., |counts| match counts.local {
+                true => counts.chip_width(glyph, chip_icon(font)),
+                false => (glyph * counts.glyphs() as f32).ceil(),
+            })
     }
 
     /// The first line's width: the marks and the pull request number. The
@@ -111,6 +141,7 @@ impl RowBadge {
             self.teleported,
             self.noted,
             self.muted,
+            self.shared.is_some(),
         ]
         .into_iter()
         .filter(|mark| *mark)
@@ -145,11 +176,12 @@ impl RowBadge {
         font: &FontConfig,
         theme: &Theme,
         layout: &SidebarMetrics,
-        details: bool,
+        (details, closed): (bool, bool),
     ) -> Div {
         let chipped = self.chipped(layout);
         let shown_counts = self.shown_counts(layout).is_some();
         let inline_counts = !details && shown_counts;
+        let mark = (line_height(font) * 0.75).round();
         let Self {
             pr,
             counts,
@@ -157,6 +189,7 @@ impl RowBadge {
             teleported,
             noted,
             muted,
+            shared,
         } = self;
         div()
             .debug_selector(|| format!("pr-{key}"))
@@ -175,6 +208,9 @@ impl RowBadge {
                     .items_center()
                     .gap(px(glyph_width(font)))
                     .overflow_hidden()
+                    .when_some(shared.as_ref(), |line, shared| {
+                        line.child(shared.element(key, mark, theme))
+                    })
                     .when(muted, |line| {
                         line.child(
                             crate::icons::muted(theme, (line_height(font) * 0.75).round())
@@ -204,13 +240,27 @@ impl RowBadge {
                         )
                     })
                     .when_some(pr.as_ref(), |line, badge| {
-                        line.child(
-                            div()
-                                .flex_none()
-                                .truncate()
-                                .text_color(rgb(badge.color))
-                                .child(label_text(&badge.label)),
-                        )
+                        let label = div()
+                            .flex_none()
+                            .truncate()
+                            .text_color(rgb(badge.color))
+                            .child(label_text(&badge.label));
+                        if closed && let Some(url) = badge.url.clone() {
+                            let id = format!("pr-link-{key}-{url}");
+                            line.child(
+                                label
+                                    .id(SharedString::from(id))
+                                    .debug_selector(|| format!("pr-link-{key}"))
+                                    .cursor_pointer()
+                                    .hover(|style| style.underline())
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.open_url(&url);
+                                    }),
+                            )
+                        } else {
+                            line.child(label)
+                        }
                     })
                     .when_some(counts.as_ref().filter(|_| inline_counts), |line, badge| {
                         line.child(counts_element(
@@ -222,15 +272,29 @@ impl RowBadge {
                         ))
                     }),
             )
-            .when_some(
-                counts.filter(|_| shown_counts && !inline_counts),
-                |column, badge| {
-                    column.child(
-                        counts_element(key, &badge, glyph_width(font), chip_icon(font), theme)
-                            .h(px(line_height(font))),
-                    )
-                },
-            )
+            .when(shown_counts && !inline_counts, |column| {
+                column.child(
+                    div()
+                        .h(px(line_height(font)))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(glyph_width(font)))
+                        .overflow_hidden()
+                        .when_some(
+                            counts.filter(|_| shown_counts && !inline_counts),
+                            |line, badge| {
+                                line.child(counts_element(
+                                    key,
+                                    &badge,
+                                    glyph_width(font),
+                                    chip_icon(font),
+                                    theme,
+                                ))
+                            },
+                        ),
+                )
+            })
     }
 }
 
@@ -279,6 +343,9 @@ pub(in crate::sidebar) struct PrBadge {
     /// What the row shows: the number, and its layer of a GitHub stack.
     pub(in crate::sidebar) label: String,
     pub(in crate::sidebar) color: u32,
+    /// Verified pull request URL, used by closed-folder rows so clicking the
+    /// badge opens the merged PR directly without reopening the folder.
+    pub(in crate::sidebar) url: Option<String>,
 }
 
 impl PrBadge {
@@ -297,6 +364,7 @@ impl PrBadge {
             number,
             label,
             color: crate::pull_request::color(pr, theme),
+            url: (!pr.url.is_empty()).then(|| pr.url.clone()),
         }
     }
 
@@ -308,6 +376,7 @@ impl PrBadge {
             label: number.clone(),
             number,
             color: crate::pull_request::unopened_color(theme),
+            url: None,
         }
     }
 }

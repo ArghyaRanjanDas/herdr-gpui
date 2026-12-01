@@ -411,6 +411,9 @@ impl Endpoint {
                 // address a check named has done its work.
                 self.tailscale.clear();
             }
+            // What Git found for its folders is the window's, not the
+            // connection's, and lasts until the window asks again.
+            state.folder_checkouts = std::mem::take(&mut self.live.folder_checkouts);
             self.live = state;
             self.sync_live();
             if !self.live.status.is_connected() {

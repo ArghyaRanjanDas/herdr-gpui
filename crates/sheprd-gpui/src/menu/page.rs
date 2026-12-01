@@ -316,7 +316,7 @@ impl WorkspaceMenuAction {
             Self::Teleport | Self::GoToTeleported => "icons/teleport.svg",
             Self::TeleportBack => "icons/teleport-back.svg",
             Self::ClearTeleported => "icons/close.svg",
-            Self::RemoveProject => "icons/x.svg",
+            Self::RemoveProject => "icons/close.svg",
             Self::Checkpoints => "icons/refresh.svg",
             Self::FanOut => "icons/fan-out.svg",
             Self::Orchestrator => "icons/github.svg",
@@ -328,5 +328,18 @@ impl WorkspaceMenuAction {
             Self::Unmute => "icons/bell.svg",
             Self::PullRequest => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkspaceMenuAction;
+
+    #[test]
+    fn remove_project_uses_close_icon() {
+        assert_eq!(
+            WorkspaceMenuAction::RemoveProject.icon(),
+            Some("icons/close.svg")
+        );
     }
 }

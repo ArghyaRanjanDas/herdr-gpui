@@ -33,6 +33,35 @@ fn the_count_is_each_users_server_once_without_the_systems() {
     assert_eq!(ports.serving(), Some(0));
 }
 
+#[test]
+fn workspace_owned_bundled_apps_count_while_unowned_desktop_apps_do_not() {
+    let mut ports = LocalPorts::default();
+    let bundled_ws = Listener {
+        name: "MyApp".into(),
+        desktop_app: true,
+        ..listener(4000, 500, 10)
+    };
+    let bundled_ws_second_port = Listener {
+        name: "MyApp".into(),
+        desktop_app: true,
+        ..listener(4001, 500, 10)
+    };
+    let unowned_app = Listener {
+        name: "Discord".into(),
+        desktop_app: true,
+        ..listener(6463, 600, 10)
+    };
+    ports.seed(vec![
+        listener(3000, 4242, 10),
+        bundled_ws,
+        bundled_ws_second_port,
+        unowned_app,
+        system_listener(5000, 100),
+    ]);
+    assert_eq!(ports.serving_with(|_| false), Some(1));
+    assert_eq!(ports.serving_with(|pid| pid == 500), Some(2));
+}
+
 /// The count keeps a slower scan alive while the section is closed, and
 /// opening the section asks for a listing at once.
 #[cfg(unix)]

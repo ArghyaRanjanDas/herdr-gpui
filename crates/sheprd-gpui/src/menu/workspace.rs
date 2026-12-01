@@ -15,6 +15,7 @@ mod reuse;
 #[cfg(feature = "cloud")]
 mod sandbox_images;
 mod scripts;
+mod shared_notice;
 mod source;
 mod target;
 
@@ -50,6 +51,7 @@ impl WorkspaceTarget {
             keeper: sheprd_session::Keeper::Herdr1,
             muted: false,
             retained: false,
+            retained_pr: None,
         }
     }
 
@@ -851,7 +853,12 @@ impl SheprdWindow {
             .into_iter()
             .map(|(action, _)| action)
             .collect();
-        if self.pr_signed_in() && self.menu.pr.value.is_some() {
+        let retained_pr = self
+            .menu
+            .target
+            .as_ref()
+            .is_some_and(|target| target.retained && target.retained_pr.is_some());
+        if (self.pr_signed_in() || retained_pr) && self.menu.pr.value.is_some() {
             actions.push(WorkspaceMenuAction::PullRequest);
         }
         actions

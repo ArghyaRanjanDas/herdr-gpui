@@ -208,3 +208,42 @@ fn a_later_push_in_the_turn_lists_its_pull_request_last() {
         .collect();
     assert_eq!(numbers, [7, 8, 7], "the last one touched comes last");
 }
+
+#[test]
+fn clipping_an_old_push_lists_no_pull_request_again() {
+    let mut harness = ready();
+    let receiver = harness.subscribe(1, false, None);
+    drain(&receiver);
+    let turn = prompt(&mut harness, 1, "push it");
+    harness.update(json!({
+        "sessionUpdate": "tool_call", "toolCallId": "push",
+        "title": "`git push origin feat`", "kind": "execute",
+        "rawInput": {"command": "git push origin feat"},
+        "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text",
+            "text": format!("remote: View pull request for 'feat':\nremote:   https://github.com/o/r/pull/7\n{}", "x".repeat(64 * 1024))}}],
+    }));
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    assert_eq!(pull_request_changes(&receiver).len(), 1);
+    // A later turn's bulky output clips the push's, which still names the
+    // pull request: that is no work of this turn.
+    prompt(&mut harness, 1, "build");
+    // Read as it goes, so the connection keeps up and is not dropped.
+    let mut listed = Vec::new();
+    for index in 0..80 {
+        harness.update(json!({"sessionUpdate": "tool_call", "toolCallId": format!("b{index}"),
+            "title": "cargo build", "kind": "execute", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "y".repeat(32 * 1024)}}]}));
+        listed.extend(pull_request_changes(&receiver));
+    }
+    let clipped = harness.transcript().entries.iter().any(|entry| {
+        matches!(
+            &entry.kind,
+            EntryKind::Tool(tool) if tool.call_id == "push"
+                && entry_size(entry) < 8 * 1024
+        )
+    });
+    assert!(clipped, "the push's output was clipped");
+    listed.extend(pull_request_changes(&receiver));
+    assert!(listed.is_empty(), "{listed:?}");
+}

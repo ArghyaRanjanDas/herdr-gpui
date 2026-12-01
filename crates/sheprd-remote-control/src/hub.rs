@@ -824,6 +824,19 @@ pub(crate) fn in_wsl(id: &str) -> bool {
     sessions::in_wsl(id)
 }
 
+/// The terminal backend that runs `pane`, from the namespace its id is in:
+/// tmux's and Herdr 2's panes are prefixed, Herdr 1's are not.
+pub(crate) fn pane_backend(pane: &str) -> sheprd_backend::TerminalBackend {
+    use sheprd_backend::TerminalBackend;
+    if pane.starts_with("tmux:") {
+        TerminalBackend::Tmux
+    } else if Hub::is_core_pane(pane) {
+        TerminalBackend::Core
+    } else {
+        TerminalBackend::Herdr
+    }
+}
+
 /// A terminal row, for other modules' tests.
 #[cfg(test)]
 pub(crate) fn layout_terminal(tab: &str, label: &str) -> Terminal {

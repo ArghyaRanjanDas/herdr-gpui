@@ -201,7 +201,13 @@ fn the_host_column_and_each_host_fold(cx: &mut gpui::TestAppContext) {
 fn opening_a_row_shows_its_agent_among_the_terminals(cx: &mut gpui::TestAppContext) {
     let (view, cx) = fixture(cx);
     let blocked = row(&view, cx, State::Blocked);
+    // A click shows the row in the inspector; its Open shows the agent.
     click(cx, format!("overview-row-{blocked}"));
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).activity.panel),
+        ActivityPanel::Overview
+    );
+    click(cx, "overview-inspector-open");
     assert_eq!(
         cx.update(|_, cx| view.read(cx).activity.panel),
         ActivityPanel::Workspaces

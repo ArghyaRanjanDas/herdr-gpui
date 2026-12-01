@@ -20,6 +20,7 @@ struct PullRequestDetailMappingTests {
         #expect(detail.reviewDecision == .changesRequested)
         #expect(detail.author == "ana")
         #expect((detail.baseRef, detail.headRef) == ("main", "feature"))
+        #expect(detail.headOwner == "ana-fork")
         #expect((detail.additions, detail.deletions, detail.changedFiles) == (619, 50, 5))
         #expect(detail.createdAt == (try? Date("2026-11-14T09:00:00Z", strategy: .iso8601)))
     }

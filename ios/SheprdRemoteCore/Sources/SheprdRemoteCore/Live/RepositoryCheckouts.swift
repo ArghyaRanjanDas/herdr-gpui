@@ -8,6 +8,11 @@ public struct ComputerCheckouts: Hashable, Sendable, Identifiable {
     public var workspaces: [Home.Workspace]
 
     public var id: String { device }
+
+    public init(device: String, workspaces: [Home.Workspace]) {
+        self.device = device
+        self.workspaces = workspaces
+    }
 }
 
 extension Home.Workspace {

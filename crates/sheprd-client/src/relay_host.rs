@@ -14,6 +14,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{PoisonError, RwLock},
+    time::Duration,
 };
 
 /// The reserved domain relay machines are named under.
@@ -29,6 +30,12 @@ pub const IDENTITY: &str = "id_ed25519";
 /// for its host name, so two pairings finishing at once never write the
 /// same file.
 pub const KNOWN_HOSTS: &str = "known_hosts.d";
+/// How long `ssh` waits for a relay machine's SSH banner. Through a
+/// `ProxyCommand`, OpenSSH's `ConnectTimeout` bounds that wait, which
+/// starts as the proxy does: `relay-connect` must open the tunnel, through
+/// whichever relay answers, early enough for the banner to cross it. It
+/// replaces the 10 seconds a direct connection gets.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The program and state directory `relay-connect` runs with.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -134,6 +141,7 @@ fn proxy_options(proxy: &RelayProxy) -> Option<Vec<String>> {
             "StrictHostKeyChecking=yes".to_owned(),
             "CheckHostIP=no".to_owned(),
             "ProxyJump=none".to_owned(),
+            format!("ConnectTimeout={}", CONNECT_TIMEOUT.as_secs()),
             // With a `ControlPath` and `ControlPersist` from the user's
             // config, OpenSSH sends the proxy's stderr to /dev/null, which
             // loses the relay's ban line (`sheprd_relay::ban::LINE_PREFIX`).

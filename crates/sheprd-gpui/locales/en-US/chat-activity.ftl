@@ -13,3 +13,7 @@ chat-activity-tools-count = { $count ->
 chat-activity-tools-grouped = By tool
 chat-activity-tools-timeline = Timeline
 chat-activity-tools-latest = Latest
+# The tool pane's header: how many of the turn's calls stand in each state.
+chat-activity-tools-running = { $count } running
+chat-activity-tools-pending = { $count } waiting
+chat-activity-tools-failed = { $count } failed

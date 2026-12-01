@@ -3,15 +3,29 @@
 # that process.
 
 local-ports-title = Ports
-local-ports-count = { $count ->
-    [one] One port
-   *[other] { $count } ports
-}
+local-ports-summary = { $dev } dev · { $total } total
+local-ports-search = Filter port, process, workspace…
+local-ports-search-clear = Clear search
+local-ports-no-match = No listening ports match that filter.
 local-ports-refresh = Refresh
-# How the rows are ordered: by port number, busiest first, or largest first.
+# Scope filter tabs over the Ports table.
+local-ports-scope-smart = Smart View
+local-ports-scope-dev = Dev & Services
+local-ports-scope-exposed = Exposed (LAN *)
+local-ports-scope-apps = Desktop Apps
+local-ports-scope-system = System
+# Table column headings and sort orders.
 local-ports-sort-port = Port
 local-ports-sort-cpu = CPU
 local-ports-sort-memory = Memory
+local-ports-column-process = Process
+local-ports-column-context = Workspace / Path
+local-ports-column-uptime = Uptime
+local-ports-column-actions = Actions
+# Collapsible group headings in Smart View.
+local-ports-group-apps = Desktop & Background Apps
+local-ports-group-apps-hint = Hidden from badge count
+local-ports-collapsed-hint = Collapsed by default
 # The heading over listeners the operating system and its services run,
 # set apart from the user's own servers.
 local-ports-system = System
@@ -20,20 +34,35 @@ local-ports-reading = Reading this computer's ports…
 local-ports-empty = Nothing on this computer is listening for connections.
 # $error is why the list could not be read, in English.
 local-ports-failed = Could not read the ports: { $error }
-local-ports-pid = pid { $pid }
 local-ports-paused = Paused
+local-ports-lan = LAN
 # $workspace is the name of the Herdr workspace whose terminal started it.
 local-ports-workspace = Herdr: { $workspace }
-# $project is the last folder of the process's working directory, $path the
-# whole directory from the home folder (~/code/app).
-local-ports-directory = { $project } · { $path }
-local-ports-up-minutes = up { $minutes }m
-local-ports-up-hours = up { $hours }h { $minutes }m
-local-ports-up-days = up { $days }d { $hours }h
+# Fallback category labels when a listener has neither a workspace nor a non-root directory.
+local-ports-kind-dev = Local service
+local-ports-kind-app = Desktop app
+local-ports-kind-system = System daemon
+local-ports-uptime-minutes = { $minutes }m
+local-ports-uptime-hours = { $hours }h { $minutes }m
+local-ports-uptime-days = { $days }d { $hours }h
 local-ports-open = Open
 local-ports-pause = Pause
 local-ports-resume = Resume
 local-ports-stop = Stop
+local-ports-copy = Copy
+local-ports-copy-url = Copy URL
+local-ports-copied = Copied to clipboard
+# Right-hand inspector pane for a selected listener.
+local-ports-inspector-close = Close inspector
+local-ports-exposed-detail = Exposed on LAN ({ $address })
+local-ports-local-only = Local only
+local-ports-details = Process details
+local-ports-field-bind = Bind address
+local-ports-field-pid = PID
+local-ports-field-process = Process
+local-ports-field-category = Category
+local-ports-field-directory = Directory
+local-ports-command = Command line
 local-ports-report-stop = { $count ->
     [one] Stopped one process.
    *[other] Stopped { $count } processes.

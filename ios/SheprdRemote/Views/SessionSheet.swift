@@ -9,6 +9,9 @@ struct SessionSheet: View {
     let store: ChatStore
     /// The chat's name as the lists show it.
     let name: String
+    /// The terminal backend the chat runs on, such as `Herdr 2`; `nil`
+    /// from older computers.
+    let backend: String?
     /// The chat's pane is gone; the chat screen leaves with the sheet.
     let onClosed: () -> Void
     @State private var problem: String?
@@ -106,6 +109,9 @@ struct SessionSheet: View {
                 }
                 if let host = model.shownComputers.displayName(forDevice: key.device) {
                     Label(host, systemImage: "desktopcomputer").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let backend {
+                    Label(backend, systemImage: "terminal").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)

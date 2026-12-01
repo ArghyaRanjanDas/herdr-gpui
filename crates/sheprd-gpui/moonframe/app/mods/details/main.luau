@@ -4,6 +4,22 @@ local function choice(text, message, to)
 	return ui.row { align = "center", msg = message, to = to, padding = "small", ui.text { text, truncate = true } }
 end
 
+-- A workspace on a main checkout another one shares: not a linked worktree,
+-- so both see the same files and branch. The way out is a worktree of its own.
+local function shared_notice(focused)
+	if not focused.shared_checkout then return false end
+	local other = focused.shared_with or "another workspace"
+	local text = if focused.shared_checkout == "contended"
+		then `Agents work here and in {other} at once, in the same folder: their changes and commits can overwrite each other's.`
+		else `This workspace works in the same folder as {other}: both see the same files, index, and branch.`
+	return ui.column {
+		gap = "small",
+		ui.text { "Not a linked worktree", weight = "semibold", tone = if focused.shared_checkout == "contended" then "warning" else nil },
+		ui.text { text, tone = "muted", wrap = true },
+		choice("New worktree…", { command = "new_worktree" }, "provider:sheprd"),
+	}
+end
+
 local function local_pane(tab, focused, data)
 	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
@@ -82,6 +98,7 @@ return mod {
 			style = { background = theme.sidebar },
 			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Agents", { tab = "agents" }) },
 			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
+			shared_notice(focused),
 			if state.tab == "agents"
 				then (if #rows > 0 then ui.column { grow = true, scroll = true, table.unpack(rows) } else ui.text { "No agents here", tone = "muted" })
 				else local_pane(state.tab or "git", focused, app.sheprd_details),

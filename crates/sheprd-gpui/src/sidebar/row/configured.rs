@@ -27,18 +27,24 @@ pub(in crate::sidebar) struct TokenLook {
     pub(in crate::sidebar) focused: bool,
     /// A teleported checkout fades its name, as the native rows do.
     pub(in crate::sidebar) teleported: bool,
+    /// A retained closed folder dims its label, icon, and status text.
+    pub(in crate::sidebar) closed: bool,
 }
 
 fn token_appearance(kind: &TokenKind, look: TokenLook, cx: &RowContext<'_>) -> (u32, FontWeight) {
     let theme = cx.theme;
     let (name, weight, secondary) = row_text(look.kind, look.focused, theme);
     match kind {
+        TokenKind::StateIcon | TokenKind::Text(_, TextRole::Status) if look.closed => {
+            (theme.muted, FontWeight::NORMAL)
+        }
         TokenKind::StateIcon | TokenKind::Text(_, TextRole::Status) => {
             (cx.indicators.color(look.status), FontWeight::NORMAL)
         }
         TokenKind::Text(_, TextRole::Workspace) if look.teleported => {
             (left_behind(name, theme), weight)
         }
+        TokenKind::Text(_, TextRole::Workspace) if look.closed => (theme.muted, weight),
         TokenKind::Text(_, TextRole::Workspace) => (name, weight),
         TokenKind::Text(_, TextRole::Secondary | TextRole::Agent) => {
             (secondary, FontWeight::NORMAL)
@@ -120,7 +126,10 @@ fn token_line(row: &[ResolvedToken], look: TokenLook, width: f32, cx: &RowContex
                 .flex()
                 .justify_center()
                 .debug_selector(|| "inline-status-cell".into())
-                .child(
+                .child(if look.closed {
+                    super::closed_mark(font, cx.status_indicators(), theme)
+                        .debug_selector(|| "inline-status-mark".into())
+                } else {
                     status_mark(
                         status,
                         font,
@@ -128,8 +137,8 @@ fn token_line(row: &[ResolvedToken], look: TokenLook, width: f32, cx: &RowContex
                         color,
                         weight == FontWeight::BOLD,
                     )
-                    .debug_selector(|| "inline-status-mark".into()),
-                ),
+                    .debug_selector(|| "inline-status-mark".into())
+                }),
             TokenKind::GitStatus { ahead, behind } => cell.flex().gap(px(glyph)).children(
                 [("↑", *ahead, 2), ("↓", *behind, 1)]
                     .into_iter()
@@ -282,8 +291,11 @@ pub(super) fn configured_lines(
             text = text.child(agent_mark(key, icon, agent_size, icon_color, font));
         }
         if index == 0 && workspace_icon.draws() {
-            text =
-                text.child(std::mem::replace(&mut workspace_icon, RowIcon::None).slot(key, font));
+            text = text.child(
+                std::mem::replace(&mut workspace_icon, RowIcon::None)
+                    .slot(key, font)
+                    .when(look.closed, |slot| slot.opacity(0.55)),
+            );
         }
         text = text.child(
             token_line(line_tokens(index, line), look, text_width, cx)

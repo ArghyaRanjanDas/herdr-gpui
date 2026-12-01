@@ -68,21 +68,36 @@ pub(super) fn tool_pane() -> Vec<Entry> {
         },
     ];
     let now = super::super::now_ms();
+    // Commands go through one shell tool, as Pi runs them, and group by
+    // program; one failed and the newest still runs.
     let calls = [
-        (ToolKind::Read, "app/main.luau"),
-        (ToolKind::Read, "src/columns.rs"),
-        (ToolKind::Search, "subject_width"),
-        (ToolKind::Read, "app/style.luau"),
-        (ToolKind::Read, "src/date_format.rs"),
-        (ToolKind::Execute, "cargo check"), // i18n: data
-        (ToolKind::Edit, "app/main.luau"),
+        (ToolKind::Read, "app/main.luau", ToolStatus::Completed),
+        (ToolKind::Read, "src/columns.rs", ToolStatus::Completed),
+        (ToolKind::Search, "subject_width", ToolStatus::Completed),
+        (
+            ToolKind::Execute,
+            "git status --short", // i18n: data
+            ToolStatus::Completed,
+        ),
+        (ToolKind::Read, "app/style.luau", ToolStatus::Completed),
+        (ToolKind::Execute, "cargo check", ToolStatus::Failed), // i18n: data
+        (ToolKind::Edit, "app/main.luau", ToolStatus::Completed),
+        (ToolKind::Execute, "git diff --stat", ToolStatus::Completed), // i18n: data
+        (
+            ToolKind::Execute,
+            "cd /Users/me/worktrees/mail-columns && cargo test columns", // i18n: data
+            ToolStatus::InProgress,
+        ),
     ];
-    for (i, (kind, target)) in calls.into_iter().enumerate() {
-        let mut entry = step(i as u64 + 3, kind, target, now, target);
-        if i + 1 < calls.len()
-            && let EntryKind::Tool(tool) = &mut entry.kind
-        {
-            tool.status = ToolStatus::Completed;
+    let last = calls.len() - 1;
+    for (i, (kind, target, status)) in calls.into_iter().enumerate() {
+        let started = now.saturating_sub(if i == last { 14_000 } else { 0 });
+        let mut entry = step(i as u64 + 3, kind, target, started, target);
+        if let EntryKind::Tool(tool) = &mut entry.kind {
+            tool.status = status;
+            if kind == ToolKind::Execute {
+                tool.locations.clear();
+            }
         }
         entries.push(entry);
     }

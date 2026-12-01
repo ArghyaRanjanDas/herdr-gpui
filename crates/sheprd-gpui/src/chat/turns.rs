@@ -21,8 +21,10 @@ use std::{
     rc::Rc,
 };
 
-/// A gutter narrower than this shows no ruler: its card would not fit.
-const MIN_GUTTER: f32 = 120.;
+/// The least gutter a host's ruler gets: the reading column narrows to
+/// leave it, so the ruler always shows, its ticks smaller and without a
+/// card while the gutter is this narrow.
+pub(crate) const MIN_GUTTER: f32 = 32.;
 /// Characters of a prompt on its card.
 const MAX_LABEL: usize = 80;
 /// Characters of the reply on the card: about its three lines.
@@ -151,12 +153,13 @@ pub(crate) fn stack(count: usize, height: f32) -> (f32, f32) {
 }
 
 /// The gutter left of a reading column at most `max_width` wide (0: no
-/// limit), centered in entries `width` wide.
+/// limit), centered in entries `width` wide, which leaves a ruler at least
+/// [`MIN_GUTTER`] on either side.
 pub(crate) fn gutter(width: f32, max_width: u16) -> f32 {
     if max_width == 0 {
-        return 0.;
+        return MIN_GUTTER;
     }
-    ((width - f32::from(max_width)) / 2.).max(0.)
+    ((width - f32::from(max_width)) / 2.).max(MIN_GUTTER)
 }
 
 impl Spots {
@@ -176,6 +179,12 @@ impl Spots {
 }
 
 impl SheprdWindow {
+    /// Whether chats leave a gutter for the ruler: a host's layout draws it
+    /// with Moonframe's tools on.
+    pub(crate) fn chat_ruler(&self) -> bool {
+        self.hosted && self.config.features.moonframe_tools
+    }
+
     /// Records where `chat`'s entries are as they paint, for a host's layout.
     pub(super) fn chat_turns_probe(
         &self,
@@ -265,16 +274,16 @@ impl SheprdWindow {
     }
 
     /// The ruler for a host's layout: where it goes, in the `main` region's
-    /// coordinates, and the turns. Null while no chat shows, its gutter is
-    /// too narrow, or no prompt has been sent yet.
+    /// coordinates, and the turns. Null while chats leave no gutter for it,
+    /// no chat shows, or no prompt has been sent yet.
     pub(crate) fn hosted_chat_turns(&self) -> Value {
+        if !self.chat_ruler() {
+            return Value::Null;
+        }
         let Some((pane, spot, chat)) = self.turns_pane() else {
             return Value::Null;
         };
         let width = gutter(f32::from(spot.area.size.width), self.config.chat.max_width);
-        if width < MIN_GUTTER {
-            return Value::Null;
-        }
         let turns = turns(&chat.session.transcript().entries);
         if turns.is_empty() {
             return Value::Null;

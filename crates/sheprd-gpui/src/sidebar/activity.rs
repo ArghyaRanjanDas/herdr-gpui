@@ -348,10 +348,10 @@ impl SheprdWindow {
         }
         let section = match self.activity_section()? {
             ActivityPanel::Workspaces => return None,
-            ActivityPanel::Overview => self.render_overview(cx),
+            ActivityPanel::Overview => self.render_overview(window, cx),
             ActivityPanel::Security => self.render_security_section(window, cx),
             ActivityPanel::Automations => self.render_automations_section(cx),
-            ActivityPanel::Ports => self.render_local_ports_section(cx),
+            ActivityPanel::Ports => self.render_local_ports_section(window, cx),
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Traces => self.render_traces_section(cx),
             ActivityPanel::Memory => self.render_memory_section(window, cx),
@@ -360,6 +360,7 @@ impl SheprdWindow {
             }
         };
         let focus = self.activity.section_focus.clone();
+        let overview = self.activity_section() == Some(ActivityPanel::Overview);
         Some(
             div()
                 .row()
@@ -368,6 +369,9 @@ impl SheprdWindow {
                 .min_w_0()
                 .min_h_0()
                 .when_some(focus, |section, focus| section.track_focus(&focus))
+                .when(overview, |section| {
+                    section.on_key_down(cx.listener(Self::overview_key_down))
+                })
                 .child(section)
                 .into_any_element(),
         )

@@ -130,10 +130,24 @@ fn space_rows_hide_git_details_under_a_parent_and_take_custom_tokens() {
         label: "fix-sidebar",
         branch: Some("worktree/fix-sidebar"),
         status: AgentStatus::Working,
+        closed: false,
         ahead_behind,
         tokens,
         indented,
     };
+    let closed_layout =
+        space_layout(r#"rows = [[{ token = "state_text" }, { token = "workspace" }]]"#);
+    assert_eq!(
+        texts(&space_rows(
+            &closed_layout,
+            SpaceContext {
+                closed: true,
+                status: AgentStatus::Idle,
+                ..context(false, None, &[])
+            },
+        )),
+        [vec!["closed", "fix-sidebar"]]
+    );
     assert_eq!(
         texts(&space_rows(&layout, context(false, Some((2, 0)), &[]))),
         [

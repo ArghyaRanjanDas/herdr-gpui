@@ -172,3 +172,22 @@ fn a_reply_written_before_its_pane_changed_hands_is_not_queued(cx: &mut gpui::Te
     click(cx, "overview-reply-submit");
     assert!(cx.update(|_, cx| view.read(cx).overview.replies.is_empty()));
 }
+
+#[gpui::test]
+fn a_queued_reply_shows_on_its_card_and_in_the_inspector(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = fixture(cx);
+    let blocked = write_reply(&view, cx, "use the second option");
+    click(cx, "overview-reply-submit");
+    click(cx, "overview-mode-board");
+    let card = bounds(cx, format!("overview-card-{blocked}")).unwrap();
+    let notes = bounds(cx, format!("overview-card-notes-{blocked}")).unwrap();
+    assert!(card.contains(&notes.center()));
+    click(cx, format!("overview-card-{blocked}"));
+    let inspector = cx.debug_bounds("overview-inspector").unwrap();
+    let cancel = bounds(cx, "overview-reply-cancel-0").unwrap();
+    assert!(
+        card.contains(&cancel.center()) || inspector.contains(&cancel.center()),
+        "it can be cancelled where it was queued"
+    );
+    let _ = view;
+}

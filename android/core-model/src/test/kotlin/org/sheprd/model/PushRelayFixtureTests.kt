@@ -140,7 +140,7 @@ class PushRelayFixtureTests {
                 assertEquals(SealedAlert.Kind.QUESTION, alert.parsedKind)
                 assertNotNull(alert.permission)
                 assertEquals(7L, alert.permission!!.id)
-                assertEquals(4, alert.permission!!.options.size)
+                assertEquals(5, alert.permission!!.options.size)
             }
             if (name == "notify/finished-pr.json") {
                 assertEquals(SealedAlert.Kind.TURN_ENDED, alert.parsedKind)

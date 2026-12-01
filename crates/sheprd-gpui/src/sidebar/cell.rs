@@ -80,6 +80,8 @@ pub(super) struct WorkspaceRow<'a> {
     pub(super) badge: Option<RowBadge>,
     /// The checkout is being deleted.
     pub(super) removing: bool,
+    /// A retained folder whose last terminal tab closed; clicking reopens it.
+    pub(super) closed: bool,
     /// Status the row shows. A collapsed group's head takes its most urgent member.
     pub(super) status: AgentStatus,
     /// Daemon token rows, painted in the layout's own frame. Empty keeps its native lines.
@@ -128,7 +130,7 @@ pub(super) struct AgentRow<'a> {
 
 /// What a row shows.
 pub(super) enum RowData<'a> {
-    Workspace(WorkspaceRow<'a>),
+    Workspace(Box<WorkspaceRow<'a>>),
     Agent(AgentRow<'a>),
 }
 
@@ -212,6 +214,7 @@ impl<'a> Cell<'a> {
     pub(super) fn row(self) -> Div {
         let (row, rail) = match self.data {
             RowData::Workspace(row) => {
+                let row = *row;
                 let rail = (!row.removing)
                     .then(|| self.cx.indicators.rail(row.status, row.label))
                     .flatten();

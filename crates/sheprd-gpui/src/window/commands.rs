@@ -309,7 +309,9 @@ impl SheprdWindow {
             });
             state.invalidate_surface();
             state.dirty = true;
+            let folders = std::mem::take(&mut self.live.folder_checkouts);
             self.live = state.clone();
+            self.live.folder_checkouts = folders;
             self.activation_deadline = Some(
                 std::time::Instant::now()
                     + if failed {

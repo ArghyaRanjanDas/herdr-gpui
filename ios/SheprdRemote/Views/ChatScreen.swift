@@ -157,7 +157,7 @@ struct ChatScreen: View {
         }
         .sheet(isPresented: $showingSession) {
             if let store {
-                SessionSheet(key: key, store: store, name: name) {
+                SessionSheet(key: key, store: store, name: name, backend: item?.chat.backendName) {
                     showingSession = false
                     dismiss()
                 }

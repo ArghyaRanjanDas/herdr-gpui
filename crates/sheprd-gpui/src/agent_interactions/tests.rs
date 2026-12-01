@@ -2,7 +2,7 @@
 
 use super::*;
 use sheprd_chat_protocol::EntryId;
-use sheprd_control_protocol::protocol::modal::{CueKind, ModalScope};
+use sheprd_control_protocol::protocol::modal::{CueKind, HudSpaces, ModalScope};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -17,6 +17,7 @@ fn parses_all_interaction_directives_and_cues() {
         "preset: yubikey\nWaiting on git push origin main",
     );
     assert_eq!(urgent.scope, ModalScope::All);
+    assert_eq!(urgent.spaces, HudSpaces::All, "blockers follow every Space");
     assert_eq!(urgent.cue, Some(CueKind::Yubikey));
     assert!(urgent.auto_clear);
     assert_eq!(urgent.body, "Waiting on git push origin main");
@@ -80,6 +81,13 @@ fn parses_all_interaction_directives_and_cues() {
         "percent: 68%\nstep: chat::effects",
     );
     assert_eq!(progress.scope, ModalScope::All);
+    assert_eq!(
+        progress.spaces,
+        HudSpaces::Current,
+        "progress pills stay on their Space by default"
+    );
+    let everywhere = parse::parse_block(BlockDirective::Progress, "Deploy", "spaces: all");
+    assert_eq!(everywhere.spaces, HudSpaces::All);
     assert!(
         !progress.auto_clear,
         "progress pills should stay pinned across chat turns by default"
@@ -598,6 +606,7 @@ fn cli_modal_commands_parse_cleanly() {
             choices: Vec::new(),
             quick_reply: false,
             cue: None,
+            spaces: None,
         }))
     );
     assert_eq!(
@@ -634,6 +643,17 @@ fn cli_modal_commands_parse_cleanly() {
             percent: Some(68),
             step: "effects".to_owned(),
             done: false,
+            spaces: None,
+        }))
+    );
+    assert_eq!(
+        run(&["modal", "progress", "--title", "Tests", "--spaces", "all"]),
+        ControlCommand::Modal(ModalCommand::Op(ModalOp::Progress {
+            title: "Tests".to_owned(),
+            percent: None,
+            step: String::new(),
+            done: false,
+            spaces: Some(HudSpaces::All),
         }))
     );
     assert_eq!(
@@ -649,4 +669,47 @@ fn cli_modal_commands_parse_cleanly() {
             id: None,
         }))
     );
+}
+
+#[test]
+fn hud_stays_on_its_space_unless_an_item_asks_for_every_space() {
+    let item = |directive, inner: &str| ActiveInteraction {
+        id: "id".to_owned(),
+        source: SourceKey {
+            window_id: None,
+            pane_id: None,
+        },
+        agent_label: "Agent".to_owned(),
+        workspace_label: "repo".to_owned(),
+        workspace_root: None,
+        entry_id: None,
+        source_revision: None,
+        directive_index: None,
+        parsed: parse::parse_block(directive, "Title", inner),
+        display_level: EscalationLevel::GlobalHud,
+        manual_open: true,
+        created_at: Instant::now(),
+        snoozed_until: None,
+        expires_at: None,
+        feedback: None,
+    };
+    let pill = item(BlockDirective::Progress, "percent: 2");
+    let everywhere = item(BlockDirective::Progress, "spaces: all");
+    let urgent = item(BlockDirective::Urgent, "");
+    let pinned_urgent = item(BlockDirective::Urgent, "spaces: current");
+
+    use hud_window::wanted_spaces;
+    assert_eq!(
+        wanted_spaces(None, std::slice::from_ref(&pill)),
+        HudSpaces::Current
+    );
+    assert_eq!(
+        wanted_spaces(None, &[pill.clone(), everywhere]),
+        HudSpaces::All
+    );
+    assert_eq!(
+        wanted_spaces(Some(&urgent), std::slice::from_ref(&pill)),
+        HudSpaces::All
+    );
+    assert_eq!(wanted_spaces(Some(&pinned_urgent), &[]), HudSpaces::Current);
 }

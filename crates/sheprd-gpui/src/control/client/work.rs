@@ -149,13 +149,19 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             let text = worktrees
                 .iter()
                 .map(|tree| {
-                    format!(
+                    let line = format!(
                         "{}\t{}\t{}\t{}",
                         tree.host,
                         tree.workspace,
                         tree.branch.as_deref().unwrap_or("detached"),
                         tree.path
-                    )
+                    );
+                    // A fifth column only on a shared main checkout, so
+                    // scripts reading four keep working.
+                    match &tree.shared_checkout {
+                        Some(shared) => format!("{line}\tshared:{shared}"),
+                        None => line,
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
