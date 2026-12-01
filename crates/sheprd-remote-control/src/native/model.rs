@@ -16,6 +16,7 @@ use crate::{
     native::github::{LentHost, checkouts::Checkout, hosts::Recognized},
 };
 use serde::{Deserialize, Serialize};
+use sheprd_backend::TerminalBackend;
 use sheprd_chat_protocol::{Cursor, Permission, Status, Transcript};
 use sheprd_client::protocol::{AgentStatus, ClientShellWorktree};
 use std::collections::{BTreeSet, HashMap};
@@ -174,6 +175,9 @@ pub(crate) struct Chat {
     /// It replied since anyone last read it (`control::read`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unread: bool,
+    /// The terminal backend its pane runs on; older servers leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) backend: Option<TerminalBackend>,
     /// Absent until the daemon's connection to the chat is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) summary: Option<ChatSummary>,
@@ -488,6 +492,7 @@ fn chat(
         status: row.status,
         favorite: favorites.contains(&row.pane),
         unread: unread.contains(&row.pane),
+        backend: Some(hub::pane_backend(&row.pane)),
         summary: summary.map(ChatSummary::from),
     }
 }

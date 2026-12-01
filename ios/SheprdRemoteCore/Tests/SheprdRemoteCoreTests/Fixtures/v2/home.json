@@ -40,6 +40,7 @@
             "status": "working",
             "favorite": true,
             "unread": true,
+            "backend": "herdr",
             "summary": {
               "connected": true,
               "status": {
@@ -73,7 +74,8 @@
             "tab": "t3",
             "title": "Starting",
             "agent": null,
-            "status": "unknown"
+            "status": "unknown",
+            "backend": "herdr"
           }
         ],
         "terminals": [
