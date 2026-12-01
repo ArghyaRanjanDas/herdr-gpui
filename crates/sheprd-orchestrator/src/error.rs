@@ -109,6 +109,19 @@ pub enum Error {
     Teleport(#[source] sheprd_remote::teleport::Error),
     #[error("The pull request changed since you confirmed; look at it again before merging")]
     PullRequestChanged,
+    /// A dispatched agent started, then refused its model at its first
+    /// answer; `detail` is the agent's own line, cleaned and cut short.
+    #[error("{}", refused_model(agent, model.as_deref(), detail))]
+    ModelRefused {
+        agent: String,
+        model: Option<String>,
+        detail: String,
+    },
+    /// A dispatched agent did not take its prompt, even sent again.
+    #[error(
+        "{agent} started but has not taken its prompt, even sent again; it is waiting in its pane. Open it and send the task there."
+    )]
+    PromptNotTaken { agent: String },
     /// A worktree or agent of a Herdr 2 dispatch; a cancel is [`Self::Cancelled`].
     #[error(transparent)]
     Work(sheprd_remote::work::Error),
@@ -120,6 +133,18 @@ impl From<sheprd_remote::work::Error> for Error {
             sheprd_remote::work::Error::Cancelled => Self::Cancelled,
             error => Self::Work(error),
         }
+    }
+}
+
+/// [`Error::ModelRefused`]'s text, naming the model when one was asked for.
+fn refused_model(agent: &str, model: Option<&str>, detail: &str) -> String {
+    match model {
+        Some(model) => format!(
+            "{agent} started but refused the model {model}: {detail} Pick another in the dispatch dialog, or switch models in the agent's pane."
+        ),
+        None => format!(
+            "{agent} started but refused its own default model: {detail} Pick a model in the dispatch dialog, or switch models in the agent's pane."
+        ),
     }
 }
 

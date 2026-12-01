@@ -526,10 +526,37 @@ impl Worker {
             self.actions.clone(),
         );
         let spawned = spawn_action(move |cancelled| {
-            let outcome = super::actions::perform(&site, &action, cancelled).map_err(Arc::new);
-            push(&notices, Notice { outcome });
+            // A dispatch is said to have started at once; its agent's first
+            // answer is watched after, without holding an action slot.
+            let (outcome, started) = match &action {
+                Action::Dispatch(request) => {
+                    match super::actions::perform_dispatch(&site, request, cancelled) {
+                        Ok(run) => (Ok(super::actions::Done::Started), Some(run)),
+                        Err(error) => (Err(error), None),
+                    }
+                }
+                action => (super::actions::perform(&site, action, cancelled), None),
+            };
+            push(
+                &notices,
+                Notice {
+                    outcome: outcome.map_err(Arc::new),
+                },
+            );
             actions.fetch_sub(1, Ordering::SeqCst);
             let _ = commands.try_send(Command::Acted { resync });
+            if let (Some(run), Action::Dispatch(request)) = (started, &action)
+                && let Some(error) =
+                    super::actions::first_answer::watch(&site, &run, &request.prompt, cancelled)
+            {
+                push(
+                    &notices,
+                    Notice {
+                        outcome: Err(Arc::new(error)),
+                    },
+                );
+                let _ = commands.try_send(Command::Acted { resync: false });
+            }
         });
         if let Err(error) = spawned {
             self.actions.fetch_sub(1, Ordering::SeqCst);

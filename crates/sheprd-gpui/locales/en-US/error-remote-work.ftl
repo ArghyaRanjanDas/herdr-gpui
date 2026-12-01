@@ -8,6 +8,7 @@ error-remote-work-script = { $step ->
     [list] listing the repository's worktrees failed: { $error }
     [prompt] sending the agent its prompt failed: { $error }
     [pull] pulling the existing worktree failed: { $error }
+    [read] reading the agent's output failed: { $error }
     [remove] removing the worktree failed: { $error }
    *[start-agent] starting the agent failed: { $error }
 }
@@ -17,6 +18,7 @@ error-remote-work-output = { $step ->
     [list] listing the repository's worktrees failed: unexpected output
     [prompt] sending the agent its prompt failed: unexpected output
     [pull] pulling the existing worktree failed: unexpected output
+    [read] reading the agent's output failed: unexpected output
     [remove] removing the worktree failed: unexpected output
    *[start-agent] starting the agent failed: unexpected output
 }

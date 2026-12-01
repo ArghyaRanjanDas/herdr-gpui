@@ -69,6 +69,35 @@ An accepted launch, transport failure, or agent-readiness timeout is never
 replayed. Waiting happens on the action worker and observes cancellation;
 permanent failures retain the normal failed-run recording and worktree cleanup.
 
+A dispatched agent runs its own command line, not a chat, so it knows nothing
+of the model picked in Sheprd's chats. When the dialog's Model field is left
+empty, Claude, Codex, OpenCode, and Pi start with `--model` set to the model
+last picked for that agent in a chat on this computer (the picks `sheprd-acp`
+keeps beside its restore records, read through `sheprd_chat_protocol::picks`),
+and the dialog says which. With no pick, or on another host, the agent uses its
+own default.
+
+After a dispatch, with the actions' lease let go, the action thread watches
+what the agent does with its prompt (`actions/first_answer.rs`), reading its
+Herdr 1 pane or herdr-core terminal every two seconds for twenty:
+
+- An agent can start and then refuse its model at its first answer, as Copilot
+  refuses a model it does not offer the agent. A provider's API error (a
+  status code or error type) that names the model and says it is unavailable,
+  read while the agent is not working and not part of the prompt itself, is told
+  as a failure banner naming the model and kept, cleaned and cut short, as the
+  run's message. The run stays running, so the model can be switched in its
+  pane.
+- A new pane can report the agent ready while the agent still drops what is
+  typed. When the agent never said it was working and never showed the
+  prompt's opening, the prompt is sent once more, under the actions' lease
+  (waited for up to three minutes) and only while the run is still running with
+  the same agent and its output still shows nothing of the prompt, and watched
+  again; if it is still not taken, a banner says so. A prompt the agent showed
+  or worked on is never sent again, nor is one to a run stopped meanwhile. A
+  refusal is kept and told only while the run still runs with the agent that
+  printed it.
+
 ## Branches name their item
 
 Dispatch names a branch as agent-launcher does: `agent/<identifier>-<title>-<hash>`,

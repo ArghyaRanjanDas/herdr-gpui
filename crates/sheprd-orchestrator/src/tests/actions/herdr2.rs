@@ -6,6 +6,7 @@ use crate::test_executable;
 
 mod cleanup;
 mod completed;
+mod first_answer;
 mod interrupted_restart;
 mod journal;
 mod kept_shell;
@@ -56,6 +57,11 @@ elif args[0] == 'wait':
 elif args[0] in ('ls', 'list'):
     source = home / 'listing' if (home / 'listing').exists() else inventory
     reply(json.loads(source.read_text()) if source.exists() else {{'terminals':[]}})
+elif args[0] == 'read':
+    screen = home / 'screen'
+    print(json.dumps({{'text': screen.read_text() if screen.exists() else ''}}))
+elif args[0] == 'get':
+    print(json.dumps(json.loads(inventory.read_text())['terminals'][0]))
 elif args[0] == 'kill':
     inventory.write_text('{{"terminals":[]}}')
     print('{{}}')

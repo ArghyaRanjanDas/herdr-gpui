@@ -94,6 +94,17 @@ fn every_variant_has_a_message() {
         Error::HostCannotTake,
         Error::Teleport(sheprd_remote::teleport::Error::UnsupportedHost),
         Error::PullRequestChanged,
+        Error::PromptNotTaken { agent: "pi".into() },
+        Error::ModelRefused {
+            agent: "pi".into(),
+            model: None,
+            detail: "Error: model_not_available".into(), // i18n: data
+        },
+        Error::ModelRefused {
+            agent: "pi".into(),
+            model: Some("github-copilot/gpt-5.4".into()),
+            detail: "Error: model_not_available".into(), // i18n: data
+        },
         Error::Work(sheprd_remote::work::Error::Dirty),
     ];
     for operation in STEPS {

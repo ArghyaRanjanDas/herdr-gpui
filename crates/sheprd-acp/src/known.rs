@@ -10,15 +10,17 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
-use sheprd_chat_protocol::{Agent, ConfigOption, Modes};
+use sheprd_chat_protocol::{
+    Agent, ConfigOption, Modes,
+    picks::{MAX_FILE, picked_path, read_json},
+};
 
-/// The most a file may hold; a long model list with descriptions fits.
-const MAX_FILE: u64 = 256 * 1024;
+pub(crate) use sheprd_chat_protocol::picks::{dir, picked};
 
 /// What an agent lets a client set, as its session reported it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -38,14 +40,8 @@ impl Settings {
 /// The settings known for each agent.
 pub(crate) type Known = HashMap<Agent, Settings>;
 
-/// Where the files live: `settings` beside the chats' restore records.
-pub(crate) fn dir() -> Option<PathBuf> {
-    let restore = sheprd_chat_protocol::restore::restore_dir()?;
-    Some(restore.parent()?.join("settings"))
-}
-
 fn path(dir: &Path, agent: Agent) -> PathBuf {
-    dir.join(format!("{}.json", agent.name()))
+    sheprd_chat_protocol::picks::offered_path(dir, agent)
 }
 
 /// Every agent's settings found in `dir`.
@@ -58,21 +54,6 @@ pub(crate) fn load(dir: &Path) -> Known {
 
 fn read(path: &Path) -> Option<Settings> {
     read_json::<Settings>(path).filter(|settings| !settings.is_empty())
-}
-
-/// The value `path` holds, or `None` when it is missing, too large, or no
-/// longer decodes.
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take(MAX_FILE + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_FILE {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
 }
 
 /// Keeps `settings` as `agent`'s, replacing the file whole so a reader
@@ -89,13 +70,6 @@ pub(crate) fn save(dir: &Path, agent: Agent, settings: &Settings) -> crate::Resu
     write(dir, &path(dir, agent), &bytes)
 }
 
-/// The model and thinking the person last picked for `agent`, in any chat
-/// on this host ([`save_picked`]).
-pub(crate) fn picked(dir: &Path, agent: Agent) -> Option<sheprd_chat_protocol::Settings> {
-    read_json::<sheprd_chat_protocol::Settings>(&picked_path(dir, agent))
-        .filter(|settings| settings.is_for(agent) && !settings.options.is_empty())
-}
-
 /// Keeps `settings` as the person's last picks for `agent`, which a chat
 /// starting or switching to it applies once its new session opens.
 pub(crate) fn save_picked(
@@ -108,10 +82,6 @@ pub(crate) fn save_picked(
         return Ok(());
     }
     write(dir, &picked_path(dir, agent), &bytes)
-}
-
-fn picked_path(dir: &Path, agent: Agent) -> PathBuf {
-    dir.join(format!("{}.picked.json", agent.name()))
 }
 
 /// Replaces `target` in `dir` whole with `bytes`, so a reader never sees

@@ -13,6 +13,7 @@ fn step(step: Step) -> &'static str {
         Step::List => "list",
         Step::Prompt => "prompt",
         Step::Pull => "pull",
+        Step::Read => "read",
         Step::Remove => "remove",
         Step::StartAgent => "start-agent",
         // keep-sorted end

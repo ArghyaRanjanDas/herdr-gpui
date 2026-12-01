@@ -14,6 +14,7 @@ mod deadline;
 mod error;
 pub mod fanout;
 mod inspect;
+mod output;
 pub mod owned_agent;
 mod reuse;
 
@@ -23,6 +24,7 @@ pub use fanout::checkouts as owned_checkout;
 
 pub use deadline::identity_before;
 pub use inspect::{git, identity, open};
+pub use output::{Output, recent_output};
 
 pub use error::{Error, Result, Step};
 pub use reuse::pull_existing;

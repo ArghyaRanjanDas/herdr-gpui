@@ -18,6 +18,7 @@ mod model;
 pub mod mux;
 pub mod naming;
 mod origin;
+pub mod picks;
 mod private;
 pub mod restore;
 mod settings;

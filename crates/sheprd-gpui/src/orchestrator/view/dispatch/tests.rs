@@ -36,6 +36,8 @@ fn destination_inventory_reconciles_selection_and_ignores_other_hosts(cx: &mut T
                 branch: field.clone(),
                 extra: field.clone(),
                 model: field,
+                picks: Some(Vec::new()),
+                submit_on_picks: false,
                 host: Some("remote".into()),
                 problem: None,
                 review: false,
@@ -68,4 +70,47 @@ fn only_a_review_marks_a_profile_that_replaces_the_built_in_prompt() {
     assert_ne!(super::profile_label(&marked, true), "mine");
     assert_eq!(super::profile_label(&marked, false), "mine");
     assert_eq!(super::profile_label(&plain, true), "other");
+}
+
+#[gpui::test]
+fn an_empty_model_field_starts_the_agent_with_the_model_last_picked_here(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let field = cx.new(SearchInput::new);
+        let mut dialog = Dialog {
+            item: "issue".into(),
+            profile: None,
+            kind: Some(AgentKind::Pi),
+            branch: field.clone(),
+            extra: field.clone(),
+            model: field,
+            picks: Some(vec![(
+                AgentKind::Pi,
+                "github-copilot/claude-opus-5.5".into(),
+            )]),
+            submit_on_picks: false,
+            host: None,
+            problem: None,
+            review: false,
+        };
+        assert_eq!(
+            dialog.picked_model(true),
+            Some("github-copilot/claude-opus-5.5")
+        );
+        // The picks are this computer's: not for a remote tab's host.
+        assert_eq!(dialog.picked_model(false), None);
+        dialog.kind = Some(AgentKind::Codex);
+        assert_eq!(dialog.picked_model(true), None);
+        // Nor for another host the dialog starts the agent on.
+        dialog.kind = Some(AgentKind::Pi);
+        dialog.host = Some("remote".into());
+        assert_eq!(dialog.picked_model(true), None);
+        assert!(!dialog.awaits_picks(true, ""));
+        // Until the picks are read, an empty field waits for them here.
+        dialog.host = None;
+        dialog.picks = None;
+        assert_eq!(dialog.picked_model(true), None);
+        assert!(dialog.awaits_picks(true, ""));
+        assert!(!dialog.awaits_picks(true, "opus"));
+        assert!(!dialog.awaits_picks(false, ""));
+    });
 }
