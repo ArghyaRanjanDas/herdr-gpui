@@ -49,6 +49,7 @@
     "changedFiles": 5,
     "baseRefName": "main",
     "headRefName": "feature",
+    "headRepositoryOwner": { "login": "ana-fork" },
     "author": {
      "login": "ana"
     },

@@ -24,6 +24,9 @@ struct PullRequestDetailScreen: View {
     /// out-of-order writes cannot overwrite newer reaction state.
     @State private var reactions = PullRequestReactionTracker()
     @State private var reactionError: String?
+    @State private var showingCheckouts = false
+    /// A workspace on the pull request, opened from the "Checked out on" sheet.
+    @State private var opened: WorkspaceKey?
 
     /// How often the screen reads again while it stays in front.
     static let refresh: Duration = .seconds(60)
@@ -69,14 +72,35 @@ struct PullRequestDetailScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
+            if let checkouts {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PullRequestCheckoutsButton(computers: checkouts.places(in: computers).count) { showingCheckouts = true }
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
             if let page {
                 ToolbarItem(placement: .topBarTrailing) {
                     Link(destination: page) { Label("Open on GitHub", systemImage: "safari") }
                 }
             }
         }
+        .sheet(isPresented: $showingCheckouts) {
+            if let checkouts {
+                PullRequestCheckoutsSheet(
+                    checkouts: checkouts, computers: computers, title: reading?.detail.title ?? summary.title
+                ) { opened = $0 }
+                .presentationDetents([.large])
+            }
+        }
+        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .refreshable { await load() }
-        .onAppear { GitHubDirect.shared.watchSignIn() }
+        .onAppear {
+            GitHubDirect.shared.watchSignIn()
+            #if DEBUG
+            // `-githubDemo detail-where` and `detail-checkout` open the sheet.
+            if PullRequestDemo.opensCheckouts { showingCheckouts = true }
+            #endif
+        }
         // Reads on appearing and every minute while in front; leaving the
         // screen or the app cancels the loop, so nothing reads in the
         // background. Signing out reads again at once, with whatever token
@@ -97,6 +121,20 @@ struct PullRequestDetailScreen: View {
         // GitHub's text is untrusted: only `https` links, in the in-app
         // browser, which shows where they lead.
         .browsesLinks(schemes: ["https"])
+    }
+
+    /// Where the pull request is checked out, and could be; nil when the
+    /// workspace it came from names no GitHub repository.
+    private var checkouts: PullRequestCheckouts? {
+        target.map { PullRequestCheckouts(target: $0, detail: reading?.detail, computers: computers) }
+    }
+
+    private var computers: [ComputerWorkspaces] {
+        #if DEBUG
+        if GitHubSample.enabled { return GitHubSample.computers }
+        if PullRequestDemo.mode?.hasPrefix("detail") == true { return PullRequestDemo.computers(model.fleet.computerWorkspaces) }
+        #endif
+        return model.fleet.computerWorkspaces
     }
 
     private struct Refresh: Equatable {
