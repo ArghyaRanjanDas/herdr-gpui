@@ -64,7 +64,8 @@ impl Lane {
 }
 
 /// How long the first command waits for a host's master before connecting
-/// directly. SSH gives up connecting after `ConnectTimeout` (10 s).
+/// directly. SSH gives up connecting after `ConnectTimeout` (10 s, or
+/// `relay_host::CONNECT_TIMEOUT` for a relay machine).
 #[cfg(unix)]
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 /// After a master fails to start, the host's commands connect directly for
