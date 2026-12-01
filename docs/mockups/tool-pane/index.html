@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheprd · Tool activity pane — mockups</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="page">
+  <header class="head">
+    <div class="eyebrow">DESIGN MOCKUPS · CHAT · TOOL ACTIVITY PANE</div>
+    <div class="title-row">
+      <h1>The pane above the composer</h1>
+      <button class="btn" id="theme" type="button">Light / dark</button>
+    </div>
+    <p class="lede">
+      Today the pane is a bordered box with a plain-text count, two text tabs, and rows that read
+      <code>62 Run `cd …` failed · running</code>; below it the working row repeats the same command and time.
+      Each option below is interactive: switch <b>By tool</b> / <b>Timeline</b>, expand groups, hover calls.
+      All use the same turn (62 calls, one running, three failed).
+    </p>
+    <div class="problems">
+      <div><b>1 · Grouping is by ACP kind.</b> Pi runs almost everything through bash, so “By tool” collapses to a single <i>Run</i> row. Group Run calls by program instead (<code>git</code>, <code>bun</code>, <code>rg</code>…).</div>
+      <div><b>2 · State is a sentence.</b> <code>failed · running</code> in red is hard to scan. Use a glyph per state and counts.</div>
+      <div><b>3 · Two rows say the same thing.</b> The working row under the pane repeats the running command and its time.</div>
+      <div><b>4 · The tabs don't look like controls.</b> Plain words with a faint background.</div>
+    </div>
+  </header>
+
+  <section class="variant" id="v-today">
+    <div class="v-head"><span class="tag muted">0</span><h2>Today</h2><span class="hint">For reference, as in the screenshot.</span></div>
+    <div class="stage"><div class="chat" data-variant="today"></div></div>
+  </section>
+
+  <section class="variant" id="v-a">
+    <div class="v-head"><span class="tag">A</span><h2>Polished card</h2><span class="hint">Same structure, fixed hierarchy. Lowest-risk change.</span></div>
+    <p class="v-note">Header carries the count, a state summary and a real segmented control. Rows get a kind glyph, program grouping, one state glyph, and a right-aligned time column. The running row shows a thin progress sweep. The working row below goes away: its time moves into the header.</p>
+    <div class="stage"><div class="chat" data-variant="a"></div></div>
+  </section>
+
+  <section class="variant" id="v-b">
+    <div class="v-head"><span class="tag">B</span><h2>Activity strip</h2><span class="hint">Pane and working row merged into one line that opens upward.</span></div>
+    <p class="v-note">Collapsed, it's a single line: what runs now, its time, and the turn's counters. Click to open a sheet with By tool / Timeline. This frees the most vertical space for the conversation.</p>
+    <div class="stage"><div class="chat" data-variant="b"></div></div>
+  </section>
+
+  <section class="variant" id="v-c">
+    <div class="v-head"><span class="tag">C</span><h2>Filter chips + timeline</h2><span class="hint">One view instead of two tabs.</span></div>
+    <p class="v-note">“By tool” becomes a row of chips with counts and failure marks; clicking a chip filters the timeline under it. No mode switch to explain, and the newest call is always the last row.</p>
+    <div class="stage"><div class="chat" data-variant="c"></div></div>
+  </section>
+
+  <section class="variant" id="v-d">
+    <div class="v-head"><span class="tag">D</span><h2>Swimlanes</h2><span class="hint">Timeline drawn as time, grouped by tool.</span></div>
+    <p class="v-note">Each lane is a program; each call is a bar placed at when it ran and as long as it took, so parallel work and long waits show at a glance. Hover a bar for the call; click to open its card. A compact list toggle keeps the text view.</p>
+    <div class="stage"><div class="chat" data-variant="d"></div></div>
+  </section>
+
+  <section class="variant">
+    <div class="v-head"><span class="tag">·</span><h2>States, side by side</h2></div>
+    <div class="legend" id="legend"></div>
+  </section>
+</main>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

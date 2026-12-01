@@ -1,44 +1,114 @@
 //! Turn-local indices into the bounded transcript. The transcript list keeps its
 //! original indices so selection, history navigation and rail links stay valid.
+pub(super) mod command;
+
 use super::tool_state::{ToolState, tool_state};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
-use sheprd_chat_protocol::{EntryId, EntryKind, Status, ToolKind, Transcript};
-use std::collections::{BTreeMap, HashMap};
+use sheprd_chat_protocol::{EntryId, EntryKind, Status, Tool, ToolKind, Transcript};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 #[derive(Default)]
 pub(super) struct Calls {
     pub(super) timeline: Vec<usize>,
     groups: Vec<Group>,
+    /// How many of the turn's calls stand in each state.
+    pub(super) tally: Tally,
 }
 
 struct Group {
-    kind: ToolKind,
+    key: GroupKey,
     calls: Vec<usize>,
-    /// Distinct outstanding or unsuccessful states. Empty when all calls are done.
-    states: Vec<ToolState>,
+    tally: Tally,
+}
+
+/// What a group gathers: calls of one kind, with commands apart by the
+/// program they run, since agents such as Pi run nearly everything through
+/// one shell tool. The program is kept as a hash, so comparing where calls
+/// stand on every update allocates nothing; its name comes from the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GroupKey {
+    pub(super) kind: ToolKind,
+    program: Option<u64>,
+}
+
+impl GroupKey {
+    pub(super) fn of(tool: &Tool) -> Self {
+        let program = (tool.kind == ToolKind::Execute)
+            .then(|| command::program(&tool.title))
+            .flatten()
+            .map(|name| {
+                let mut hasher = DefaultHasher::new();
+                name.hash(&mut hasher);
+                hasher.finish()
+            });
+        Self {
+            kind: tool.kind,
+            program,
+        }
+    }
+}
+
+/// How many calls stand in each state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Tally {
+    pub(super) done: usize,
+    pub(super) failed: usize,
+    pub(super) pending: usize,
+    pub(super) running: usize,
+    pub(super) stopped: usize,
+}
+
+impl Tally {
+    fn add(&mut self, state: ToolState) {
+        *match state {
+            ToolState::Done => &mut self.done,
+            ToolState::Failed => &mut self.failed,
+            ToolState::Pending => &mut self.pending,
+            ToolState::Running => &mut self.running,
+            ToolState::Stopped => &mut self.stopped,
+        } += 1;
+    }
+
+    /// The state a group's row shows: work still going first, then what
+    /// went wrong, so a newer success never hides either.
+    pub(super) fn standing(&self) -> ToolState {
+        [
+            (self.running, ToolState::Running),
+            (self.pending, ToolState::Pending),
+            (self.failed, ToolState::Failed),
+            (self.stopped, ToolState::Stopped),
+        ]
+        .into_iter()
+        .find_map(|(n, state)| (n > 0).then_some(state))
+        .unwrap_or(ToolState::Done)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Row<'a> {
-    Group(ToolKind, usize, usize, &'a [ToolState]),
+pub(super) enum Row {
+    /// A group: its key, how many calls it has, its newest call, and the
+    /// states they stand in.
+    Group(GroupKey, usize, usize, Tally),
     Call(usize),
 }
 
 impl Calls {
-    fn push(&mut self, index: usize, kind: ToolKind, state: ToolState) {
+    fn push(&mut self, index: usize, key: GroupKey, state: ToolState) {
         self.timeline.push(index);
-        let group = match self.groups.iter().position(|g| g.kind == kind) {
+        self.tally.add(state);
+        let group = match self.groups.iter().position(|g| g.key == key) {
             Some(i) => &mut self.groups[i],
             None => self.groups.push_mut(Group {
-                kind,
+                key,
                 calls: Vec::new(),
-                states: Vec::new(),
+                tally: Tally::default(),
             }),
         };
         group.calls.push(index);
-        if state != ToolState::Done && !group.states.contains(&state) {
-            group.states.push(state);
-        }
+        group.tally.add(state);
     }
 
     pub(super) fn len(&self, view: &View) -> usize {
@@ -49,26 +119,21 @@ impl Calls {
             + self
                 .groups
                 .iter()
-                .filter(|g| view.group == Some(g.kind))
+                .filter(|g| view.group == Some(g.key))
                 .map(|g| g.calls.len())
                 .sum::<usize>()
     }
 
-    pub(super) fn row(&self, mut row: usize, view: &View) -> Option<Row<'_>> {
+    pub(super) fn row(&self, mut row: usize, view: &View) -> Option<Row> {
         if view.timeline {
             return self.timeline.get(row).copied().map(Row::Call);
         }
-        for Group {
-            kind,
-            calls,
-            states,
-        } in &self.groups
-        {
+        for Group { key, calls, tally } in &self.groups {
             if row == 0 {
-                return Some(Row::Group(*kind, calls.len(), *calls.last()?, states));
+                return Some(Row::Group(*key, calls.len(), *calls.last()?, *tally));
             }
             row -= 1;
-            if view.group == Some(*kind) {
+            if view.group == Some(*key) {
                 if let Some(index) = calls.get(row) {
                     return Some(Row::Call(*index));
                 }
@@ -82,7 +147,7 @@ impl Calls {
 #[derive(Default)]
 pub(super) struct View {
     pub(super) timeline: bool,
-    pub(super) group: Option<ToolKind>,
+    pub(super) group: Option<GroupKey>,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) open: bool,
 }
@@ -91,7 +156,7 @@ pub(super) struct View {
 enum Place {
     Start,
     End,
-    Tool(ToolKind, ToolState),
+    Tool(GroupKey, ToolState),
     Message,
 }
 
@@ -104,7 +169,7 @@ impl Place {
             EntryKind::User { .. } | EntryKind::Handoff(_) => Self::Start,
             EntryKind::Turn(_) => Self::End,
             EntryKind::Tool(tool) if tool.parent.is_none() => Self::Tool(
-                tool.kind,
+                GroupKey::of(tool),
                 tool_state(activities.get(tool.call_id.as_str()).copied(), tool.status),
             ),
             _ => Self::Message,
@@ -162,9 +227,9 @@ impl ToolPane {
                         self.ends.insert(id, key);
                     }
                 }
-                Place::Tool(kind, state) => {
+                Place::Tool(group, state) => {
                     let key = *first.get_or_insert(id);
-                    self.turns.entry(key).or_default().push(index, kind, state);
+                    self.turns.entry(key).or_default().push(index, group, state);
                 }
                 Place::Message => {}
             }
