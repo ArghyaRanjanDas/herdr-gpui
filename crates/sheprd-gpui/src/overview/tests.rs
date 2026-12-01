@@ -14,9 +14,11 @@ mod en_xa;
 mod excerpt;
 mod hosts;
 mod idle_fold;
+mod inspector;
 mod marks;
 mod mutes;
 mod page;
+mod place;
 mod poll;
 mod presets;
 mod replies;
@@ -46,6 +48,8 @@ fn row(agent: &str, state: State) -> Row {
         identity: Some("claude".into()),
         workspace: "herdr".into(),
         branch: Some("main".into()),
+        place: Default::default(),
+        doing: None,
         host: "MacBook Pro".into(),
         endpoint: "local".into(),
         since: None,

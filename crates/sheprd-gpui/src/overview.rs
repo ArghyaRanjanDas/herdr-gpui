@@ -7,6 +7,11 @@
 //! (`closed`, `reopen`); a column beside the list shows each host's load
 //! and ports, and folds away.
 //!
+//! A row says where its agent runs (`place`) and what it is doing; a click
+//! shows it in the inspector beside the list (`inspector`), and the page
+//! can show a board instead of the list (`board`) and one host's agents
+//! alone (`filter`).
+//!
 //! The page also acts on agents without opening them: a blocked row shows
 //! the end of its pane (`excerpt`), a follow-up waits for the agent to be
 //! back at its prompt (`replies`), and several rows can be handled at once
@@ -20,17 +25,22 @@
 
 mod alerts;
 mod batch;
+mod board;
 mod closed;
 mod core;
 mod excerpt;
+mod filter;
 mod hosts;
 mod inputs;
+mod inspector;
 mod marks;
 mod model;
 mod notes;
+mod place;
 mod presets;
 mod reopen;
 mod replies;
+mod row;
 mod selection;
 mod view;
 
@@ -52,7 +62,7 @@ use std::{
 };
 
 /// Below this window width the host column starts folded, leaving the
-/// list room for its titles.
+/// list room for its titles, and the inspector is narrower.
 const NARROW: f32 = 1000.;
 
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +128,17 @@ pub(crate) struct Page {
     reply_to: Vec<replies::Target>,
     /// What the rows were last rebuilt from.
     inputs: inputs::Inputs,
+    /// Whether the page shows its board rather than its list.
+    board: bool,
+    /// The host whose rows alone the page shows, by endpoint id.
+    host_filter: Option<String>,
+    /// The row the inspector shows, kept while it slides away.
+    inspected: Option<selection::Pick>,
+    inspector: crate::motion::Toggle,
+    /// Whether the inspector's snooze menu is open.
+    inspector_menu: bool,
+    /// The end of the inspected agent's pane.
+    output: Option<excerpt::Excerpt>,
 }
 
 impl Default for Page {
@@ -144,6 +165,12 @@ impl Default for Page {
             replies: Default::default(),
             reply_to: Vec::new(),
             inputs: Default::default(),
+            board: false,
+            host_filter: None,
+            inspected: None,
+            inspector: Default::default(),
+            inspector_menu: false,
+            output: None,
         }
     }
 }
@@ -230,6 +257,12 @@ impl SheprdWindow {
                             .workspace
                             .as_ref()
                             .map(|workspace| workspace.branch.clone()),
+                        place: place::Place::of_folder(
+                            run.workspace
+                                .as_ref()
+                                .and_then(|workspace| workspace.path.as_deref()),
+                        ),
+                        doing: None,
                         host: host.0.clone(),
                         endpoint: host.1.clone(),
                         since: Some(run.updated_at.into()),
@@ -275,6 +308,8 @@ impl SheprdWindow {
     }
 
     fn poll_overview_at(&mut self, now: SystemTime, cx: &mut Context<Self>) {
+        // Panes draw between snapshots, so the inspector reads its every tick.
+        self.refresh_overview_output(cx);
         if self.overview_inputs(now, cx) == self.overview.inputs {
             self.poll_overview_reopen(cx);
             return;
@@ -544,6 +579,7 @@ impl SheprdWindow {
     fn mark_overview_row(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Marks) -> bool) {
         self.overview.menu = None;
         self.overview.batch_menu = false;
+        self.overview.inspector_menu = false;
         Marks::update(cx, f);
         cx.notify();
     }

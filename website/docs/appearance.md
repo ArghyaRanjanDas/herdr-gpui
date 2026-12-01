@@ -139,7 +139,7 @@ On Linux compositors that draw no window frame, such as GNOME on Wayland, Sheprd
 An icon column at the window's left edge picks what the window shows:
 
 - **Workspaces**: the sidebar beside the terminals. Clicking it while shown folds the sidebar to its rail.
-- **Overview**: what needs you on every connected host, agents waiting first.
+- **Overview**: what needs you on every connected host, agents waiting first. Each row says where its agent runs (host, repository, worktree, branch) and what it is doing; click one to see it beside the list, double-click to open it, or switch the page to a board.
 - **Pull requests**, **Issues**, and **Tasks**: see [Issues and pull requests](orchestrator.md).
 - **Security**: vulnerability reports and Dependabot alerts of your repositories.
 - **Automations**: every host's automation scripts and runs; see [Automations](automations.md).
