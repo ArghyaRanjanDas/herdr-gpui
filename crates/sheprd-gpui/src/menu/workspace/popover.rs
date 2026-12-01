@@ -323,6 +323,9 @@ impl SheprdWindow {
             }
             return panel;
         }
+        if let Some(notice) = self.render_shared_checkout_notice(&items, cx) {
+            panel = panel.child(notice);
+        }
         let (tiles, rest) = layout(&items);
         let mut grid = div()
             .debug_selector(|| "workspace-menu-tiles".into())

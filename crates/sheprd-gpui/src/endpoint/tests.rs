@@ -6,6 +6,7 @@ mod cleared_inbox;
 #[cfg(feature = "container")]
 mod container_stop;
 mod en_xa;
+mod folder_checkouts;
 mod follow_focus;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

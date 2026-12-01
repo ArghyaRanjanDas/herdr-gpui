@@ -35,6 +35,8 @@ mod host_mark;
 mod mark_sizes;
 mod pane_names;
 mod row_text;
+mod shared_checkout;
+mod shared_pill_fit;
 mod stacked_badge;
 mod statuses;
 mod sticky_hosts;

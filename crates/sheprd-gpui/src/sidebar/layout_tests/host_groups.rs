@@ -110,11 +110,11 @@ fn multi_host_rows_scope_duplicate_ids_and_keep_agents_when_host_collapses(
     assert!(cx.debug_bounds("agent-ssh:test-p0").is_some());
 }
 
-/// A second main checkout of the fixture repository stays a top-level parent
-/// in every row layout and on every host: both parents lead the group, each
-/// with its own fold arrow, ahead of the linked worktrees.
+/// A second workspace on the fixture repository's main checkout nests under
+/// the first in every row layout and on every host, ahead of the linked
+/// worktrees, with no fold arrow of its own; classic rows mark it.
 #[gpui::test]
-fn duplicate_repository_parents_lead_one_group_in_every_layout_and_host(
+fn a_second_workspace_on_the_main_checkout_nests_in_every_layout_and_host(
     cx: &mut gpui::TestAppContext,
 ) {
     for mode in crate::config::LayoutMode::ALL
@@ -180,11 +180,21 @@ fn duplicate_repository_parents_lead_one_group_in_every_layout_and_host(
                 "{mode:?} {host}: {order:?}"
             );
         }
-        for arrow in ["collapse-3", "collapse-7"] {
-            assert!(
-                cx.debug_bounds(arrow).is_some(),
-                "{mode:?}: missing {arrow}"
-            );
+        assert!(cx.debug_bounds("collapse-3").is_some(), "{mode:?}");
+        assert!(cx.debug_bounds("collapse-7").is_none(), "{mode:?}");
+        if matches!(mode, crate::config::LayoutMode::Classic { .. }) {
+            let name = cx.debug_bounds("name-agent-launcher-copy").unwrap();
+            let row = cx.debug_bounds("workspace-local-w7").unwrap();
+            let pill = cx.debug_bounds("shared-checkout-agent-launcher-copy");
+            if row.size.height >= name.size.height * 2. {
+                // Beside the branch on the second line, so the nested name
+                // keeps the first line's room.
+                let pill = pill.unwrap_or_else(|| panic!("{mode:?}: missing the pill"));
+                assert!(pill.top() >= name.bottom(), "{mode:?}");
+            } else if let Some(pill) = pill {
+                // On a one-line row it stays only beside a readable name.
+                assert!(name.size.width >= pill.size.width, "{mode:?}");
+            }
         }
     }
 }

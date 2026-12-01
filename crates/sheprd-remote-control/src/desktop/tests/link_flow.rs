@@ -147,10 +147,19 @@ async fn a_relay_that_never_answers_gives_way_and_the_one_that_did_goes_first() 
             .unwrap()
             .unwrap();
         assert_eq!(&greeting, b"SSH-2.0-test\r\n");
-        assert_eq!(
-            crate::desktop::record::Record::last_relay(here.path(), &id).as_deref(),
-            Some(working.as_str())
-        );
+        // Kept beside the session rather than ahead of it.
+        let kept = async {
+            loop {
+                let last = crate::desktop::record::Record::last_relay(here.path(), &id);
+                if last.as_deref() == Some(working.as_str()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), kept)
+            .await
+            .unwrap();
     }
     held.abort();
 }

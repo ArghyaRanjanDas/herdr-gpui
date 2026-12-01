@@ -603,6 +603,13 @@ message_effects = true
 # the agent last started, the others sliding out beside it), or "off".
 # Settings > General edits this while ACP chats are on.
 # launcher = "plus"
+#
+# The installed agents chats offer, by name: "antigravity", "claude", "codex",
+# "copilot", "gemini", "kimi", "muse", "opencode", or "pi". Left out (or
+# empty), every installed agent is offered. A chat started by name still
+# starts. Settings > Chat > Agents edits this.
+# Command line: sheprd config set chat.agents '["pi"]'
+# agents = ["pi"]
 
 # Variables every chat's tab starts with, on this machine or an SSH host, so
 # an agent reaches a company endpoint the pane's shell does not set up: GitHub

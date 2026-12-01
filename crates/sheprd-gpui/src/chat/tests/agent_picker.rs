@@ -142,3 +142,15 @@ fn typing_in_the_composer_closes_the_picker(cx: &mut TestAppContext) {
     });
     assert_eq!(typed.as_deref(), Some("h"));
 }
+
+#[gpui::test]
+fn agents_left_out_of_the_list_are_not_offered(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        view.config.chat.agents = crate::config::ChatAgents::only(&[Agent::Pi]);
+    });
+    let program = Program::new();
+    let installed = [Agent::Claude, Agent::Codex, Agent::Pi];
+    let _stream = attach_with(&view, &program, choosing(1, Agent::Pi, &installed), cx);
+    assert!(cx.debug_bounds("chat-agent-picker").is_none());
+}

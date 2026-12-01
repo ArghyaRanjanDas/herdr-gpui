@@ -43,30 +43,32 @@ fn request(ids: &[&str], before: Option<&str>) -> Option<MoveBlock> {
     })
 }
 
-/// Every parent of a group carries the whole group, its other parents
-/// included; without a linked worktree, plain checkouts move alone.
+/// A later workspace on the group's main checkout is carried with it, as its
+/// linked worktrees are, and with no sibling like it has nowhere to go alone.
 #[test]
-fn a_group_s_parents_move_together_and_plain_checkouts_alone() {
+fn a_group_carries_a_later_workspace_on_its_checkout() {
     let mut list = list();
     list.push(workspace("a3", Some(("repo-a", false))));
-    for pressed in ["a", "a3"] {
-        let plan = Plan::new(&list, list.len(), &Default::default(), pressed).unwrap();
-        assert_eq!(plan.units, [vec![0, 5, 1, 3], vec![2], vec![4]]);
-        assert_eq!(plan.dragged, 0);
-        assert_eq!(
-            plan.request(&list, 3),
-            request(&["a", "a3", "a1", "a2"], None)
-        );
-    }
+    let plan = Plan::new(&list, list.len(), &Default::default(), "a").unwrap();
+    assert_eq!(plan.units, [vec![0, 5, 1, 3], vec![2], vec![4]]);
+    assert_eq!(plan.dragged, 0);
+    assert_eq!(
+        plan.request(&list, 3),
+        request(&["a", "a3", "a1", "a2"], None)
+    );
+    assert!(Plan::new(&list, list.len(), &Default::default(), "a3").is_none());
     // A child still moves only among its siblings.
     let plan = Plan::new(&list, list.len(), &Default::default(), "a2").unwrap();
     assert_eq!(plan.units, [vec![1], vec![3]]);
 
+    // The shared checkout alone keeps the group together.
     list.retain(|w| !w.worktree.as_ref().is_some_and(|t| t.linked));
-    let plan = Plan::new(&list, list.len(), &Default::default(), "a3").unwrap();
-    assert_eq!(plan.units, [vec![0], vec![1], vec![2], vec![3]]);
-    assert_eq!(plan.dragged, 3);
-    assert_eq!(plan.request(&list, 1), request(&["a3"], Some("b")));
+    let plan = Plan::new(&list, list.len(), &Default::default(), "a").unwrap();
+    assert_eq!(plan.units, [vec![0, 3], vec![1], vec![2]]);
+    assert_eq!(plan.request(&list, 3), request(&["a", "a3"], None));
+    list.push(workspace("a4", Some(("repo-a", false))));
+    let plan = Plan::new(&list, list.len(), &Default::default(), "a4").unwrap();
+    assert_eq!(plan.units, [vec![3], vec![4]], "among its own kind");
 }
 
 #[test]

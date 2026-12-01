@@ -350,3 +350,18 @@ fn here_document_bodies_are_text_not_commands() {
     assert_eq!(create.len(), 1);
     assert_eq!(create[0].number, 9);
 }
+
+#[test]
+fn a_pull_request_an_enterprise_managed_user_created_is_read() {
+    let command = "cd /work && BODY=$(mktemp) && cat > \"$BODY\" <<'EOF'\n## Summary\nEOF\n\
+                   gh pr create --base main --body-file \"$BODY\" 2>&1 | tail -2; rm -f \"$BODY\"";
+    let tool = call("bash", "https://github.com/mona_octocorp/hub/pull/2681\n");
+    let pulls: Vec<_> = found(&tool, Some(command))
+        .into_iter()
+        .map(|pull| (pull.repo, pull.number, pull.actions))
+        .collect();
+    assert_eq!(
+        pulls,
+        [("mona_octocorp/hub".to_owned(), 2681, vec![Action::Created])]
+    );
+}
