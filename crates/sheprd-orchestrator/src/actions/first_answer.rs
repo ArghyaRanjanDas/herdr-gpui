@@ -30,6 +30,9 @@ use std::{
 const WATCH: Duration = Duration::from_millis(if cfg!(test) { 600 } else { 20_000 });
 /// How often the agent's output is read meanwhile.
 const POLL: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 2_000 });
+/// How long a resend or a kept refusal waits for another action's lease:
+/// longer than an agent may take to start under it.
+const LEASE_WAIT: Duration = Duration::from_millis(if cfg!(test) { 2_000 } else { 180_000 });
 /// The recent lines read each time: the answer to a fresh prompt is near
 /// the end, under the prompt the agent may echo.
 const LINES: u16 = 120;
@@ -61,20 +64,24 @@ pub(crate) fn watch(site: &Site, id: &str, prompt: &str, cancelled: &AtomicBool)
         // Typed into an agent that was not listening yet: send it once
         // more, under the lease, and only to the run's own agent while it
         // runs, so a run stopped or moved meanwhile gets nothing.
-        let resent = lock::take(site).map(|_lease| {
-            still_running(site, id, &started)
-                .then(|| work::prompt(&host, &started, prompt, cancelled))
+        let resent = lease(site, cancelled).and_then(|lease| {
+            let Some(_lease) = lease else {
+                return Ok(false);
+            };
+            if !still_running(site, id, &started) {
+                return Ok(false);
+            }
+            work::prompt(&host, &started, prompt, cancelled)?;
+            Ok(true)
         });
         match resent {
-            Ok(Some(Ok(()))) => {}
-            Ok(None) => return None,
-            Ok(Some(Err(error))) => {
-                tracing::warn!(category = "orchestrator", %error, "Could not send an untaken prompt again");
-                return None;
-            }
+            Ok(true) => {}
+            Ok(false) => return None,
+            // Not sent again, so the person is told the agent still waits.
             Err(error) => {
                 tracing::warn!(category = "orchestrator", %error, "Could not send an untaken prompt again");
-                return None;
+                return still_running(site, id, &started)
+                    .then_some(Error::PromptNotTaken { agent: run.agent });
             }
         }
         seen = first_answer(&host, &started, prompt, cancelled);
@@ -148,9 +155,26 @@ fn first_answer(host: &Host, started: &Started, prompt: &str, cancelled: &Atomic
     }
 }
 
+/// The actions' lease, waited for while another action holds it, such as a
+/// dispatch starting its agent, at most [`LEASE_WAIT`]; `None` when
+/// cancelled meanwhile.
+fn lease(site: &Site, cancelled: &AtomicBool) -> Result<Option<std::fs::File>, Error> {
+    let deadline = Instant::now() + LEASE_WAIT;
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        match lock::take(site) {
+            Err(Error::Busy) if Instant::now() < deadline => std::thread::sleep(POLL),
+            taken => return taken.map(Some),
+        }
+    }
+}
+
 /// Keeps the refusal as the run's message, under the actions' lease.
 fn record(site: &Site, id: &str, detail: &str) {
-    let recorded = lock::take(site).and_then(|_lease| {
+    let recorded = lease(site, &AtomicBool::new(false)).and_then(|lease| {
+        let _lease = lease.ok_or(Error::Cancelled)?;
         let (mut store, mut run, session) = owned(site, id)?;
         run.message = Some(detail.to_owned());
         run.updated_at = Utc::now();

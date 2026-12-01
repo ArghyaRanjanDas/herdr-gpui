@@ -118,3 +118,49 @@ fn a_run_stopped_during_the_watch_is_not_sent_its_prompt_again() {
     assert!(first_answer::watch(&site, &run, &request().prompt, &cancelled).is_none());
     assert_eq!(prompts(dir.path()), 1);
 }
+
+/// Holds the actions' lease, as another dispatch starting its agent does,
+/// for `held`.
+fn hold_lease(site: &Site, held: std::time::Duration) -> std::thread::JoinHandle<()> {
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(site.database.with_extension("actions.lock"))
+        .unwrap();
+    file.try_lock().unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(held);
+        drop(file);
+    })
+}
+
+#[test]
+fn a_resend_waits_for_another_action_to_let_the_lease_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(dir.path(), "");
+    let run = perform_dispatch(&site, &request(), &AtomicBool::new(false)).unwrap();
+    // Longer than a lease is waited for at once, shorter than a resend waits.
+    let holder = hold_lease(&site, std::time::Duration::from_millis(1_500));
+    let error = first_answer::watch(&site, &run, &request().prompt, &AtomicBool::new(false));
+    holder.join().unwrap();
+    assert!(
+        matches!(error, Some(Error::PromptNotTaken { .. })),
+        "{error:?}"
+    );
+    assert_eq!(prompts(dir.path()), 2);
+}
+
+#[test]
+fn a_lease_never_let_go_tells_that_the_prompt_still_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(dir.path(), "");
+    let run = perform_dispatch(&site, &request(), &AtomicBool::new(false)).unwrap();
+    let holder = hold_lease(&site, std::time::Duration::from_secs(4));
+    let error = first_answer::watch(&site, &run, &request().prompt, &AtomicBool::new(false));
+    holder.join().unwrap();
+    assert!(
+        matches!(error, Some(Error::PromptNotTaken { .. })),
+        "{error:?}"
+    );
+    assert_eq!(prompts(dir.path()), 1);
+}
