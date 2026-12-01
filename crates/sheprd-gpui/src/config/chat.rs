@@ -2,6 +2,7 @@
 //!
 //! ```toml
 //! [chat]
+//! agents = ["pi"] # offer only these installed agents; left out, all of them
 //! auto_accept = false # opt in to allow permission requests in attached chats
 //! auto_convert = false
 //! glide = true
@@ -48,6 +49,7 @@
 //! such a paste into the composer as a `.txt` file; `long_message_*` shows
 //! such a sent message in the transcript as a button that opens it.
 
+mod agents;
 mod html;
 mod launcher;
 
@@ -55,6 +57,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+pub use agents::ChatAgents;
 pub use html::HtmlRender;
 pub use launcher::ChatLauncher;
 
@@ -76,6 +79,8 @@ const RESERVED: [&str; 1] = [crate::chat::PROGRAM_ENV];
 pub struct ChatConfig {
     /// Show persistent in-window modals, runbooks, diffs, and spotlights triggered by agents.
     pub agent_modals: bool,
+    /// The installed agents chats are offered with.
+    pub agents: ChatAgents,
     pub auto_accept: bool,
     /// Newly started terminal agents move into chats once settled.
     pub auto_convert: bool,
@@ -141,6 +146,7 @@ impl Default for ChatConfig {
     fn default() -> Self {
         Self {
             agent_modals: true,
+            agents: ChatAgents::default(),
             auto_accept: false,
             auto_convert: false,
             code_line_numbers: false,
