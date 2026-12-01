@@ -34,8 +34,10 @@ pub(crate) struct Dialog {
     /// picked for it in a chat, else its own default.
     model: Entity<SearchInput>,
     /// The models last picked in chats on this computer, read as the
-    /// dialog opens.
-    picks: model::Picks,
+    /// dialog opens; `None` until read.
+    picks: Option<model::Picks>,
+    /// Dispatch was pressed before the picks were read: it goes once they are.
+    submit_on_picks: bool,
     /// Another host to start on, by endpoint; the tab's own when `None`.
     pub(super) host: Option<String>,
     problem: Option<Problem>,
@@ -344,13 +346,14 @@ impl OrchestratorView {
             branch,
             extra,
             model,
-            picks: Vec::new(),
+            picks: None,
+            submit_on_picks: false,
             host: None,
             problem: None,
             review,
         });
         self.select_agent_host(cx);
-        self.load_picks(cx);
+        self.load_picks(window, cx);
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -364,7 +367,7 @@ impl OrchestratorView {
         open
     }
 
-    fn submit_dispatch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_dispatch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The dialog's item is in the active repository, which the dialog
         // made active when it opened.
         let (snapshot, workspace_id, terminals) = match self.repos.get(self.active) {
@@ -409,6 +412,11 @@ impl OrchestratorView {
         if !model.is_empty() && !valid_model(&model) {
             dialog.problem = Some(Problem::Model);
             cx.notify();
+            return;
+        }
+        if dialog.awaits_picks(here, &model) {
+            // Sent once the picks are read, so the saved model is not missed.
+            dialog.submit_on_picks = true;
             return;
         }
         let host = dialog.host.clone();

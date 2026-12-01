@@ -7,7 +7,7 @@
 
 use super::{Dialog, OrchestratorView};
 use crate::{orchestrator::actions::valid_model, teleport::AgentKind};
-use gpui::Context;
+use gpui::{Context, Window};
 use sheprd_chat_protocol::{Agent, picks};
 use std::path::Path;
 
@@ -41,9 +41,16 @@ impl Dialog {
     pub(super) fn picked_model(&self, here: bool) -> Option<&str> {
         let kind = self.kind.filter(|_| here && self.host.is_none())?;
         self.picks
+            .as_deref()?
             .iter()
             .find(|(picked, _)| *picked == kind)
             .map(|(_, model)| model.as_str())
+    }
+
+    /// Whether submitting now would miss a pick still being read: the
+    /// Model field is empty and the agent would start on this computer.
+    pub(super) fn awaits_picks(&self, here: bool, model: &str) -> bool {
+        self.picks.is_none() && here && self.host.is_none() && model.is_empty()
     }
 }
 
@@ -55,19 +62,24 @@ impl OrchestratorView {
             .is_some_and(sheprd_client::ConnectTarget::is_remote)
     }
 
-    /// Reads the models last picked in chats for the open dialog.
-    pub(super) fn load_picks(&self, cx: &mut Context<Self>) {
-        let Some(dir) = picks::dir() else {
-            return;
-        };
-        let reading = cx.background_executor().spawn(async move { read(&dir) });
-        cx.spawn(async move |this, cx| {
+    /// Reads the models last picked in chats for the open dialog, then
+    /// submits it when Dispatch was pressed while they were being read.
+    pub(super) fn load_picks(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = picks::dir();
+        let reading = cx
+            .background_executor()
+            .spawn(async move { dir.map(|dir| read(&dir)).unwrap_or_default() });
+        cx.spawn_in(window, async move |this, cx| {
             let picks = reading.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(dialog) = &mut this.dialog {
-                    dialog.picks = picks;
-                    cx.notify();
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(dialog) = &mut this.dialog else {
+                    return;
+                };
+                dialog.picks = Some(picks);
+                if std::mem::take(&mut dialog.submit_on_picks) {
+                    this.submit_dispatch(window, cx);
                 }
+                cx.notify();
             });
         })
         .detach();

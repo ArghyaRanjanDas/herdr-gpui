@@ -36,7 +36,8 @@ fn destination_inventory_reconciles_selection_and_ignores_other_hosts(cx: &mut T
                 branch: field.clone(),
                 extra: field.clone(),
                 model: field,
-                picks: Vec::new(),
+                picks: Some(Vec::new()),
+                submit_on_picks: false,
                 host: Some("remote".into()),
                 problem: None,
                 review: false,
@@ -82,7 +83,11 @@ fn an_empty_model_field_starts_the_agent_with_the_model_last_picked_here(cx: &mu
             branch: field.clone(),
             extra: field.clone(),
             model: field,
-            picks: vec![(AgentKind::Pi, "github-copilot/claude-opus-5.5".into())],
+            picks: Some(vec![(
+                AgentKind::Pi,
+                "github-copilot/claude-opus-5.5".into(),
+            )]),
+            submit_on_picks: false,
             host: None,
             problem: None,
             review: false,
@@ -99,5 +104,13 @@ fn an_empty_model_field_starts_the_agent_with_the_model_last_picked_here(cx: &mu
         dialog.kind = Some(AgentKind::Pi);
         dialog.host = Some("remote".into());
         assert_eq!(dialog.picked_model(true), None);
+        assert!(!dialog.awaits_picks(true, ""));
+        // Until the picks are read, an empty field waits for them here.
+        dialog.host = None;
+        dialog.picks = None;
+        assert_eq!(dialog.picked_model(true), None);
+        assert!(dialog.awaits_picks(true, ""));
+        assert!(!dialog.awaits_picks(true, "opus"));
+        assert!(!dialog.awaits_picks(false, ""));
     });
 }
