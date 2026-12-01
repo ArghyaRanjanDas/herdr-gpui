@@ -63,7 +63,7 @@ impl SheprdWindow {
             .text_size(px(frame.look.ui.size))
             .child(self.overview_summary(&frame.look, &sections, cx))
             .children(self.overview_host_filter(&frame.look, &every, cx))
-            .children(self.overview_batch(&frame.look, &every, cx))
+            .children(self.overview_batch(&frame.look, &sections, cx))
             .child(
                 div()
                     .flex()

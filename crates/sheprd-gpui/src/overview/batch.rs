@@ -11,7 +11,9 @@ impl SheprdWindow {
         let pick = row.pick();
         self.overview.menu = None;
         if range {
-            let sections = self.overview_sections(cx);
+            // Only the rows the page shows: a range never reaches a host
+            // the chips hide.
+            let sections = self.overview_page_sections(cx);
             let unfolded = self.overview.idle_open;
             self.overview.selection.extend(
                 &pick,

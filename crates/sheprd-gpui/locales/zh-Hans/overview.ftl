@@ -32,6 +32,7 @@ overview-checks-failed = 检查失败
 overview-checks-pending = 检查运行中
 overview-inspector-doing = 当前在做什么
 overview-inspector-output = 最近输出
+overview-inspector-replies = 回复
 overview-wakes = { $time }恢复提醒
 overview-woke = 已恢复提醒
 overview-run-failed = 运行失败：{ $title }

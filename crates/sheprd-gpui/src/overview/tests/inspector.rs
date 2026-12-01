@@ -1,8 +1,14 @@
 //! The inspector beside the list and the board, as a user clicks through.
 
-use super::page::{bounds, click, draw, fixture, row};
-use crate::overview::State;
+use super::page::{bounds, click, draw, fixture, row, window};
+use crate::{
+    overview::{State, selection::Pick},
+    sidebar::{ActivityPanel, layout_tests::fixture_remote},
+    state::ConnectionStatus,
+};
 use gpui::{Modifiers, VisualTestContext, px, size};
+use sheprd_client::protocol::AgentStatus;
+use std::sync::Arc;
 
 #[gpui::test]
 fn a_clicked_row_shows_in_the_inspector_in_place_of_the_host_column(cx: &mut gpui::TestAppContext) {
@@ -19,8 +25,9 @@ fn a_clicked_row_shows_in_the_inspector_in_place_of_the_host_column(cx: &mut gpu
     assert!(cx.debug_bounds("overview-inspector-where").is_some());
     assert!(cx.debug_bounds("overview-inspector-doing").is_some());
     assert!(cx.debug_bounds("overview-inspector-snooze").is_some());
-    // A working agent asks nothing.
+    // A working agent asks nothing, and takes a reply all the same.
     assert!(cx.debug_bounds("overview-inspector-asks").is_none());
+    assert!(cx.debug_bounds("overview-inspector-reply").is_some());
 
     click(cx, "overview-inspector-close");
     assert!(cx.debug_bounds("overview-inspector").is_none());
@@ -134,4 +141,75 @@ fn a_narrow_window_keeps_the_inspector_beside_a_readable_list(cx: &mut gpui::Tes
     let title = bounds(cx, format!("overview-title-{blocked}")).unwrap();
     assert!(title.size.width >= px(140.), "{title:?}");
     assert!(title.right() <= inspector.left());
+}
+
+#[gpui::test]
+fn a_range_picked_under_a_host_chip_leaves_other_hosts_out(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(cx);
+    // A remote whose finished agent sits between the local blocked and
+    // working ones in the page's order.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut remote = fixture_remote();
+            let mut shown = (**view.live.snapshot.as_ref().unwrap()).clone();
+            shown
+                .agents
+                .retain(|agent| agent.agent_status == AgentStatus::Done);
+            shown.agents[0].pane_id = "r0".into();
+            remote.live.snapshot = Some(Arc::new(shown));
+            remote.live.status = ConnectionStatus::Connected;
+            view.endpoints.push(remote);
+            view.show_activity_panel(ActivityPanel::Overview, window, cx);
+            view.poll_overview(cx);
+        })
+    });
+    draw(cx);
+    let local = cx.update(|_, cx| view.read(cx).endpoints[0].id.clone());
+    click(cx, format!("overview-host-filter-{local}"));
+    let (blocked, working) = (
+        row(&view, cx, State::Blocked),
+        row(&view, cx, State::Working),
+    );
+    let modifiers = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let at = bounds(cx, format!("overview-row-{blocked}"))
+        .unwrap()
+        .center();
+    cx.simulate_click(at, modifiers);
+    let at = bounds(cx, format!("overview-row-{working}"))
+        .unwrap()
+        .center();
+    cx.simulate_click(at, Modifiers::shift());
+    draw(cx);
+    let remote = Pick::Pane {
+        endpoint: "ssh:test".into(),
+        pane: "r0".into(),
+    };
+    cx.update(|_, cx| {
+        let picked = &view.read(cx).overview.selection;
+        assert!(!picked.contains(&remote), "the hidden host's agent");
+        // The local blocked, finished, and working agents.
+        assert_eq!(picked.len(), 3);
+    });
+}
+
+#[gpui::test]
+fn an_agent_that_closes_takes_its_inspector_with_it(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = fixture(cx);
+    let working = row(&view, cx, State::Working);
+    click(cx, format!("overview-row-{working}"));
+    assert!(cx.debug_bounds("overview-inspector").is_some());
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut shown = (**view.live.snapshot.as_ref().unwrap()).clone();
+            shown
+                .agents
+                .retain(|agent| agent.agent_status != AgentStatus::Working);
+            view.live.snapshot = Some(Arc::new(shown));
+            view.poll_overview(cx);
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("overview-inspector").is_none());
+    assert!(cx.debug_bounds("overview-hosts").is_some());
+    assert!(!cx.update(|_, cx| view.read(cx).overview.inspector.is_open()));
 }

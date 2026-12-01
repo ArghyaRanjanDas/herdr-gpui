@@ -139,6 +139,8 @@ pub(crate) struct Page {
     inspector_menu: bool,
     /// The end of the inspected agent's pane.
     output: Option<excerpt::Excerpt>,
+    /// The second `output` was last read in.
+    output_read: u64,
 }
 
 impl Default for Page {
@@ -171,6 +173,7 @@ impl Default for Page {
             inspector: Default::default(),
             inspector_menu: false,
             output: None,
+            output_read: 0,
         }
     }
 }
@@ -308,8 +311,15 @@ impl SheprdWindow {
     }
 
     fn poll_overview_at(&mut self, now: SystemTime, cx: &mut Context<Self>) {
-        // Panes draw between snapshots, so the inspector reads its every tick.
-        self.refresh_overview_output(cx);
+        // Panes draw between snapshots, so the inspector reads its pane
+        // again each second, not each frame.
+        let second = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        if second != self.overview.output_read {
+            self.overview.output_read = second;
+            self.refresh_overview_output(cx);
+        }
         if self.overview_inputs(now, cx) == self.overview.inputs {
             self.poll_overview_reopen(cx);
             return;
@@ -374,14 +384,29 @@ impl SheprdWindow {
         let revision = Marks::of(cx).map_or(0, Marks::revision);
         let sections = Sections::of(rows, Marks::of(cx), now);
         let unfolded = self.overview.idle_open;
-        if self
-            .overview
-            .selection
-            .retain(&sections.active(unfolded).map(Row::pick).collect::<Vec<_>>())
-        {
+        if self.overview.selection.retain(
+            &sections
+                .active(unfolded)
+                .filter(|row| {
+                    let shown = self.overview.host_filter.as_deref();
+                    shown.is_none_or(|endpoint| row.endpoint == endpoint)
+                })
+                .map(Row::pick)
+                .collect::<Vec<_>>(),
+        ) {
             if self.overview.selection.is_empty() {
                 self.overview.batch_menu = false;
             }
+            cx.notify();
+        }
+        // An agent that closed takes its inspector with it; the host
+        // column comes back.
+        if self.overview.inspector.is_open() && self.inspected_row(&sections).is_none() {
+            self.overview
+                .inspector
+                .set(false, crate::motion::now(), true);
+            self.overview.inspected = None;
+            self.overview.inspector_menu = false;
             cx.notify();
         }
         let (needing, working) = (sections.needing(), sections.working.len());

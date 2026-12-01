@@ -185,6 +185,10 @@ impl SheprdWindow {
             )
             .child(place_parts(look, row, false).text_size(look.small()))
             .child(self.overview_what(look, row, true).text_size(look.small()))
+            .children(self.overview_reply_notes(look, row, cx).map(|notes| {
+                let selector = format!("overview-card-notes-{}", row.key.selector());
+                notes.debug_selector(move || selector.clone())
+            }))
             .child(card_foot(frame, row))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let modifiers = event.modifiers();

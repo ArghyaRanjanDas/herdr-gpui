@@ -57,6 +57,8 @@ overview-checks-failed = Checks failed
 overview-checks-pending = Checks running
 overview-inspector-doing = What it is doing
 overview-inspector-output = Last output
+# The replies queued for the inspected agent.
+overview-inspector-replies = Replies
 
 # Row actions.
 overview-reopen = Reopen

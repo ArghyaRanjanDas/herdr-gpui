@@ -19,21 +19,32 @@ impl SheprdWindow {
         row: &Row,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let notes = self.overview_reply_notes(look, row, cx)?;
+        let selector = format!("overview-notes-{}", row.key.selector());
+        Some(
+            notes
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .pl(px(INSET))
+                .pr_2()
+                .pb_2(),
+        )
+    }
+
+    /// The replies queued for `row`'s agent, one line each, when it has
+    /// any: under a row, on a card, and in the inspector.
+    pub(super) fn overview_reply_notes(
+        &self,
+        look: &Look,
+        row: &Row,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let (endpoint, pane) = row.reply_pane()?;
         let replies: Vec<_> = self.overview.replies.of(endpoint, pane).cloned().collect();
         if replies.is_empty() {
             return None;
         }
-        let selector = format!("overview-notes-{}", row.key.selector());
-        let mut notes = div()
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .pl(px(INSET))
-            .pr_2()
-            .pb_2()
-            .flex()
-            .flex_col()
-            .gap_1();
+        let mut notes = div().flex().flex_col().gap_1();
         for reply in replies {
             notes = notes.child(self.overview_reply_line(look, reply, cx));
         }

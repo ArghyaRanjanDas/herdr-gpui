@@ -200,7 +200,8 @@ impl SheprdWindow {
             .overflow_y_scroll()
             .opacity(shown)
             .child(self.inspector_head(frame, row, shelf, cx))
-            .children(self.inspector_asks(look, row, shelf, cx))
+            .children(self.inspector_asks(look, row))
+            .children(self.inspector_replies(look, row, cx))
             .child(inspector_where(look, row))
             .child(self.inspector_doing(frame, row, shelf))
             .children(self.inspector_output(look, row));
@@ -297,14 +298,8 @@ impl SheprdWindow {
             )
     }
 
-    /// What a blocked agent asks, or why a run failed, with a way to answer.
-    fn inspector_asks(
-        &self,
-        look: &Look,
-        row: &Row,
-        shelf: Shelf,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    /// What a blocked agent asks, or why a run failed.
+    fn inspector_asks(&self, look: &Look, row: &Row) -> Option<Div> {
         let theme = look.theme;
         let lines: Vec<String> = match row.state {
             State::Blocked => self.overview_excerpt(row)?.clone(),
@@ -312,8 +307,6 @@ impl SheprdWindow {
             _ => return None,
         };
         let blocked = look.status(AgentStatus::Blocked);
-        let reply = row.clone();
-        let replies = shelf == Shelf::Active && row.reply_pane().is_some();
         Some(
             div().px_4().pb_3().child(
                 div()
@@ -330,27 +323,15 @@ impl SheprdWindow {
                         look.mono(line)
                             .whitespace_normal()
                             .text_color(rgb(theme.foreground))
-                    }))
-                    .when(replies, |asks| {
-                        asks.child(
-                            div().flex().child(
-                                pill(
-                                    "overview-inspector-reply".into(),
-                                    "icons/pencil.svg",
-                                    fl!("overview-reply"),
-                                    look,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.open_overview_reply(vec![reply.clone()], window, cx);
-                                    },
-                                )),
-                            ),
-                        )
-                    }),
+                    })),
             ),
         )
+    }
+
+    /// The replies queued for the agent, which can be cancelled here too.
+    fn inspector_replies(&self, look: &Look, row: &Row, cx: &mut Context<Self>) -> Option<Div> {
+        let notes = self.overview_reply_notes(look, row, cx)?;
+        Some(block(look, fl!("overview-inspector-replies")).child(notes))
     }
 
     fn inspector_doing(&self, frame: &Frame, row: &Row, shelf: Shelf) -> Div {
@@ -446,6 +427,21 @@ impl SheprdWindow {
                 look,
                 cx,
             ));
+        }
+        if row.reply_pane().is_some() {
+            let reply = row.clone();
+            foot = foot.child(
+                pill(
+                    "overview-inspector-reply".into(),
+                    "icons/pencil.svg",
+                    fl!("overview-reply"),
+                    look,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_overview_reply(vec![reply.clone()], window, cx);
+                })),
+            );
         }
         foot = foot
             .child(
