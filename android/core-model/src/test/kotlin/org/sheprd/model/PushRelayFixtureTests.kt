@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertArrayEquals
@@ -140,7 +141,11 @@ class PushRelayFixtureTests {
                 assertEquals(SealedAlert.Kind.QUESTION, alert.parsedKind)
                 assertNotNull(alert.permission)
                 assertEquals(7L, alert.permission!!.id)
-                assertEquals(4, alert.permission!!.options.size)
+                // The seal carries every option; the notification shows the first four.
+                assertEquals(
+                    expected["permission"]!!.jsonObject["options"]!!.jsonArray.size,
+                    alert.permission!!.options.size,
+                )
             }
             if (name == "notify/finished-pr.json") {
                 assertEquals(SealedAlert.Kind.TURN_ENDED, alert.parsedKind)
