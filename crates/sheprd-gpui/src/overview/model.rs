@@ -138,6 +138,11 @@ pub(crate) struct Row {
     pub identity: Option<String>,
     pub workspace: String,
     pub branch: Option<String>,
+    /// The repository, checkout, and folder the agent works in.
+    pub place: super::place::Place,
+    /// The words the agent's integration chose for its state, when they say
+    /// more than the state's name.
+    pub doing: Option<String>,
     /// The device's label.
     pub host: String,
     /// The device's endpoint id, which groups working rows by host.
@@ -305,10 +310,10 @@ pub(crate) fn agent_rows(
             let (checkout, workspace, branch) = checkout(snapshot, agent);
             let status = crate::sidebar::status_text(agent.agent_status);
             let label = crate::sidebar::state_label(agent, &status);
-            let detail = if label == status {
-                name.to_owned()
-            } else {
-                format!("{name} · {label}")
+            let doing = (label != status).then(|| label.clone().into_owned());
+            let detail = match &doing {
+                Some(label) => format!("{name} · {label}"),
+                None => name.to_owned(),
             };
             let pr = snapshot
                 .workspaces
@@ -324,6 +329,8 @@ pub(crate) fn agent_rows(
                 identity: agent.agent.clone(),
                 workspace,
                 branch,
+                place: super::place::Place::of(snapshot, agent),
+                doing,
                 host: endpoint.label.clone(),
                 endpoint: endpoint.id.clone(),
                 since: since.get(&endpoint.id, &agent.pane_id),

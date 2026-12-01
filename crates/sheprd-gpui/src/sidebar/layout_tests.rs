@@ -513,7 +513,7 @@ pub(crate) fn snapshot(workspace_count: usize) -> ClientShellSnapshot {
 
 /// A second enabled device for multi-host sidebar fixtures.
 #[cfg(test)]
-pub(super) fn fixture_remote() -> crate::endpoint::Endpoint {
+pub(crate) fn fixture_remote() -> crate::endpoint::Endpoint {
     crate::endpoint::Endpoint::new(
         "ssh:test".into(),
         "Remote".into(),
