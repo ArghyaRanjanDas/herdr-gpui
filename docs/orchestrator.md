@@ -82,17 +82,21 @@ what the agent does with its prompt (`actions/first_answer.rs`), reading its
 Herdr 1 pane or herdr-core terminal every two seconds for twenty:
 
 - An agent can start and then refuse its model at its first answer, as Copilot
-  refuses a model it does not offer the agent. A line that names the model and
-  says a provider refused it, and that the prompt itself does not hold, is told
+  refuses a model it does not offer the agent. A provider's API error (a
+  status code or error type) that names the model and says it is unavailable,
+  read while the agent is not working and not part of the prompt itself, is told
   as a failure banner naming the model and kept, cleaned and cut short, as the
   run's message. The run stays running, so the model can be switched in its
   pane.
 - A new pane can report the agent ready while the agent still drops what is
   typed. When the agent never said it was working and never showed the
-  prompt's opening, the prompt is sent once more, under the actions' lease and
-  only while the run is still running with the same agent, and watched again;
-  if it is still not taken, a banner says so. A prompt the agent showed or
-  worked on, or a run stopped meanwhile, is never sent it again.
+  prompt's opening, the prompt is sent once more, under the actions' lease
+  (waited for up to three minutes) and only while the run is still running with
+  the same agent and its output still shows nothing of the prompt, and watched
+  again; if it is still not taken, a banner says so. A prompt the agent showed
+  or worked on is never sent again, nor is one to a run stopped meanwhile. A
+  refusal is kept and told only while the run still runs with the agent that
+  printed it.
 
 ## Branches name their item
 

@@ -63,43 +63,45 @@ pub(crate) fn watch(site: &Site, id: &str, prompt: &str, cancelled: &AtomicBool)
     if seen == Seen::Nothing && !cancelled.load(Ordering::Relaxed) {
         // Typed into an agent that was not listening yet: send it once
         // more, under the lease, and only to the run's own agent while it
-        // runs, so a run stopped or moved meanwhile gets nothing.
+        // runs and still shows nothing of it, so a run stopped, moved, or
+        // given its task by hand while the lease was busy gets nothing.
         let resent = lease(site, cancelled).and_then(|lease| {
             let Some(_lease) = lease else {
-                return Ok(false);
+                return Ok(None);
             };
             if !still_running(site, id, &started) {
-                return Ok(false);
+                return Ok(None);
+            }
+            match look(&host, &started, prompt, cancelled) {
+                Seen::Nothing => {}
+                seen => return Ok(Some(seen)),
             }
             work::prompt(&host, &started, prompt, cancelled)?;
-            Ok(true)
+            Ok(Some(Seen::Nothing))
         });
-        match resent {
-            Ok(true) => {}
-            Ok(false) => return None,
+        seen = match resent {
+            Ok(Some(Seen::Nothing)) => first_answer(&host, &started, prompt, cancelled),
+            Ok(Some(seen)) => seen,
+            Ok(None) => return None,
             // Not sent again, so the person is told the agent still waits.
             Err(error) => {
                 tracing::warn!(category = "orchestrator", %error, "Could not send an untaken prompt again");
-                return still_running(site, id, &started)
-                    .then_some(Error::PromptNotTaken { agent: run.agent });
+                Seen::Nothing
             }
-        }
-        seen = first_answer(&host, &started, prompt, cancelled);
-    }
-    // A run stopped meanwhile is the person's to tell about.
-    if seen != Seen::Took && !still_running(site, id, &started) {
-        return None;
+        };
     }
     match seen {
         Seen::Refused(detail) => {
-            record(site, id, &detail);
-            Some(Error::ModelRefused {
+            record(site, id, &started, &detail).then_some(Error::ModelRefused {
                 agent: run.agent,
                 model: run.model,
                 detail,
             })
         }
-        Seen::Nothing if !cancelled.load(Ordering::Relaxed) => {
+        // A run stopped meanwhile is the person's to tell about.
+        Seen::Nothing
+            if !cancelled.load(Ordering::Relaxed) && still_running(site, id, &started) =>
+        {
             Some(Error::PromptNotTaken { agent: run.agent })
         }
         Seen::Took | Seen::Nothing => None,
@@ -140,18 +142,34 @@ fn first_answer(host: &Host, started: &Started, prompt: &str, cancelled: &Atomic
         if cancelled.load(Ordering::Relaxed) {
             return Seen::Nothing;
         }
-        let Ok(output) = work::recent_output(host, started, LINES, cancelled) else {
-            // Unknown, so nothing is sent again or told.
-            return Seen::Took;
-        };
-        if let Some(detail) = refusal(&output.text, prompt) {
-            return Seen::Refused(detail);
+        match look(host, started, prompt, cancelled) {
+            Seen::Refused(detail) => return Seen::Refused(detail),
+            Seen::Took => took = true,
+            Seen::Nothing => {}
         }
-        took |= output.working || shows(&output.text, prompt);
         if Instant::now() + POLL > deadline {
             return if took { Seen::Took } else { Seen::Nothing };
         }
         std::thread::sleep(POLL);
+    }
+}
+
+/// What the agent's output shows now. An output that cannot be read counts
+/// as taken: unknown, so nothing is sent again or told.
+fn look(host: &Host, started: &Started, prompt: &str, cancelled: &AtomicBool) -> Seen {
+    let Ok(output) = work::recent_output(host, started, LINES, cancelled) else {
+        return Seen::Took;
+    };
+    // An agent at work has taken its prompt; what it prints meanwhile, such
+    // as a tool's error, is not a refusal of its model.
+    if output.working {
+        Seen::Took
+    } else if let Some(detail) = refusal(&output.text, prompt) {
+        Seen::Refused(detail)
+    } else if shows(&output.text, prompt) {
+        Seen::Took
+    } else {
+        Seen::Nothing
     }
 }
 
@@ -171,18 +189,26 @@ fn lease(site: &Site, cancelled: &AtomicBool) -> Result<Option<std::fs::File>, E
     }
 }
 
-/// Keeps the refusal as the run's message, under the actions' lease.
-fn record(site: &Site, id: &str, detail: &str) {
+/// Keeps the refusal as the run's message, under the actions' lease;
+/// whether to tell it. A run stopped, restarted, or moved meanwhile keeps
+/// its own message and is not told another agent's refusal.
+fn record(site: &Site, id: &str, started: &Started, detail: &str) -> bool {
     let recorded = lease(site, &AtomicBool::new(false)).and_then(|lease| {
         let _lease = lease.ok_or(Error::Cancelled)?;
+        if !still_running(site, id, started) {
+            return Ok(false);
+        }
         let (mut store, mut run, session) = owned(site, id)?;
         run.message = Some(detail.to_owned());
         run.updated_at = Utc::now();
-        store.update_run(&run, session.as_ref())
+        store.update_run(&run, session.as_ref())?;
+        Ok(true)
     });
-    if let Err(error) = recorded {
+    recorded.unwrap_or_else(|error| {
         tracing::warn!(category = "orchestrator", %error, "Could not keep a refused model on its run");
-    }
+        // Still told: the agent refused, even if its run could not keep it.
+        true
+    })
 }
 
 /// A line of output without what a TUI draws before it: borders, prompt
@@ -214,7 +240,7 @@ fn refusal(output: &str, prompt: &str) -> Option<String> {
         .map(|line| sheprd_client::text::safe_text(line, MAX_DETAIL))
 }
 
-/// Whether `line` reads as a provider refusing the model: an error that
+/// Whether `line` reads as a provider refusing the model: an API error that
 /// names the model and says it is unavailable.
 fn refuses_model(line: &str) -> bool {
     let line = line.to_ascii_lowercase();
@@ -228,9 +254,22 @@ fn refuses_model(line: &str) -> bool {
     {
         return true;
     }
-    let failed = ["error", "status 4", "(400)", "(403)", "(404)"]
-        .iter()
-        .any(|word| line.contains(word));
+    // A provider's answer, not a tool's: "Error: file not found in
+    // model.rs" from a command the agent ran is not a refusal.
+    let failed = [
+        "api error",
+        "status 4",
+        "(400)",
+        "(403)",
+        "(404)",
+        "400:",
+        "403:",
+        "404:",
+        "invalid_request_error",
+        "not_found_error",
+    ]
+    .iter()
+    .any(|word| line.contains(word));
     let refused = [
         "not available",
         "not supported",

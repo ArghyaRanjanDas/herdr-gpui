@@ -119,15 +119,29 @@ fn a_run_stopped_during_the_watch_is_not_sent_its_prompt_again() {
     assert_eq!(prompts(dir.path()), 1);
 }
 
-/// Holds the actions' lease, as another dispatch starting its agent does,
-/// for `held`.
-fn hold_lease(site: &Site, held: std::time::Duration) -> std::thread::JoinHandle<()> {
+/// The actions' lease, taken as another action does. A process another
+/// test spawns can inherit the file for a moment, so this retries.
+fn take_lease(site: &Site) -> std::fs::File {
     let file = std::fs::File::options()
         .read(true)
         .write(true)
         .open(site.database.with_extension("actions.lock"))
         .unwrap();
-    file.try_lock().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while file.try_lock().is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the lease stayed busy"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    file
+}
+
+/// Holds the actions' lease, as another dispatch starting its agent does,
+/// for `held`.
+fn hold_lease(site: &Site, held: std::time::Duration) -> std::thread::JoinHandle<()> {
+    let file = take_lease(site);
     std::thread::spawn(move || {
         std::thread::sleep(held);
         drop(file);
@@ -163,4 +177,55 @@ fn a_lease_never_let_go_tells_that_the_prompt_still_waits() {
         "{error:?}"
     );
     assert_eq!(prompts(dir.path()), 1);
+}
+
+#[test]
+fn a_task_given_by_hand_while_the_lease_was_busy_is_not_sent_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(dir.path(), "");
+    let run = perform_dispatch(&site, &request(), &AtomicBool::new(false)).unwrap();
+    let holder = hold_lease(&site, std::time::Duration::from_millis(1_500));
+    let screen = dir.path().join("home/screen");
+    let typed = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1_000));
+        std::fs::write(screen, format!("> {}\n", request().prompt)).unwrap();
+    });
+    let error = first_answer::watch(&site, &run, &request().prompt, &AtomicBool::new(false));
+    holder.join().unwrap();
+    typed.join().unwrap();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(prompts(dir.path()), 1);
+}
+
+#[test]
+fn a_refusal_is_not_kept_or_told_for_a_run_stopped_while_the_lease_was_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(dir.path(), "");
+    let run = perform_dispatch(&site, &request(), &AtomicBool::new(false)).unwrap();
+    std::fs::write(
+        dir.path().join("home/screen"),
+        "Error: 400 model_not_available\n",
+    )
+    .unwrap();
+    let file = take_lease(&site);
+    let database = site.database.clone();
+    let holder = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1_200));
+        // Stopped by another action holding the lease meanwhile.
+        let mut store = Store::open(&database).unwrap();
+        let mut stopped = store.runs().unwrap().remove(0);
+        let session = store.sessions().unwrap().pop();
+        stopped.state = RunState::Cancelled;
+        store.update_run(&stopped, session.as_ref()).unwrap();
+        drop(file);
+    });
+    let error = first_answer::watch(&site, &run, &request().prompt, &AtomicBool::new(false));
+    holder.join().unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let kept = Store::open(&site.database)
+        .unwrap()
+        .runs()
+        .unwrap()
+        .remove(0);
+    assert_eq!(kept.message, None);
 }
