@@ -169,7 +169,7 @@ fn cells_hand_their_state_and_data_to_the_layout() {
     };
     let recorder = Recorder::default();
     let workspace = || {
-        RowData::Workspace(WorkspaceRow {
+        RowData::Workspace(Box::new(WorkspaceRow {
             workspace: &snapshot.workspaces[0],
             label: "herdr",
             tree: RowTree::None,
@@ -182,7 +182,7 @@ fn cells_hand_their_state_and_data_to_the_layout() {
             closed: false,
             status: snapshot.workspaces[0].status,
             lines: vec![],
-        })
+        }))
     };
     let _ = Cell::new(&recorder, workspace(), &cx).row();
     let _ = Cell::new(&recorder, workspace(), &cx).selected(true).row();

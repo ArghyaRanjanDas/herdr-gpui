@@ -130,7 +130,7 @@ pub(super) struct AgentRow<'a> {
 
 /// What a row shows.
 pub(super) enum RowData<'a> {
-    Workspace(WorkspaceRow<'a>),
+    Workspace(Box<WorkspaceRow<'a>>),
     Agent(AgentRow<'a>),
 }
 
@@ -214,6 +214,7 @@ impl<'a> Cell<'a> {
     pub(super) fn row(self) -> Div {
         let (row, rail) = match self.data {
             RowData::Workspace(row) => {
+                let row = *row;
                 let rail = (!row.removing)
                     .then(|| self.cx.indicators.rail(row.status, row.label))
                     .flatten();

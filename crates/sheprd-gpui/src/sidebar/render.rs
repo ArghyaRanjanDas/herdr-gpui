@@ -542,7 +542,7 @@ impl SheprdWindow {
                         });
                     let element = Cell::new(
                         rows,
-                        RowData::Workspace(WorkspaceRow {
+                        RowData::Workspace(Box::new(WorkspaceRow {
                             workspace,
                             label,
                             tree,
@@ -595,7 +595,7 @@ impl SheprdWindow {
                             closed: closed_project,
                             status: shown_status,
                             lines,
-                        }),
+                        })),
                         &row_cx,
                     )
                     .selected(focused)

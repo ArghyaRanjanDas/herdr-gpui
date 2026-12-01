@@ -293,10 +293,7 @@ fn closed_folder_renders_closed_mark_and_keeps_clickable_merged_pr_link(
         cx.debug_bounds("workspace-closed").is_some(),
         "closed folder row must draw the dashed closed-folder mark"
     );
-    let pr_link = cx
-        .debug_bounds("pr-link-memory")
-        .expect("closed folder row must draw a clickable PR link badge")
-        .center();
+    let pr_link = cx.debug_bounds("pr-link-memory").unwrap().center();
     cx.simulate_click(pr_link, Default::default());
     assert_eq!(cx.opened_url().as_deref(), Some(url));
 
@@ -321,10 +318,7 @@ fn closed_folder_renders_closed_mark_and_keeps_clickable_merged_pr_link(
         });
         window.draw(cx).clear(cx);
     });
-    let card = cx
-        .debug_bounds("workspace-pr-card")
-        .expect("closed folder popover must render its kept PR card")
-        .center();
+    let card = cx.debug_bounds("workspace-pr-card").unwrap().center();
     cx.simulate_click(card, Default::default());
     assert_eq!(cx.opened_url().as_deref(), Some(url));
 }

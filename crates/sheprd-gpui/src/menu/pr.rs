@@ -292,6 +292,7 @@ impl SheprdWindow {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn update_workspace_pr(&mut self) -> bool {
         self.update_workspace_pr_with_closed(&[])
     }

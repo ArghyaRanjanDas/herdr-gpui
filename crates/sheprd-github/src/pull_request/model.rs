@@ -203,7 +203,7 @@ impl SavedPullRequest {
                 .url
                 .chars()
                 .any(|ch| ch.is_control() || ch.is_whitespace())
-            && self.title.len() <= 512
+            && self.title.chars().count() <= 512
             && !self.title.chars().any(char::is_control)
             && self.head_ref_name.len() <= 1024
             && !self.head_ref_name.chars().any(char::is_control)

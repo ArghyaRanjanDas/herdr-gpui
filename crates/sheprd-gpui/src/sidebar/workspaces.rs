@@ -446,6 +446,7 @@ fn workspace_git_input(workspace: &Workspace) -> Option<crate::pull_request::Inp
 /// `pr` pairs the PR cache with the view of the device the row is on, whether
 /// or not it is selected, and is `None` for a device whose pull requests are
 /// not looked up. Any workspace, Git checkout or not, carries its muted mark.
+#[cfg(test)]
 pub(super) fn workspace_badge(
     workspace: &Workspace,
     pr: Option<(&crate::pull_request::Cache, &crate::pull_request::View)>,

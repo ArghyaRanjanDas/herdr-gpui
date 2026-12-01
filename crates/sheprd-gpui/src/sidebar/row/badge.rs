@@ -176,8 +176,7 @@ impl RowBadge {
         font: &FontConfig,
         theme: &Theme,
         layout: &SidebarMetrics,
-        details: bool,
-        closed: bool,
+        (details, closed): (bool, bool),
     ) -> Div {
         let chipped = self.chipped(layout);
         let shown_counts = self.shown_counts(layout).is_some();

@@ -107,7 +107,7 @@ fn the_largest_valid_closed_project_list_fits_the_read_limit() {
             pr: Some(crate::pull_request::SavedPullRequest {
                 number: u64::MAX,
                 url: format!("https://github.com/org/repo/pull/{}", "1".repeat(2000)),
-                title: "\\".repeat(512),
+                title: "あ".repeat(512),
                 state: crate::pull_request::State::Merged,
                 is_draft: false,
                 head_ref_name: branch.clone(),
@@ -242,6 +242,14 @@ fn closed_projects_persist_and_validate_merged_pr_links() {
         &workspace(project_dir().as_str(), "memory"),
         Some(merged.clone()),
     );
+
+    // Non-ASCII titles up to 512 characters (over 512 bytes) remain valid.
+    let mut non_ascii = merged.clone();
+    non_ascii.title = "あ".repeat(200);
+    assert!(non_ascii.title.len() > 512);
+    assert!(non_ascii.valid());
+    assert!(store.update_closed_project_pr(&scope, &id, non_ascii));
+    assert!(store.update_closed_project_pr(&scope, &id, merged.clone()));
 
     // Round-trip through JSON and verify invalid PR URLs are rejected.
     let bytes = serde_json::to_vec(&SavedClosedProjects {

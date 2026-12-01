@@ -817,8 +817,14 @@ pub(super) fn row(
         // The collapse column comes first so the badge can hug the row's edge.
         .when_some(arrow, |row, arrow| row.child(arrow))
         .when_some(badge, |row, badge| {
-            let element =
-                badge.element(key, badge_width, font, theme, &layout, show_detail, closed);
+            let element = badge.element(
+                key,
+                badge_width,
+                font,
+                theme,
+                &layout,
+                (show_detail, closed),
+            );
             if badge_first >= badge_width {
                 return row.child(element);
             }
