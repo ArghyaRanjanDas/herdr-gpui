@@ -104,8 +104,13 @@ fn a_pane_that_cannot_be_read_ends_the_watch_at_once() {
     let started = std::time::Instant::now();
     assert!(first_answer::watch(&site, &run, "", &AtomicBool::new(false)).is_none());
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
-    // Nothing is known, so nothing is sent again.
+    // Nothing is known, so nothing is sent again, and it is read only once.
     assert_eq!(prompts(dir.path()), 1);
+    let reads = calls(dir.path())
+        .iter()
+        .filter(|call| call.starts_with("pane read p9 "))
+        .count();
+    assert_eq!(reads, 1);
 }
 
 #[test]

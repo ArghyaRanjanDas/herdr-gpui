@@ -49,8 +49,11 @@ enum Seen {
     Refused(String),
     /// It worked or showed the prompt.
     Took,
-    /// Neither, or its output could not be read.
+    /// Neither.
     Nothing,
+    /// Its output could not be read, as for a pane closed meanwhile: not
+    /// known, so nothing is sent again or told.
+    Unknown,
 }
 
 /// Watches run `id`'s agent answer `prompt`; the failure to tell, if any.
@@ -104,7 +107,7 @@ pub(crate) fn watch(site: &Site, id: &str, prompt: &str, cancelled: &AtomicBool)
         {
             Some(Error::PromptNotTaken { agent: run.agent })
         }
-        Seen::Took | Seen::Nothing => None,
+        Seen::Took | Seen::Unknown | Seen::Nothing => None,
     }
 }
 
@@ -134,7 +137,7 @@ fn still_running(site: &Site, id: &str, started: &Started) -> bool {
 }
 
 /// Reads the agent's output until a refusal or the deadline. A read that
-/// fails, as for a pane closed meanwhile, ends the watch with what was seen.
+/// fails, as for a pane closed meanwhile, ends the watch at once as unknown.
 fn first_answer(host: &Host, started: &Started, prompt: &str, cancelled: &AtomicBool) -> Seen {
     let deadline = Instant::now() + WATCH;
     let mut took = false;
@@ -143,7 +146,7 @@ fn first_answer(host: &Host, started: &Started, prompt: &str, cancelled: &Atomic
             return Seen::Nothing;
         }
         match look(host, started, prompt, cancelled) {
-            Seen::Refused(detail) => return Seen::Refused(detail),
+            seen @ (Seen::Refused(_) | Seen::Unknown) => return seen,
             Seen::Took => took = true,
             Seen::Nothing => {}
         }
@@ -154,11 +157,10 @@ fn first_answer(host: &Host, started: &Started, prompt: &str, cancelled: &Atomic
     }
 }
 
-/// What the agent's output shows now. An output that cannot be read counts
-/// as taken: unknown, so nothing is sent again or told.
+/// What the agent's output shows now.
 fn look(host: &Host, started: &Started, prompt: &str, cancelled: &AtomicBool) -> Seen {
     let Ok(output) = work::recent_output(host, started, LINES, cancelled) else {
-        return Seen::Took;
+        return Seen::Unknown;
     };
     // An agent at work has taken its prompt; what it prints meanwhile, such
     // as a tool's error, is not a refusal of its model.
