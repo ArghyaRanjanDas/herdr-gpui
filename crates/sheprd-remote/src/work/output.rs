@@ -42,9 +42,10 @@ pub fn recent_output(
     let lines = lines.to_string();
     match started {
         Started::Herdr1 { pane_id } => {
+            // Started directly on this machine, so Windows reads it too.
             let text = host
-                .capture(
-                    &Host::herdr_line(&[
+                .herdr_exec(
+                    &[
                         "pane",
                         "read",
                         pane_id,
@@ -52,12 +53,13 @@ pub fn recent_output(
                         "recent-unwrapped",
                         "--lines",
                         &lines,
-                    ]),
+                    ],
+                    Host::QUERY_IDLE,
                     cancelled,
                 )
                 .map_err(script(Step::Read))?;
             let status = host
-                .capture(&Host::herdr_line(&["pane", "get", pane_id]), cancelled)
+                .herdr_exec(&["pane", "get", pane_id], Host::QUERY_IDLE, cancelled)
                 .map_err(script(Step::Read))?;
             let status: Envelope<PaneResult> =
                 serde_json::from_slice(status.trim_ascii()).map_err(decode)?;
