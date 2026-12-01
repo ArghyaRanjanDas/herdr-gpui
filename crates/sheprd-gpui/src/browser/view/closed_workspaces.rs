@@ -503,9 +503,25 @@ impl SheprdWindow {
             });
         }
         if retain_projects && closed.iter().any(|workspace| !workspace.tabs.is_empty()) {
+            let pr_view = self
+                .endpoints
+                .iter()
+                .position(|host| crate::browser::scope(host) == *scope)
+                .and_then(|index| self.endpoint_pr_view(index));
+            let remembered: Vec<_> = closed
+                .iter()
+                .filter(|workspace| !workspace.tabs.is_empty())
+                .map(|workspace| {
+                    let pr = pr_view
+                        .as_ref()
+                        .and_then(|view| self.cached_workspace_pr(view, workspace))
+                        .map(|pr| crate::pull_request::SavedPullRequest::from_pr(&pr));
+                    (workspace, pr)
+                })
+                .collect();
             Store::update(cx, |store| {
-                for workspace in closed.iter().filter(|workspace| !workspace.tabs.is_empty()) {
-                    store.remember_closed_project(scope, boot, workspace);
+                for (workspace, pr) in remembered {
+                    store.remember_closed_project(scope, boot, workspace, pr);
                 }
             });
             changed = true;

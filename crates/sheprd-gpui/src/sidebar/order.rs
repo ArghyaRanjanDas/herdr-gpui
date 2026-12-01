@@ -85,14 +85,23 @@ impl SheprdWindow {
         .2
     }
 
-    /// Whether `id` names a retained project rather than a live daemon space.
-    pub(crate) fn is_closed_project_row(&self, endpoint: &str, id: &str, cx: &App) -> bool {
-        let Some(endpoint) = self.endpoints.iter().find(|host| host.id == endpoint) else {
-            return false;
-        };
+    /// The retained project record for `id`, if it is a closed folder row.
+    pub(crate) fn closed_project(
+        &self,
+        endpoint: &str,
+        id: &str,
+        cx: &App,
+    ) -> Option<crate::browser::ClosedProject> {
+        let endpoint = self.endpoints.iter().find(|host| host.id == endpoint)?;
         let scope = crate::browser::scope(endpoint);
         cx.try_global::<crate::browser::Store>()
-            .is_some_and(|store| store.closed_project(&scope, id).is_some())
+            .and_then(|store| store.closed_project(&scope, id))
+            .cloned()
+    }
+
+    /// Whether `id` names a retained project rather than a live daemon space.
+    pub(crate) fn is_closed_project_row(&self, endpoint: &str, id: &str, cx: &App) -> bool {
+        self.closed_project(endpoint, id, cx).is_some()
     }
 
     /// Opens a retained project from its Spaces row, or focuses a live space.

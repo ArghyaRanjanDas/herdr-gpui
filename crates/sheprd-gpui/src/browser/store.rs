@@ -233,6 +233,10 @@ pub(crate) struct ClosedProject {
     pub(crate) branch: Option<String>,
     #[serde(default)]
     pub(crate) worktree: Option<ClosedProjectWorktree>,
+    /// Last known pull request for this checkout so merged PR links stay
+    /// reachable after the folder's terminal tabs close.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pr: Option<crate::pull_request::SavedPullRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +277,10 @@ impl ClosedProject {
                     && tree.label.chars().count() <= sheprd_session::saved::MAX_LABEL_CHARS
                     && !tree.label.chars().any(char::is_control)
             })
+            && self
+                .pr
+                .as_ref()
+                .is_none_or(crate::pull_request::SavedPullRequest::valid)
     }
 
     pub(crate) fn workspace(&self) -> sheprd_session::Workspace {

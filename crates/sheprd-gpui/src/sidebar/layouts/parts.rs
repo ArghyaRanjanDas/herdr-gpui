@@ -10,7 +10,7 @@
 use super::super::{
     cell::{RowContext, RowState},
     glyph_width, label_text, line_height,
-    row::{self, Counts, PrBadge, RowIcon, RowLift, removing_dot},
+    row::{self, Counts, PrBadge, RowIcon, RowLift, closed_mark, removing_dot},
     status_indicator,
     tokens::ResolvedToken,
 };
@@ -306,9 +306,15 @@ pub(super) fn icon(path: impl Into<SharedString>, size: f32, color: u32) -> AnyE
     crate::icons::icon(path, size, color)
 }
 
-/// The status dot, or the pulse that replaces it while a checkout is deleted.
-/// Unlike the Herdr row's, it carries no offset: a line centers it.
-pub(super) fn status(status: AgentStatus, removing: bool, cx: &RowContext<'_>) -> Div {
+/// The status dot, the dashed ring of a retained closed folder, or the pulse
+/// that replaces it while a checkout is deleted. Unlike the Herdr row's, it
+/// carries no offset: a line centers it.
+pub(super) fn status(
+    status: AgentStatus,
+    removing: bool,
+    closed: bool,
+    cx: &RowContext<'_>,
+) -> Div {
     if removing {
         div()
             .w(px(cx.indicators.width(cx.font)))
@@ -316,24 +322,28 @@ pub(super) fn status(status: AgentStatus, removing: bool, cx: &RowContext<'_>) -
             .flex()
             .justify_center()
             .child(removing_dot("worktree-removing", cx.font, cx.theme))
+    } else if closed {
+        closed_mark(cx.font, cx.status_indicators(), cx.theme).mt_0()
     } else {
         status_indicator(status, cx.font, cx.status_indicators()).mt_0()
     }
 }
 
 /// What a configured row shows in its status slot: the removal pulse, the
-/// mark its leading `state_icon` styles, or nothing. Both sit on the first
-/// line, so the slot suits a line whose pieces align to its top.
+/// closed-folder ring, the mark its leading `state_icon` styles, or nothing.
+/// Both sit on the first line, so the slot suits a line whose pieces align to
+/// its top.
 pub(super) fn configured_status(
     lines: &[Vec<ResolvedToken>],
     status: AgentStatus,
     removing: bool,
+    closed: bool,
     cx: &RowContext<'_>,
 ) -> Option<Div> {
-    if removing {
+    if removing || closed {
         return Some(first_line(
             cx.indicators.width(cx.font),
-            self::status(status, true, cx),
+            self::status(status, removing, closed, cx),
             cx,
         ));
     }
@@ -405,16 +415,38 @@ pub(super) fn counts(key: &str, counts: &Counts, glyph: f32, colors: (u32, u32))
 }
 
 /// The pull request's number beside a branch mark, both in its state color,
-/// and the width it needs at `size`.
-pub(super) fn pr_number(key: &str, pr: &PrBadge, size: f32, glyph: f32) -> (f32, Div) {
-    let element = div()
-        .debug_selector(|| format!("pr-{key}"))
+/// and the width it needs at `size`. On a closed folder row, clicking the
+/// badge opens the pull request directly without reopening the folder.
+pub(super) fn pr_number(
+    key: &str,
+    pr: &PrBadge,
+    size: f32,
+    glyph: f32,
+    closed: bool,
+) -> (f32, Div) {
+    let inner = div()
         .row()
         .items_center()
         .gap(px(3.))
         .text_color(rgb(pr.color))
         .child(icon("icons/git-branch.svg", size, pr.color))
         .child(label_text(&pr.label));
+    let element = if closed && let Some(url) = pr.url.clone() {
+        let id = format!("pr-link-{key}-{url}");
+        div().debug_selector(|| format!("pr-{key}")).child(
+            inner
+                .id(SharedString::from(id))
+                .debug_selector(|| format!("pr-link-{key}"))
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&url);
+                }),
+        )
+    } else {
+        inner.debug_selector(|| format!("pr-{key}"))
+    };
     let width = size + 3. + (row::visible_chars(&pr.label) as f32 * glyph).ceil();
     (width, element)
 }

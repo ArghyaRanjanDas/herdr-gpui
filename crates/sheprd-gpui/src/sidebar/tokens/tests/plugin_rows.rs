@@ -53,6 +53,7 @@ fn a_home_mark_in_a_workspace_label_makes_its_row_the_group_head() {
                 label,
                 branch: Some("main"),
                 status: AgentStatus::Idle,
+                closed: false,
                 ahead_behind: None,
                 tokens: &[],
                 indented: false,

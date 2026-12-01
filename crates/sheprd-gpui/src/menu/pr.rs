@@ -55,7 +55,16 @@ impl SheprdWindow {
 
     pub(super) fn refresh_workspace_pr(&mut self) {
         self.menu.pr.clear();
+        let retained_pr = self
+            .menu
+            .target
+            .as_ref()
+            .filter(|target| target.retained)
+            .and_then(|target| target.retained_pr.clone());
         if !self.pr_signed_in() {
+            if let Some(saved) = retained_pr {
+                self.menu.pr.value = Some(saved.to_pull_request());
+            }
             return;
         }
         let result = (|| {
@@ -91,6 +100,12 @@ impl SheprdWindow {
                     .present(&input, &mut self.menu.pr, std::time::Instant::now());
             }
             Err(error) => self.menu.pr.message = Some(error.to_string()),
+        }
+        if self.menu.pr.value.is_none()
+            && let Some(saved) = retained_pr
+        {
+            self.menu.pr.value = Some(saved.to_pull_request());
+            self.menu.pr.message = None;
         }
     }
 
@@ -163,6 +178,13 @@ impl SheprdWindow {
                 .menu
                 .target
                 .as_ref()
+                .is_some_and(|target| target.retained)
+            {
+                true
+            } else if self
+                .menu
+                .target
+                .as_ref()
                 .is_some_and(|target| target.keeper == sheprd_session::Keeper::App)
             {
                 self.kept_pr_workspace().is_some()
@@ -215,6 +237,29 @@ impl SheprdWindow {
             .target
             .as_ref()
             .ok_or(crate::Error::StaleWorkspace)?;
+        // Retained closed folders have no live snapshot row; look them up
+        // through their saved repository key or local checkout path.
+        if target.retained {
+            if let Some(tree) = target.worktree.as_ref() {
+                return Ok(crate::pull_request::key_input_on(
+                    &tree.key,
+                    target.branch.as_deref(),
+                    origin,
+                )?);
+            }
+            if *origin == Origin::Local
+                && let super::workspace::Source::Directory(cwd) = &target.source
+                && let Some(branch) = target.branch.as_deref()
+            {
+                crate::worktree::validate_branch(branch)?;
+                return Ok(Input {
+                    checkout: Some(cwd.clone()),
+                    repo_key: None,
+                    branch: branch.to_owned(),
+                });
+            }
+            return Err(sheprd_github::pull_request::Error::Metadata.into());
+        }
         // Git named the kept workspace on its own host, without an H1 snapshot.
         if target.keeper == sheprd_session::Keeper::App {
             let workspace = self
@@ -247,14 +292,26 @@ impl SheprdWindow {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn update_workspace_pr(&mut self) -> bool {
+        self.update_workspace_pr_with_closed(&[])
+    }
+
+    pub(crate) fn update_workspace_pr_with_closed(&mut self, closed: &[Input]) -> bool {
         let mut changed = false;
         if !self.pr_signed_in() {
             self.menu.pr_cache.clear();
-            self.menu.pr.clear();
-            if self.menu.workspace_selected == Some(WorkspaceMenuAction::PullRequest) {
-                self.menu.workspace_selected = None;
-                changed = true;
+            let keeping_retained = self
+                .menu
+                .target
+                .as_ref()
+                .is_some_and(|target| target.retained && target.retained_pr.is_some());
+            if !keeping_retained {
+                self.menu.pr.clear();
+                if self.menu.workspace_selected == Some(WorkspaceMenuAction::PullRequest) {
+                    self.menu.workspace_selected = None;
+                    changed = true;
+                }
             }
             return changed;
         }
@@ -264,6 +321,7 @@ impl SheprdWindow {
             (self.live.status.is_connected() && self.live.snapshot.is_some())
                 || !kept.is_empty()
                 || core.is_some()
+                || !closed.is_empty()
         });
         if let Some(origin) = origin {
             changed |= self.sync_pr_scope();
@@ -286,6 +344,7 @@ impl SheprdWindow {
                     self.menu.pr_cache.retain(|input| {
                         core.as_ref() == Some(input)
                             || kept.iter().any(|(_, kept)| kept == input)
+                            || closed.iter().any(|retained| retained == input)
                             || snapshot.workspaces.iter().any(|workspace| {
                                 snapshot_workspace_input(snapshot, workspace, &origin)
                                     .is_ok_and(|candidate| &candidate == input)
@@ -316,21 +375,30 @@ impl SheprdWindow {
                     // The shown herdr-core pane's checkout is asked first, as
                     // the workspace being looked at is.
                     let kept = kept.iter().map(|(_, input)| input.clone());
-                    self.menu
-                        .pr_cache
-                        .schedule(core.clone().into_iter().chain(inputs).chain(kept), now);
+                    self.menu.pr_cache.schedule(
+                        core.clone()
+                            .into_iter()
+                            .chain(inputs)
+                            .chain(kept)
+                            .chain(closed.iter().cloned()),
+                        now,
+                    );
                 }
             } else if self.menu.pr_cache.scan_due(now) {
-                // Only the workspaces the app keeps for Herdr 2, and the
-                // checkout of the herdr-core pane the window shows, which is
-                // asked again while it is looked at.
+                // Only the workspaces the app keeps for Herdr 2, the checkout
+                // of the herdr-core pane the window shows, and retained closed
+                // folders whose PRs are not yet merged.
                 if let Some(input) = &core {
                     self.menu.pr_cache.expire_viewed(input, now);
                 }
                 let kept = kept.into_iter().map(|(_, input)| input);
-                self.menu
-                    .pr_cache
-                    .schedule(core.clone().into_iter().chain(kept), now);
+                self.menu.pr_cache.schedule(
+                    core.clone()
+                        .into_iter()
+                        .chain(kept)
+                        .chain(closed.iter().cloned()),
+                    now,
+                );
             }
             changed |= self.menu.pr_cache.poll(now);
         } else {
@@ -357,12 +425,130 @@ impl SheprdWindow {
     }
 
     pub(super) fn open_workspace_pr(&self, cx: &mut Context<Self>) {
-        if self.pr_signed_in()
+        let retained_pr = self
+            .menu
+            .target
+            .as_ref()
+            .is_some_and(|target| target.retained && target.retained_pr.is_some());
+        if (self.pr_signed_in() || retained_pr)
             && self.workspace_pr_target_current()
             && let Some(pr) = &self.menu.pr.value
         {
             cx.open_url(&pr.url);
         }
+    }
+
+    /// Cached pull request for `workspace` on `view`, checking its repository
+    /// key first and falling back to its local checkout path.
+    pub(crate) fn cached_workspace_pr(
+        &self,
+        view: &View,
+        workspace: &sheprd_session::Workspace,
+    ) -> Option<crate::pull_request::PullRequest> {
+        let branch = workspace.branch.as_deref()?;
+        if let Some(tree) = workspace.worktree.as_ref() {
+            let input = Input {
+                checkout: None,
+                repo_key: Some(tree.key.clone()),
+                branch: branch.to_owned(),
+            };
+            if let Some(pr) = self.menu.pr_cache.peek_input(view, &input) {
+                return Some(pr.clone());
+            }
+        }
+        let input = Input {
+            checkout: Some(workspace.cwd.clone()),
+            repo_key: None,
+            branch: branch.to_owned(),
+        };
+        self.menu
+            .pr_cache
+            .peek_input(view, &input)
+            .map(|pr| pr.clone())
+    }
+
+    /// Lookup keys for local retained closed folders whose pull request is not
+    /// yet merged, so the regular PR cache scan keeps refreshing them until
+    /// they merge (even if an older open PR is already cached).
+    pub(crate) fn closed_project_pr_inputs(&self, cx: &App) -> Vec<Input> {
+        if self.selected_endpoint != 0 {
+            return Vec::new();
+        }
+        let Some(endpoint) = self.endpoints.first() else {
+            return Vec::new();
+        };
+        if endpoint.id != crate::endpoint::LOCAL || endpoint.connection.target.is_remote() {
+            return Vec::new();
+        }
+        let scope = crate::browser::scope(endpoint);
+        let Some(store) = cx.try_global::<crate::browser::Store>() else {
+            return Vec::new();
+        };
+        store
+            .closed_projects(&scope)
+            .filter(|project| {
+                project
+                    .pr
+                    .as_ref()
+                    .is_none_or(|pr| pr.state != crate::pull_request::State::Merged)
+            })
+            .filter_map(|project| {
+                let branch = project.branch.as_deref()?;
+                if let Some(tree) = project.worktree.as_ref() {
+                    crate::pull_request::key_input(&tree.key, Some(branch)).ok()
+                } else if crate::worktree::validate_branch(branch).is_ok() {
+                    Some(Input {
+                        checkout: Some(project.cwd.clone()),
+                        repo_key: None,
+                        branch: branch.to_owned(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Persists refreshed PR summaries from `pr_cache` onto local retained
+    /// closed folders (for example, when an open PR merges after tab closure).
+    pub(crate) fn sync_closed_project_prs(&mut self, cx: &mut App) -> bool {
+        let Some(endpoint) = self.endpoints.first() else {
+            return false;
+        };
+        if endpoint.id != crate::endpoint::LOCAL || endpoint.connection.target.is_remote() {
+            return false;
+        }
+        let scope = crate::browser::scope(endpoint);
+        let Some(view) = self.endpoint_pr_view(0) else {
+            return false;
+        };
+        let projects: Vec<_> = cx
+            .try_global::<crate::browser::Store>()
+            .map(|store| store.closed_projects(&scope).cloned().collect())
+            .unwrap_or_default();
+        if projects.is_empty() {
+            return false;
+        }
+        let mut updates = Vec::new();
+        for project in &projects {
+            let workspace = project.workspace();
+            if let Some(pr) = self.cached_workspace_pr(&view, &workspace) {
+                let saved = crate::pull_request::SavedPullRequest::from_pr(&pr);
+                if project.pr.as_ref() != Some(&saved) {
+                    updates.push((project.id.clone(), saved));
+                }
+            }
+        }
+        if updates.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        crate::browser::Store::update(cx, |store| {
+            for (id, saved) in updates {
+                changed |= store.update_closed_project_pr(&scope, &id, saved);
+            }
+        });
+        changed
     }
 
     /// The pull request section: a card with the PR's state, title, checks,

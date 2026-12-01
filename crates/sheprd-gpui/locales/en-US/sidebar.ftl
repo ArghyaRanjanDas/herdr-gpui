@@ -44,11 +44,13 @@ sidebar-status-working = working
 sidebar-status-blocked = blocked
 sidebar-status-done = done
 sidebar-status-idle = idle
+sidebar-status-closed = closed
 sidebar-status-unknown = unknown
 
 # A row's name for screen readers is its parts joined by this separator.
 sidebar-spoken-separator = {", "}
 sidebar-spoken-linked-worktree = linked worktree
+sidebar-spoken-closed-folder = closed folder
 # What a screen reader adds for a workspace on a main checkout another one
 # shares, and while agents work in both at once.
 sidebar-spoken-shared-checkout = shares a main checkout

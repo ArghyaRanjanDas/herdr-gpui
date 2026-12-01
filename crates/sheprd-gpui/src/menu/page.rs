@@ -330,3 +330,16 @@ impl WorkspaceMenuAction {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::WorkspaceMenuAction;
+
+    #[test]
+    fn remove_project_uses_close_icon() {
+        assert_eq!(
+            WorkspaceMenuAction::RemoveProject.icon(),
+            Some("icons/close.svg")
+        );
+    }
+}

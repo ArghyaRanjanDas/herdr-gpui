@@ -55,6 +55,7 @@ impl SheprdWindow {
 pub(super) fn workspace_name(
     label: &str,
     linked: bool,
+    closed: bool,
     shared: Option<crate::shared_checkout::Sharing>,
     status: AgentStatus,
     muted: bool,
@@ -67,7 +68,11 @@ pub(super) fn workspace_name(
             fl!("sidebar-spoken-shared-checkout-contended")
         }
     });
-    let status = status_word(status);
+    let status = if closed {
+        Some(fl!("sidebar-spoken-closed-folder"))
+    } else {
+        status_word(status)
+    };
     join([
         Some(label),
         linked.as_deref(),
