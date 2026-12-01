@@ -172,6 +172,9 @@ fn decode_wav(
     let mut block = vec![0; (format.rate as usize / 25).max(1) * frame];
     // The start of a frame the next read completes.
     let mut carried = 0;
+    // A header with no samples is no speech: say so rather than finish
+    // silently, as the header OpenAI's and Deepgram's samples get is ours.
+    let mut queued = false;
     loop {
         let read = wav::fill(&mut reader, &mut block[carried..]).map_err(Error::Stream)?;
         let filled = carried + read;
@@ -185,8 +188,9 @@ fn decode_wav(
         {
             return Ok(());
         }
+        queued |= whole > 0;
         if filled < block.len() {
-            return Ok(());
+            return if queued { Ok(()) } else { Err(Error::NoAudio) };
         }
         block.copy_within(whole..filled, 0);
         carried = filled - whole;
@@ -367,6 +371,15 @@ mod tests {
         assert_eq!(all.len(), 2400);
         assert_eq!(all[1], 8.0 / 32768.0);
         assert_eq!(all[2399], 2399.0 * 8.0 / 32768.0);
+    }
+
+    #[test]
+    fn a_header_without_samples_is_no_audio() {
+        let mut file = wav::header(24_000, 1);
+        // Half a sample is not a sample either.
+        file.push(1);
+        let result = decode(io::Cursor::new(file), |_| true);
+        assert!(matches!(result, Err(Error::NoAudio)));
     }
 
     #[test]
