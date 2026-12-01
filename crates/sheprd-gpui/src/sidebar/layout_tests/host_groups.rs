@@ -185,16 +185,16 @@ fn a_second_workspace_on_the_main_checkout_nests_in_every_layout_and_host(
         if matches!(mode, crate::config::LayoutMode::Classic { .. }) {
             let name = cx.debug_bounds("name-agent-launcher-copy").unwrap();
             let row = cx.debug_bounds("workspace-local-w7").unwrap();
-            let pill = cx.debug_bounds("shared-checkout-agent-launcher-copy");
-            if row.size.height >= name.size.height * 2. {
-                // Beside the branch on the second line, so the nested name
-                // keeps the first line's room.
-                let pill = pill.unwrap_or_else(|| panic!("{mode:?}: missing the pill"));
-                assert!(pill.top() >= name.bottom(), "{mode:?}");
-            } else if let Some(pill) = pill {
-                // On a one-line row it stays only beside a readable name.
-                assert!(name.size.width >= pill.size.width, "{mode:?}");
-            }
+            let mark = cx
+                .debug_bounds("shared-checkout-agent-launcher-copy")
+                .unwrap_or_else(|| panic!("{mode:?}: missing the mark"));
+            // A mark on the name's line, no taller than the name, after it.
+            assert!(
+                mark.top() >= row.top() && mark.bottom() <= name.bottom() + px(1.),
+                "{mode:?}"
+            );
+            assert!(mark.size.height <= name.size.height, "{mode:?}");
+            assert!(mark.left() >= name.right(), "{mode:?}");
         }
     }
 }

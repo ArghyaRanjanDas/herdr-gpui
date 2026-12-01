@@ -1,27 +1,28 @@
-//! The pill a row on a shared main checkout wears before its other marks:
-//! `checkout` on a later workspace there, turning to a warning while agents
+//! The mark a row on a shared main checkout wears among its other marks: a
+//! quiet link on a later workspace there, turning to a warning while agents
 //! work in two of them at once. Hovering it says what that means.
 
-use super::label_text;
 use crate::{
-    config::{FontConfig, Theme, corners},
+    config::{Theme, corners},
     i18n::fl,
     shared_checkout::Sharing,
-    sidebar::{glyph_width, line_height},
 };
 use gpui::{prelude::*, *};
 
-/// What the pill says, and the workspace it shares the checkout with.
+/// The mark's glyph: this folder is linked to another workspace's.
+const LINK: &str = "icons/link.svg";
+
+/// What the mark says, and the workspace it shares the checkout with.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::sidebar) struct SharedPill {
+pub(in crate::sidebar) struct SharedMark {
     pub(in crate::sidebar) sharing: Sharing,
     /// The other workspace's name: one whose agent works there too for a
     /// contended row, else the first one on the checkout.
     pub(in crate::sidebar) partner: String,
 }
 
-impl SharedPill {
-    /// The pill of workspace `index` in session `number` of a host, if its
+impl SharedMark {
+    /// The mark of workspace `index` in session `number` of a host, if its
     /// row wears one.
     pub(in crate::sidebar) fn of(
         sharing: &crate::shared_checkout::HostSharing,
@@ -35,32 +36,13 @@ impl SharedPill {
         })
     }
 
-    fn text(&self) -> String {
-        match self.sharing {
-            Sharing::Quiet => fl!("sidebar-shared-checkout"),
-            Sharing::Contended => fl!("sidebar-shared-checkout-contended"),
-        }
-    }
-
-    /// The pill's width: its text, half a glyph of padding each side, and
-    /// its border.
-    pub(in crate::sidebar) fn width(&self, font: &FontConfig) -> f32 {
-        let chars = super::badge::visible_chars(&self.text());
-        (glyph_width(font) * (chars as f32 + 1.)).ceil() + 2.
-    }
-
-    pub(in crate::sidebar) fn element(
-        &self,
-        key: &str,
-        font: &FontConfig,
-        theme: &Theme,
-    ) -> Stateful<Div> {
-        let contended = self.sharing == Sharing::Contended;
-        let warning = theme.ink(theme.palette[3]);
-        let (text, border) = if contended {
-            (warning, warning)
-        } else {
-            (theme.muted, theme.muted)
+    /// The mark, `size` square like the row's other marks: the theme's quiet
+    /// greys while only one workspace works there, the warning hue while
+    /// agents work in two at once.
+    pub(in crate::sidebar) fn element(&self, key: &str, size: f32, theme: &Theme) -> Stateful<Div> {
+        let (box_color, glyph) = match self.sharing {
+            Sharing::Quiet => (theme.muted, theme.subtext()),
+            Sharing::Contended => (theme.palette[3], theme.ink(theme.palette[3])),
         };
         let hint = match self.sharing {
             Sharing::Quiet => fl!(
@@ -73,21 +55,19 @@ impl SharedPill {
             ),
         };
         let (foreground, surface) = (theme.foreground, theme.surface);
-        let height = (line_height(font) * 0.8).round();
         div()
             .id(SharedString::from(format!("shared-checkout-{key}")))
             .debug_selector(|| format!("shared-checkout-{key}"))
+            .size(px(size))
             .flex_none()
-            .h(px(height))
-            .px(px(glyph_width(font) / 2.))
             .flex()
             .items_center()
+            .justify_center()
             .rounded(px(corners::SMALL))
+            .bg(rgba((box_color << 8) | 0x24))
             .border_1()
-            .border_color(rgba((border << 8) | 0x99))
-            .when(contended, |pill| pill.bg(rgba((warning << 8) | 0x24)))
-            .text_color(rgb(text))
-            .child(label_text(&self.text()))
+            .border_color(rgba((box_color << 8) | 0x70))
+            .child(svg().path(LINK).size(px(size - 4.)).text_color(rgb(glyph)))
             .tooltip(move |_, cx| {
                 cx.new(|_| Hint {
                     text: hint.clone().into(),
@@ -99,7 +79,7 @@ impl SharedPill {
     }
 }
 
-/// The pill's explanation, wrapped to a readable width.
+/// The mark's explanation, wrapped to a readable width.
 struct Hint {
     text: SharedString,
     foreground: u32,

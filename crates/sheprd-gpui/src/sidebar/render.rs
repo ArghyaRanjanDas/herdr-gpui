@@ -11,7 +11,7 @@ use super::{
     label_text, layout, line_height,
     reorder::{self, Plan},
     repository,
-    row::{RowBadge, RowIcon, RowLift, RowTree, shared_pill::SharedPill},
+    row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
     workspaces::{
@@ -583,7 +583,7 @@ impl SheprdWindow {
                                     (note.as_deref(), muted),
                                     theme,
                                 ),
-                                SharedPill::of(&sharing, session_no, index),
+                                SharedMark::of(&sharing, session_no, index),
                             ),
                             removing: removing_row,
                             status: shown_status,

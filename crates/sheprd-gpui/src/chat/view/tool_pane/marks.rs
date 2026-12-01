@@ -88,7 +88,7 @@ pub(super) fn state_mark(state: ToolState, theme: &Theme) -> Div {
     };
     match state {
         ToolState::Done => slot.child(icon("icons/check.svg", 11., theme.muted)),
-        ToolState::Failed => slot.child(icon("icons/x.svg", 10., failed_color(theme))),
+        ToolState::Failed => slot.child(icon("icons/close.svg", 10., failed_color(theme))),
         ToolState::Stopped => slot.child(icon("icons/stop.svg", 10., theme.subtext())),
         ToolState::Running => slot.child(
             div()
