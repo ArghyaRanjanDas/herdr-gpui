@@ -121,9 +121,11 @@ pub(super) fn summary(tally: Tally, theme: &Theme) -> Div {
     };
     div()
         .flex()
-        .flex_none()
+        .flex_wrap()
+        .min_w_0()
         .items_center()
-        .gap(px(10.))
+        .gap_x(px(10.))
+        .gap_y(px(2.))
         .when(tally.running > 0, |row| {
             row.child(item(
                 ToolState::Running,

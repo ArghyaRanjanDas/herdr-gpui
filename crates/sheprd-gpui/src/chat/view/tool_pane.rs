@@ -94,8 +94,19 @@ impl SheprdWindow {
             .py(px(SWITCH_INSET))
             .pl(px(12.))
             .pr(px(SWITCH_INSET));
+        // The count and its states wrap onto more lines in a narrow pane, so
+        // the switch beside them always keeps its room.
+        let mut head = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(10.))
+            .gap_y(px(2.))
+            .overflow_hidden();
         if live {
-            bar = bar.child(
+            head = head.child(
                 div()
                     .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -110,9 +121,11 @@ impl SheprdWindow {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(theme.foreground))
                 .child(chevron(view.open, theme));
-            bar = bar.child(fold);
+            head = head.child(fold);
         }
-        bar = bar.child(summary(calls.tally, theme)).child(div().flex_1());
+        bar = bar
+            .debug_selector(|| "chat-tools-header".into())
+            .child(head.child(summary(calls.tally, theme)));
         let panel = div()
             .w_full()
             .min_w_0()
