@@ -292,6 +292,11 @@ impl SheprdWindow {
             !(old || (shown && !pending.latest_failed()))
         });
     }
+
+    #[cfg(test)]
+    pub(crate) fn forget_device_pause(&mut self, id: &str) {
+        self.menu.pauses.devices.remove(id);
+    }
 }
 
 #[cfg(test)]

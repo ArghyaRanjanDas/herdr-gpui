@@ -60,11 +60,17 @@ fn pause_tag_pauses_and_resumes_all_pausable_hosts_with_that_tag(cx: &mut TestAp
     );
     view.update(cx, |view, cx| {
         // Starts writes for both work hosts (case-insensitively), skipping local and personal.
-        let pause::TagStarted::Waiting(waiting) = pause::start_tag(view, "WORK", true, cx).unwrap()
+        let pause::TagStarted::Waiting(mut watch) =
+            pause::start_tag(view, "WORK", true, cx).unwrap()
         else {
             panic!("expected waiting writes");
         };
-        let ids: Vec<&str> = waiting.iter().map(|(id, ..)| id.as_str()).collect();
+        let waiting: Vec<(String, _)> = watch
+            .waiting()
+            .into_iter()
+            .map(|(id, ticket)| (id.to_owned(), ticket))
+            .collect();
+        let ids: Vec<&str> = waiting.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, [WORK_A, WORK_B]);
         assert!(view.device_paused(WORK_A));
         assert!(view.device_paused(WORK_B));
@@ -78,31 +84,82 @@ fn pause_tag_pauses_and_resumes_all_pausable_hosts_with_that_tag(cx: &mut TestAp
         ));
 
         // Still pending until every device finishes writing.
-        assert_eq!(pause::tag_poll(view, "work", true, &waiting), None);
-        view.pause_written(WORK_A, Some(waiting[0].2), Ok(()), cx);
-        assert_eq!(pause::tag_poll(view, "work", true, &waiting), None);
-        view.pause_written(WORK_B, Some(waiting[1].2), Ok(()), cx);
-        let done = pause::tag_poll(view, "work", true, &waiting).unwrap();
+        assert_eq!(watch.poll(view), None);
+        view.pause_written(WORK_A, Some(waiting[0].1), Ok(()), cx);
+        assert_eq!(watch.poll(view), None);
+        view.pause_written(WORK_B, Some(waiting[1].1), Ok(()), cx);
+        let done = watch.poll(view).unwrap();
         assert!(matches!(
             done,
-            Response::Done { ref message } if message.contains("Paused 2 hosts tagged work")
+            Response::Done { ref message } if message.contains("Paused 2 hosts tagged WORK")
         ));
 
         // Resuming brings both back and reports any failure honestly.
-        let pause::TagStarted::Waiting(resuming) =
+        let pause::TagStarted::Waiting(mut resuming) =
             pause::start_tag(view, "work", false, cx).unwrap()
         else {
             panic!("expected waiting resumes");
         };
+        let resume_waiting: Vec<(String, _)> = resuming
+            .waiting()
+            .into_iter()
+            .map(|(id, ticket)| (id.to_owned(), ticket))
+            .collect();
         assert!(!view.device_paused(WORK_A));
         assert!(!view.device_paused(WORK_B));
-        view.pause_written(WORK_A, Some(resuming[0].2), Ok(()), cx);
-        view.pause_written(WORK_B, Some(resuming[1].2), Err("disk full".into()), cx);
-        let failed = pause::tag_poll(view, "work", false, &resuming).unwrap();
+        view.pause_written(WORK_A, Some(resume_waiting[0].1), Ok(()), cx);
+        view.pause_written(
+            WORK_B,
+            Some(resume_waiting[1].1),
+            Err("disk full".into()),
+            cx,
+        );
+        let failed = resuming.poll(view).unwrap();
         assert_eq!(error_code(&failed), Some(ErrorCode::Failed));
         if let Response::Error { message, .. } = failed {
             assert!(
                 message.contains("work-a") && message.contains("disk full"),
+                "{message}"
+            );
+        }
+    });
+}
+
+#[gpui::test]
+fn a_pruned_earlier_failure_still_fails_the_group_response(cx: &mut TestAppContext) {
+    let (view, cx) = tagged_window(cx, &[(WORK_A, &["work"]), (WORK_B, &["work"])]);
+    view.update(cx, |view, cx| {
+        let pause::TagStarted::Waiting(mut watch) =
+            pause::start_tag(view, "work", true, cx).unwrap()
+        else {
+            panic!("expected waiting writes");
+        };
+        let waiting: Vec<(String, _)> = watch
+            .waiting()
+            .into_iter()
+            .map(|(id, ticket)| (id.to_owned(), ticket))
+            .collect();
+
+        // First device fails right away while the second is still running.
+        view.pause_written(
+            WORK_A,
+            Some(waiting[0].1),
+            Err("profile missing".into()),
+            cx,
+        );
+        assert_eq!(watch.poll(view), None);
+
+        // Even if the first device's record is pruned after SETTLE while the
+        // second write is still running, the latched failure is not lost.
+        view.forget_device_pause(WORK_A);
+        view.pause_written(WORK_B, Some(waiting[1].1), Ok(()), cx);
+        let response = watch.poll(view).unwrap();
+        assert_eq!(error_code(&response), Some(ErrorCode::Failed));
+        if let Response::Error { message, .. } = response {
+            assert!(
+                message.contains("work-b")
+                    && message.contains("work-a")
+                    && message.contains("profile missing"),
                 "{message}"
             );
         }
