@@ -192,6 +192,7 @@ impl SettingsWindow {
                         Provider::ElevenLabs => "elevenlabs",
                         Provider::Deepgram => "deepgram",
                         Provider::OpenRouter => "openrouter",
+                        Provider::Gemini => "gemini",
                     };
                     let current = self
                         .voice

@@ -374,6 +374,9 @@ impl SettingsWindow {
                 })
                 .child(self.control_note(fl!("settings-voice-elevenlabs-permissions")))
             })
+            .when(self.voice.provider == Provider::Gemini, |page| {
+                page.child(self.control_note(fl!("settings-voice-gemini-key")))
+            })
             .when(self.voice.verifier.is_some(), |page| {
                 page.child(action(
                     "voice-authorize",

@@ -68,4 +68,16 @@ fn the_speaking_voice_shares_its_key_when_its_provider_transcribes() {
         Some(TranscriptionProvider::Deepgram)
     );
     assert_eq!(TranscriptionProvider::speaking(Provider::OpenRouter), None);
+    assert_eq!(TranscriptionProvider::speaking(Provider::Gemini), None);
+}
+
+#[test]
+fn gemini_keeps_the_phone_name_and_a_prebuilt_voice() {
+    assert_eq!(serde_json::to_value(Provider::Gemini).unwrap(), "gemini");
+    let account = Account {
+        provider: Provider::Gemini,
+        voice: Provider::Gemini.default_voice().into(),
+        key: SecretString::from("AIza-key").into(),
+    };
+    assert!(account.valid());
 }

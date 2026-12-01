@@ -202,6 +202,9 @@ struct SpeakingVoiceSettings: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     if provider == .elevenlabs { Text(ElevenLabsKey.speakingPermissions) }
+                    if provider == .gemini {
+                        Text("Create a Gemini API key in Google AI Studio (aistudio.google.com/apikey). On the free tier, Google may use what you send to improve its products.")
+                    }
                     Text("Cloud voices are AI-generated. Spoken text goes to the selected provider and uses your credits. Pairing copies the active voice and API key to a device without a voice account.")
                 }
             }
@@ -292,6 +295,7 @@ private struct ProviderMark: View {
         switch provider {
         case nil, .elevenlabs: .primary
         case .openai: .teal
+        case .gemini: .blue
         case .deepgram: .green
         case .openrouter: .indigo
         }
@@ -300,7 +304,7 @@ private struct ProviderMark: View {
     var body: some View {
         Group {
             if let provider {
-                Image(provider == .openai ? "Agents/codex" : "VoiceProviders/\(provider.rawValue)")
+                Image(provider == .openai ? "Agents/codex" : provider == .gemini ? "Agents/gemini" : "VoiceProviders/\(provider.rawValue)")
                     .renderingMode(.template).resizable().scaledToFit()
             } else {
                 Image(systemName: "apple.logo").resizable().scaledToFit()

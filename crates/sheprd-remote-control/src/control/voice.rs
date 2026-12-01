@@ -9,12 +9,15 @@ pub enum Provider {
     OpenAI,
     Deepgram,
     OpenRouter,
+    /// Google's Gemini API, with a key from Google AI Studio.
+    Gemini,
 }
 
 impl Provider {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ElevenLabs,
         Self::OpenAI,
+        Self::Gemini,
         Self::Deepgram,
         Self::OpenRouter,
     ];
@@ -25,6 +28,7 @@ impl Provider {
             Self::OpenAI => "OpenAI",
             Self::Deepgram => "Deepgram",
             Self::OpenRouter => "OpenRouter",
+            Self::Gemini => "Gemini",
         }
     }
 
@@ -34,6 +38,7 @@ impl Provider {
             Self::OpenAI => "marin",
             Self::Deepgram => "aura-2-thalia-en",
             Self::OpenRouter => "en_paul_neutral",
+            Self::Gemini => "Kore",
         }
     }
 }
@@ -144,7 +149,7 @@ impl TranscriptionProvider {
             Provider::OpenAI => Some(Self::OpenAI),
             Provider::ElevenLabs => Some(Self::ElevenLabs),
             Provider::Deepgram => Some(Self::Deepgram),
-            Provider::OpenRouter => None,
+            Provider::OpenRouter | Provider::Gemini => None,
         }
     }
 }

@@ -40,4 +40,5 @@ settings-voice-transcription-footer = What you say in voice mode goes to { $prov
 settings-voice-transcription-save = Use This Provider
 settings-voice-elevenlabs-not-id = This looks like the key's ID. Paste the key itself, which starts with sk_: ElevenLabs shows it only once, when the key is created.
 settings-voice-elevenlabs-permissions = If you restrict the key on ElevenLabs, allow Text to Speech, and Voices: Read for Load My Voices. Voice mode transcribing with ElevenLabs also needs Speech to Text.
+settings-voice-gemini-key = Create a Gemini API key in Google AI Studio (https://aistudio.google.com/apikey). On the free tier, Google may use what you send to improve its products.
 settings-voice-transcription-elevenlabs-permissions = If you restrict the key on ElevenLabs, allow Speech to Text.

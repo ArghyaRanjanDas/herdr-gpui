@@ -102,8 +102,8 @@ final class SpokenReply: NSObject, AVSpeechSynthesizerDelegate {
         guard let account, let http else { return }
         for index in waiting.indices.prefix(Self.ahead) where waiting[index].audio == nil {
             do {
-                let request = try account.speechRequest(waiting[index].text, fast: true)
-                waiting[index].audio = StreamingSpeech.fetch(request, session: http)
+                let request = try account.speechRequest(waiting[index].text)
+                waiting[index].audio = account.fetch(request, session: http)
             } catch {
                 problem = error.localizedDescription
             }
