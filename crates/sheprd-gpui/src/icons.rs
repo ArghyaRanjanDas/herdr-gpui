@@ -369,7 +369,7 @@ embedded_icons! {
     "window-maximize.svg",
     "window-minimize.svg",
     "window-restore.svg",
-    "x.svg",
+    "x-logo.svg",
     "zoom.svg",
     // keep-sorted end
 }
