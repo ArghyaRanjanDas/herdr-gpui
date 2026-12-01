@@ -69,6 +69,14 @@ An accepted launch, transport failure, or agent-readiness timeout is never
 replayed. Waiting happens on the action worker and observes cancellation;
 permanent failures retain the normal failed-run recording and worktree cleanup.
 
+A dispatched agent runs its own command line, not a chat, so it knows nothing
+of the model picked in Sheprd's chats. When the dialog's Model field is left
+empty, Claude, Codex, OpenCode, and Pi start with `--model` set to the model
+last picked for that agent in a chat on this computer (the picks `sheprd-acp`
+keeps beside its restore records, read through `sheprd_chat_protocol::picks`),
+and the dialog says which. With no pick, or on another host, the agent uses its
+own default.
+
 ## Branches name their item
 
 Dispatch names a branch as agent-launcher does: `agent/<identifier>-<title>-<hash>`,
