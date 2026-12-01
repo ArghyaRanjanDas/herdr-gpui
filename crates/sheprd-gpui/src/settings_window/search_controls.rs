@@ -50,6 +50,7 @@ impl SettingsWindow {
             }
             "sidebar-show-agents" => c.show_agents != d.show_agents,
             "sidebar-agents-placement" => c.agents_placement != d.agents_placement,
+            "sidebar-agent-tab-names" => c.sidebar_style.show_agent_tab_names,
             "sidebar-show-agents-header" => c.show_agents_header != d.show_agents_header,
             "sidebar-show-search" => c.show_sidebar_search != d.show_sidebar_search,
             "sidebar-repository-icons" => c.show_repository_icons != d.show_repository_icons,

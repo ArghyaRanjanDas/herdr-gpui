@@ -13,7 +13,7 @@ use sheprd_backend::TerminalId;
 use sheprd_session::{Agent, Keeper, Session, Tab, Workspace};
 use std::path::Path;
 
-fn session(workspace: &str, tab: &str) -> Session {
+pub(super) fn session(workspace: &str, tab: &str) -> Session {
     Session {
         agents: vec![Agent {
             focused: false,

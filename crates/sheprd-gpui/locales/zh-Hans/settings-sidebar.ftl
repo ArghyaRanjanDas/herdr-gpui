@@ -20,6 +20,8 @@ settings-sidebar-counts-pull-request = 拉取请求
 settings-sidebar-counts-local = 未提交的更改
 settings-sidebar-placement-panel = 独立区域
 settings-sidebar-placement-nested = 对应工作区下方
+settings-sidebar-agent-tab-names = 在空间中显示标签页名称
+settings-sidebar-agent-tab-names-description = 在工作区下方的智能体旁显示对应的标签页名称。
 
 settings-sidebar-hosts-empty = 连接主机后即可设置颜色。
 settings-sidebar-host-tint = 为主机标题及其工作区、工作树和智能体设置颜色。
