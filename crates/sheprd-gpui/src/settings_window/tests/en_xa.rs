@@ -43,6 +43,14 @@ fn tabs_data(view: &SettingsWindow, _: &App) -> Vec<String> {
         .collect()
 }
 
+/// Chat: the agents' product names, each above its switch.
+fn chat_data(_: &SettingsWindow, _: &App) -> Vec<String> {
+    sheprd_chat_protocol::Agent::ALL
+        .iter()
+        .map(|agent| agent.display_name().to_owned())
+        .collect()
+}
+
 /// Configuration: the paths of both files.
 fn configuration_data(view: &SettingsWindow, _: &App) -> Vec<String> {
     let shared = view
@@ -162,7 +170,7 @@ pages! {
     fonts: Fonts, fonts_page;
     status_bar: StatusBar, none;
     tabs: Tabs, tabs_data;
-    chat: Chat, none;
+    chat: Chat, chat_data;
     code: Code, none;
     notifications: Notifications, none;
     integrations: Integrations, none;

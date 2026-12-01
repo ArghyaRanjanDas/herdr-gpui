@@ -65,3 +65,19 @@ fn the_same_machine_updates_its_record_and_another_is_refused() {
     .unwrap();
     assert!(known.contains("ssh-ed25519 BBBB") && !known.contains("ssh-ed25519 AAAA"));
 }
+
+#[test]
+fn the_relay_that_last_worked_is_kept_until_the_machine_is_removed() {
+    let here = tempfile::tempdir().unwrap();
+    let id = record(route(3), "identity")
+        .save(here.path(), &["ssh-ed25519 AAAA".to_owned()])
+        .unwrap();
+    assert_eq!(Record::last_relay(here.path(), &id), None);
+    Record::remember_relay(here.path(), &id, "https://relay.example.org").unwrap();
+    assert_eq!(
+        Record::last_relay(here.path(), &id).as_deref(),
+        Some("https://relay.example.org")
+    );
+    Record::remove(here.path(), &id).unwrap();
+    assert_eq!(Record::last_relay(here.path(), &id), None);
+}

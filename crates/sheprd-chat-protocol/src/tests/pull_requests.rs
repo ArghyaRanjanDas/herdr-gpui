@@ -41,6 +41,8 @@ fn addresses_that_are_not_a_github_pull_request_are_refused() {
         "https://github.com/o/r/pull/12abc",
         "https://github.com/o/r/pull/99999999999999999999999",
         "https://github.com/-o/r/pull/1",
+        "https://github.com/_o/r/pull/1",
+        "https://github.com/o_/r/pull/1",
         "https://github.com/o/../pull/1",
         "https://github.com/o/r r/pull/1",
         "https://github.com/o/r/pull/1 and more",
@@ -50,6 +52,13 @@ fn addresses_that_are_not_a_github_pull_request_are_refused() {
     }
     let long = format!("https://github.com/{}/r/pull/1", "o".repeat(40));
     assert_eq!(PullRequest::parse(&long), None);
+}
+
+#[test]
+fn an_enterprise_managed_user_owns_pull_requests() {
+    let pull = PullRequest::parse("https://github.com/mona_octocorp/hub/pull/2681").unwrap();
+    assert_eq!(pull.repo, "mona_octocorp/hub");
+    assert_eq!(pull.number, 2681);
 }
 
 #[test]

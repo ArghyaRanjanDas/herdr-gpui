@@ -20,6 +20,34 @@ pub enum ModalScope {
     All,
 }
 
+/// Which macOS Spaces a floating HUD or progress pill appears on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HudSpaces {
+    /// Stays on the Space it opened on (the default for progress pills).
+    #[default]
+    Current,
+    /// Follows the person to every Space and full-screen app.
+    All,
+}
+
+impl HudSpaces {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::All => "all",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim() {
+            "current" | "space" | "this" => Some(Self::Current),
+            "all" | "everywhere" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
 /// Semantic audio + Edge Light + iOS CoreHaptics cue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,6 +123,8 @@ pub enum ModalOp {
         quick_reply: bool,
         #[serde(default)]
         cue: Option<CueKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spaces: Option<HudSpaces>,
     },
     /// Show a timed countdown "brake pedal" modal.
     Countdown {
@@ -104,12 +134,16 @@ pub enum ModalOp {
         #[serde(default)]
         body: String,
         seconds: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spaces: Option<HudSpaces>,
     },
     /// Request a masked 6-digit OTP/2FA code (redacted from transcript).
     Otp {
         title: String,
         #[serde(default)]
         body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spaces: Option<HudSpaces>,
     },
     /// Prompt for a browser OAuth / device-code handoff.
     Oauth {
@@ -119,6 +153,8 @@ pub enum ModalOp {
         url: String,
         #[serde(default)]
         code: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spaces: Option<HudSpaces>,
     },
     /// Request a secret injected directly into an env file (`0600`) or Keychain,
     /// never sent to the LLM or written to chat history.
@@ -141,6 +177,8 @@ pub enum ModalOp {
         step: String,
         #[serde(default)]
         done: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spaces: Option<HudSpaces>,
     },
     /// Pin or update a shared human + agent runbook checklist.
     Runbook {
@@ -154,6 +192,8 @@ pub enum ModalOp {
         title: String,
         #[serde(default)]
         accept: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spaces: Option<HudSpaces>,
     },
     /// Open a focused one-item diff approval sheet.
     Diff {
@@ -215,6 +255,32 @@ mod tests {
             assert_eq!(CueKind::parse(cue.name()), Some(cue));
         }
         assert_eq!(CueKind::parse("unknown"), None);
+    }
+
+    #[test]
+    fn hud_spaces_round_trip_and_stay_optional() {
+        for spaces in [HudSpaces::Current, HudSpaces::All] {
+            assert_eq!(HudSpaces::parse(spaces.name()), Some(spaces));
+        }
+        assert_eq!(HudSpaces::parse("everywhere"), Some(HudSpaces::All));
+        let op = ModalOp::Progress {
+            title: "Review".to_owned(),
+            percent: None,
+            step: String::new(),
+            done: false,
+            spaces: None,
+        };
+        let json = serde_json::to_string(&op).unwrap();
+        assert!(!json.contains("spaces"), "older apps reject unknown fields");
+        let all: ModalOp =
+            serde_json::from_str(r#"{"op":"progress","title":"Review","spaces":"all"}"#).unwrap();
+        assert!(matches!(
+            all,
+            ModalOp::Progress {
+                spaces: Some(HudSpaces::All),
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -674,7 +674,7 @@ pub(crate) struct Chats {
     measured_code: (bool, bool, crate::config::HtmlRender),
     /// The locale the panes' prepared text was last drawn in.
     measured_locale: Option<sheprd_i18n::Locale>,
-    measured_width: u16,
+    measured_width: (u16, bool),
     /// Chat pages opened so far, which numbers the next one.
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) opened_pages: u64,
@@ -808,7 +808,7 @@ impl Chats {
         true
     }
 
-    pub(crate) fn rewidth(&mut self, width: u16) -> bool {
+    pub(crate) fn rewidth(&mut self, width: (u16, bool)) -> bool {
         if self.measured_width == width {
             return false;
         }

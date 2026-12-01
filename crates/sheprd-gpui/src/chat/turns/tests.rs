@@ -112,7 +112,8 @@ fn the_ticks_stack_tightly_in_the_gutter_s_middle() {
 #[test]
 fn the_gutter_is_what_the_column_leaves_on_its_left() {
     assert_eq!(gutter(1200., 800), 200.);
-    assert_eq!(gutter(600., 800), 0.);
-    // No limit: the column takes it all.
-    assert_eq!(gutter(1200., 0), 0.);
+    // Too little room, or no limit: the column narrows to leave the ruler.
+    assert_eq!(gutter(850., 800), MIN_GUTTER);
+    assert_eq!(gutter(600., 800), MIN_GUTTER);
+    assert_eq!(gutter(1200., 0), MIN_GUTTER);
 }

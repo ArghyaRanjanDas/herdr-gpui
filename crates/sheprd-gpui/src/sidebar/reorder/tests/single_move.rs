@@ -36,7 +36,7 @@ fn apply(list: &[Workspace], reorder: &WorkspaceReorder) -> Vec<String> {
 fn a_lone_workspace_moves_singly_to_the_same_place() {
     let list = list();
     for pressed in ["b", "c", "a1", "a2"] {
-        let plan = Plan::new(&list, list.len(), &[], pressed).unwrap();
+        let plan = Plan::new(&list, list.len(), &Default::default(), pressed).unwrap();
         for slot in 0..=plan.len() {
             let Some(request) = plan.request(&list, slot) else {
                 continue;
@@ -56,7 +56,7 @@ fn a_lone_workspace_moves_singly_to_the_same_place() {
         }
     }
     // Concretely: `c` before `a` counts from `a`, and `b` last is the length.
-    let plan = Plan::new(&list, list.len(), &[], "c").unwrap();
+    let plan = Plan::new(&list, list.len(), &Default::default(), "c").unwrap();
     assert_eq!(
         plan.request(&list, 0).unwrap().reorder(&list, true),
         WorkspaceReorder::Move(WorkspaceMoveParams {
@@ -64,7 +64,7 @@ fn a_lone_workspace_moves_singly_to_the_same_place() {
             insert_index: 0,
         })
     );
-    let plan = Plan::new(&list, list.len(), &[], "b").unwrap();
+    let plan = Plan::new(&list, list.len(), &Default::default(), "b").unwrap();
     assert_eq!(
         plan.request(&list, 3).unwrap().reorder(&list, true),
         WorkspaceReorder::Move(WorkspaceMoveParams {
@@ -77,7 +77,7 @@ fn a_lone_workspace_moves_singly_to_the_same_place() {
 #[test]
 fn a_group_always_moves_as_a_block() {
     let list = list();
-    let plan = Plan::new(&list, list.len(), &[], "a").unwrap();
+    let plan = Plan::new(&list, list.len(), &Default::default(), "a").unwrap();
     let request = plan.request(&list, 3).unwrap();
     assert_eq!(
         request.reorder(&list, true),
@@ -93,7 +93,7 @@ fn a_group_always_moves_as_a_block() {
 #[test]
 fn an_anchor_missing_from_the_order_falls_back_to_the_block_move() {
     let list = list();
-    let request = Plan::new(&list, list.len(), &[], "c")
+    let request = Plan::new(&list, list.len(), &Default::default(), "c")
         .unwrap()
         .request(&list, 0)
         .unwrap();

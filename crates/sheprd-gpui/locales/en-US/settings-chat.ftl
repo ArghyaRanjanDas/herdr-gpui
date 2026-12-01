@@ -3,6 +3,7 @@
 ## Groups on the page.
 
 settings-chat-section-view = View
+settings-chat-section-agents = Agents
 settings-chat-section-code = Code blocks
 settings-chat-section-long-text = Long text
 

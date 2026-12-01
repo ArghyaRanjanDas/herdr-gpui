@@ -3,7 +3,15 @@ use super::*;
 #[test]
 fn a_workspace_names_its_status_and_a_remote_device() {
     assert_eq!(
-        workspace_name("herdr", false, false, AgentStatus::Blocked, false, None),
+        workspace_name(
+            "herdr",
+            false,
+            false,
+            None,
+            AgentStatus::Blocked,
+            false,
+            None
+        ),
         "herdr, blocked"
     );
     assert_eq!(
@@ -11,6 +19,7 @@ fn a_workspace_names_its_status_and_a_remote_device() {
             "herdr",
             false,
             false,
+            None,
             AgentStatus::Unknown,
             false,
             Some("devbox")
@@ -22,6 +31,7 @@ fn a_workspace_names_its_status_and_a_remote_device() {
             "fix/rounding",
             true,
             false,
+            None,
             AgentStatus::Working,
             false,
             None
@@ -33,6 +43,7 @@ fn a_workspace_names_its_status_and_a_remote_device() {
             "herdr",
             false,
             false,
+            None,
             AgentStatus::Done,
             true,
             Some("devbox")
@@ -40,8 +51,21 @@ fn a_workspace_names_its_status_and_a_remote_device() {
         "herdr, done, notifications muted, devbox"
     );
     assert_eq!(
-        workspace_name("memory", true, true, AgentStatus::Idle, false, None),
+        workspace_name("memory", true, true, None, AgentStatus::Idle, false, None),
         "memory, linked worktree, closed folder"
+    );
+    let contended = Some(crate::shared_checkout::Sharing::Contended);
+    assert_eq!(
+        workspace_name(
+            "relay fix",
+            false,
+            false,
+            contended,
+            AgentStatus::Working,
+            false,
+            None
+        ),
+        "relay fix, shares a main checkout with a working agent, working"
     );
 }
 

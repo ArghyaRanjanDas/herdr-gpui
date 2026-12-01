@@ -19,6 +19,7 @@ mod favorite_keys;
 mod file_images;
 mod focus;
 mod folders;
+mod herdr_1_folders;
 mod history;
 mod images;
 mod kept_chat;

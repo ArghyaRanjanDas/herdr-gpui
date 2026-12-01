@@ -111,10 +111,19 @@ fn workspace_groups_keep_configured_roots_and_drop_blanks() -> anyhow::Result<()
         "[sidebar]\nworkspace_groups = [\"~/Projects/Chrome/\", \"  \", \"/work/Web\"]",
     )?;
     assert_eq!(
-        config.sidebar_style.workspace_groups,
+        config.sidebar_style.workspace_groups.roots,
         ["~/Projects/Chrome", "/work/Web"]
     );
-    assert!(Config::default().sidebar_style.workspace_groups.is_empty());
+    assert!(config.sidebar_style.workspace_groups.automatic);
+    let groups = Config::default().sidebar_style.workspace_groups;
+    assert!(groups.roots.is_empty() && groups.automatic);
+    Ok(())
+}
+
+#[test]
+fn auto_workspace_groups_can_be_turned_off() -> anyhow::Result<()> {
+    let config = Config::parse("[sidebar]\nauto_workspace_groups = false")?;
+    assert!(!config.sidebar_style.workspace_groups.automatic);
     Ok(())
 }
 

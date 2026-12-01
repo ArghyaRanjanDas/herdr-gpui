@@ -77,7 +77,7 @@ pub use accent::Accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use backdrop::{Backdrop, Material};
-pub use chat::{ChatLauncher, ChatLayoutMode, HtmlRender};
+pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, HtmlRender};
 pub use cloud::CloudConfig;
 #[cfg(test)]
 use daemon::MAX_DAEMON_CONFIG_BYTES;
@@ -143,7 +143,7 @@ pub(crate) use sidebar::{
     SidebarScope, SpaceLayout, SpaceToken, TokenStyle,
 };
 pub(crate) use sidebar_style::{ChangeCounts, DeviceFooter};
-pub use sidebar_style::{SelectMode, SidebarOverrides, SidebarStyle};
+pub use sidebar_style::{SelectMode, SidebarOverrides, SidebarStyle, WorkspaceGroups};
 pub use ssh_hosts::SshConfig;
 pub use status_bar::StatusBar;
 pub use status_icons::StatusIcons;

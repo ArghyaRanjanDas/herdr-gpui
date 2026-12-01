@@ -20,6 +20,7 @@ use unicode_width::UnicodeWidthStr;
 
 mod badge;
 mod configured;
+pub(super) mod shared_mark;
 
 pub(crate) use badge::compact;
 pub(super) use badge::{Counts, PrBadge, RowBadge, Upstream, visible_chars};
@@ -173,7 +174,7 @@ pub(super) enum RowLift {
 
 /// Where a row sits in its worktree group, which decides whether the gutter
 /// carries a trunk through the row or ends in an elbow.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowTree {
     None,
     Child,

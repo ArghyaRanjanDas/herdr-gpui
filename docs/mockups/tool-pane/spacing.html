@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Sheprd · Tool pane header spacing — mockups</title>
+<style>
+  :root {
+    --bg: #eef0f4; --win: #f1f2f6; --card: #eceef2; --fg: #1d1f24; --muted: #6b7080; --faint: #a3a7b3;
+    --line: #dcdfe6; --track: #e1e4ea; --sel: #f9fafb; --blue: #2f6fec; --red: #d1243a; --pink: #c03fa8;
+    --guide: rgb(255 80 80 / .55); --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0c0d10; --win: #121419; --card: #171a20; --fg: #e5e7ec; --muted: #9197a5; --faint: #5d6270;
+    --line: #2a2e37; --track: #23272f; --sel: #121419; --blue: #6ea1ff; --red: #ff6f7d; --pink: #d77bd0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--sans); }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 28px 80px; }
+  .eyebrow { font: 600 11px/1 ui-monospace, monospace; letter-spacing: .09em; color: var(--muted); }
+  h1 { margin: 8px 0 6px; font-size: 24px; display: flex; justify-content: space-between; align-items: center; }
+  h1 button { font: 13px var(--sans); border: 1px solid var(--line); background: var(--win); color: var(--fg); border-radius: 7px; padding: 5px 11px; cursor: pointer; }
+  .lede { color: var(--muted); max-width: 800px; margin: 0 0 8px; }
+  label.g { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 22px; margin-top: 22px; }
+  .opt { background: var(--win); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px 20px; }
+  .opt.pick { outline: 2px solid var(--blue); outline-offset: -1px; }
+  .opt h2 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: baseline; }
+  .tag { font: 700 11px/1 ui-monospace, monospace; background: var(--pink); color: #fff; border-radius: 5px; padding: 4px 6px; }
+  .tag.now { background: var(--faint); }
+  .opt p { margin: 4px 0 14px; color: var(--muted); font-size: 12.5px; }
+  .spec { font: 11px ui-monospace, monospace; color: var(--faint); margin-top: 10px; }
+
+  /* The card at 1.5× so the gaps read. */
+  .zoom { zoom: 1.5; max-width: 600px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; font-size: 12px; color: var(--muted); }
+  .bar, .head-outside { white-space: nowrap; }
+  .bar { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+  .count { font-weight: 600; color: var(--fg); }
+  .sum { display: flex; gap: 10px; }
+  .run { color: var(--blue); } .run::before { content: "●"; font-size: 8px; margin-right: 4px; vertical-align: 2px; }
+  .fail { color: var(--red); } .fail::before { content: "✕"; margin-right: 3px; font-size: 10px; }
+  .done::before { content: "✓"; margin-right: 3px; color: var(--faint); }
+  .grow { flex: 1; }
+  .seg { display: inline-flex; background: var(--track); }
+  .seg span { border: 1px solid transparent; cursor: pointer; }
+  .seg span.on { background: var(--sel); color: var(--fg); border-color: var(--line); }
+  .row { display: flex; align-items: center; gap: 8px; height: 27px; padding: 0 8px 0 10px; }
+  .row .chev { color: var(--faint); font-size: 10px; }
+  .kg { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; font-size: 9px; background: color-mix(in srgb, var(--pink) 15%, transparent); color: var(--pink); }
+  .lbl { color: var(--fg); font-weight: 500; }
+  .n { background: var(--line); border-radius: 9px; padding: 0 6px; font-weight: 600; }
+  .t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ok { color: var(--faint); }
+
+  /* Spacing guides */
+  .guides .seg { box-shadow: 0 0 0 1px var(--guide); }
+  .guides .bar { background-image: linear-gradient(var(--guide), var(--guide)); background-size: 100% 1px; background-repeat: no-repeat; background-position: 0 50%; }
+
+  /* 0 · Today: control fills the header, 6px from the edge. */
+  .v0 .bar { min-height: 30px; padding: 0 6px 0 10px; }
+  .v0 .seg { padding: 2px; border-radius: 7px; }
+  .v0 .seg span { padding: 2px 9px; border-radius: 5px; }
+
+  /* A · Even inset: the same 6px all round, radius concentric with the card. */
+  .vA .bar { min-height: 34px; padding: 6px 6px 6px 12px; }
+  .vA .seg { padding: 2px; border-radius: 6px; }
+  .vA .seg span { padding: 1px 9px; border-radius: 4px; }
+
+  /* B · Roomy: taller header, control inset by the count's own 12px. */
+  .vB .bar { min-height: 40px; padding: 8px 12px; }
+  .vB .seg { padding: 2px; border-radius: 7px; }
+  .vB .seg span { padding: 2px 10px; border-radius: 5px; }
+
+  /* C · Tabs as plain text, no track: underline marks the shown one. */
+  .vC .bar { min-height: 34px; padding: 0 12px; gap: 12px; }
+  .vC .seg { background: none; gap: 14px; align-self: stretch; }
+  .vC .seg span { padding: 0; border: 0; border-bottom: 2px solid transparent; display: flex; align-items: center; }
+  .vC .seg span.on { background: none; border-bottom-color: var(--fg); }
+
+  /* D · Control outside: the switch sits above the card, right-aligned. */
+  .vD .above { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+  .vD .bar { min-height: 32px; padding: 0 12px; }
+  .vD .seg { padding: 2px; border-radius: 7px; font-size: 11.5px; }
+  .vD .seg span { padding: 1px 9px; border-radius: 5px; }
+  .vD .head-outside { display: flex; align-items: center; gap: 10px; padding: 0 2px 6px; font-size: 12px; color: var(--muted); }
+
+  /* E · Inset pill, smaller type: 8px gap to every edge. */
+  .vE .bar { min-height: 36px; padding: 8px 8px 8px 12px; }
+  .vE .seg { padding: 2px; border-radius: 999px; font-size: 11px; }
+  .vE .seg span { padding: 1px 10px; border-radius: 999px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">DESIGN MOCKUPS · CHAT · TOOL PANE HEADER</div>
+  <h1>Space around By tool / Timeline <button id="theme" type="button">Light / dark</button></h1>
+  <p class="lede">Today the switch fills the header's height and sits 6px from the card's right edge, so it looks wedged in. Each option is drawn at 1.5× with the same turn. Click a tab to switch it; click a card to mark your pick.</p>
+  <label class="g"><input type="checkbox" id="guides"> Show spacing guides</label>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+const OPTIONS = [
+  ["v0", "Today", true, "Switch fills the header height; 6px from the right edge, 0 above and below.", "header 30px · pad 0 6 0 10 · track 2px"],
+  ["vA", "Even inset", false, "Header grows to 34px so the switch has the same 6px gap above, below and to the right. Track radius drops to 6px so it nests inside the card's 10px corner.", "header 34px · pad 6 6 6 12 · track r6"],
+  ["vB", "Roomy", false, "A 40px header; the switch sits 12px from the right, matching the count's 12px on the left, and 8px from the top and bottom.", "header 40px · pad 8 12 · track r7"],
+  ["vC", "Underlined tabs", false, "No track at all: two text tabs with an underline on the shown one, 12px from the edge. Lightest, but less like a control.", "header 34px · pad 0 12 · underline 2px"],
+  ["vD", "Switch above the card", false, "The count and switch sit above the card on the chat background, so the card holds only rows. Most separation, one extra line.", "outside row · card header removed"],
+  ["vE", "Small pill", false, "A rounded pill at 11px type, inset 8px on every side. Reads as a compact toggle, like macOS's small segmented control.", "header 36px · pad 8 8 8 12 · pill"],
+];
+const summary = `<span class="sum"><span class="run">1 running</span><span class="fail">1 failed</span><span class="done">7</span></span>`;
+const seg = `<span class="seg"><span class="on">By tool</span><span>Timeline</span></span>`;
+const rows = `
+  <div class="row"><span class="chev">›</span><span class="kg">›_</span><span class="lbl">git</span><span class="n">2</span><span class="t">git diff --stat</span><span class="ok">✓</span></div>
+  <div class="row"><span class="chev">›</span><span class="kg">›_</span><span class="lbl">cargo</span><span class="n">2</span><span class="t">cargo test columns</span><span class="fail"></span><span class="run"></span></div>`;
+function card(id) {
+  if (id === "vD") {
+    return `<div class="head-outside"><span class="count">9 tool calls</span>${summary}<span class="grow"></span>${seg}</div>
+      <div class="card">${rows}</div>`;
+  }
+  return `<div class="card"><div class="bar"><span class="count">9 tool calls</span>${summary}<span class="grow"></span>${seg}</div>${rows}</div>`;
+}
+const grid = document.getElementById("grid");
+grid.innerHTML = OPTIONS.map(([id, name, now, note, spec], i) => `
+  <section class="opt ${id}" data-id="${id}">
+    <h2><span class="tag${now ? " now" : ""}">${now ? "0" : "ABCDE"[i - 1]}</span>${name}</h2>
+    <p>${note}</p>
+    <div class="zoom">${card(id)}</div>
+    <div class="spec">${spec}</div>
+  </section>`).join("");
+grid.querySelectorAll(".seg span").forEach((s) => s.addEventListener("click", (e) => {
+  e.stopPropagation();
+  s.parentElement.querySelectorAll("span").forEach((x) => x.classList.toggle("on", x === s));
+}));
+grid.querySelectorAll(".opt").forEach((o) => o.addEventListener("click", () => {
+  grid.querySelectorAll(".opt").forEach((x) => x.classList.toggle("pick", x === o));
+}));
+document.getElementById("guides").addEventListener("change", (e) => document.body.classList.toggle("guides", e.target.checked));
+document.getElementById("theme").addEventListener("click", () => {
+  const r = document.documentElement; r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark";
+});
+</script>
+</body>
+</html>

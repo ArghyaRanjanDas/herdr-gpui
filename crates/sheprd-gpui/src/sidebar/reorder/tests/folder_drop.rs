@@ -21,7 +21,7 @@ fn spaces() -> Vec<Workspace> {
 #[test]
 fn dropping_on_a_hub_uses_its_visible_position_and_carries_nested_checkouts() {
     let rows = spaces();
-    let roots = ["/hub".to_owned()];
+    let roots = WorkspaceGroups::from(vec!["/hub".to_owned()]);
     let plan = |id| Plan::new(&rows, rows.len(), &roots, id).unwrap();
     let hub = plan("hub");
     assert_eq!(hub.units, [vec![1], vec![2, 0, 3, 4], vec![5]]);
@@ -60,12 +60,12 @@ fn retained_rows_help_form_the_group_but_never_enter_a_daemon_request() {
     rows[4].branch = Some("main".into());
     rows.swap(4, 5); // the final, retained sibling makes the hub qualify automatically
     let live = rows.len() - 1;
-    let hub = Plan::new(&rows, live, &[], "hub").unwrap();
+    let hub = Plan::new(&rows, live, &Default::default(), "hub").unwrap();
     assert!(hub.unit_of(live).is_some());
     assert_eq!(
         hub.request(&rows, 0),
         request(&["hub", "project", "link"], Some("outside"))
     );
-    assert!(Plan::new(&rows, live, &[], "sibling").is_none());
-    assert!(Plan::new(&rows, live, &[], "project").is_none());
+    assert!(Plan::new(&rows, live, &Default::default(), "sibling").is_none());
+    assert!(Plan::new(&rows, live, &Default::default(), "project").is_none());
 }

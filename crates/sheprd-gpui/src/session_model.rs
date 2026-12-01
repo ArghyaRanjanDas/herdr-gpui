@@ -5,10 +5,24 @@
 
 use sheprd_client::protocol::{ClientShellSnapshot, ClientShellWorkspace};
 use sheprd_session::{Agent, Keeper, Session, Tab, Workspace, Worktree};
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
+
+/// The checkouts Git found here for folders of Herdr 1 workspaces the daemon
+/// reports no worktree for, such as one made with `herdr workspace create`
+/// in a repository, by folder. The daemon's own report always wins.
+pub(crate) type FolderCheckouts = Arc<HashMap<String, Worktree>>;
 
 /// The session a Herdr 1 snapshot describes.
 pub(crate) fn of_snapshot(snapshot: &ClientShellSnapshot) -> Session {
+    of_snapshot_with(snapshot, &HashMap::new())
+}
+
+/// [`of_snapshot`], with each workspace the daemon reports no worktree for
+/// taking the one Git found for its folder, if any.
+pub(crate) fn of_snapshot_with(
+    snapshot: &ClientShellSnapshot,
+    folders: &HashMap<String, Worktree>,
+) -> Session {
     Session {
         agents: snapshot
             .agents
@@ -34,12 +48,16 @@ pub(crate) fn of_snapshot(snapshot: &ClientShellSnapshot) -> Session {
         workspaces: snapshot
             .workspaces
             .iter()
-            .map(|workspace| of_workspace(snapshot, workspace))
+            .map(|workspace| of_workspace(snapshot, workspace, folders))
             .collect(),
     }
 }
 
-fn of_workspace(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> Workspace {
+fn of_workspace(
+    snapshot: &ClientShellSnapshot,
+    workspace: &ClientShellWorkspace,
+    folders: &HashMap<String, Worktree>,
+) -> Workspace {
     Workspace {
         ahead_behind: workspace.git_ahead_behind,
         branch: workspace.branch.clone(),
@@ -61,30 +79,54 @@ fn of_workspace(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace
             })
             .collect(),
         tokens: workspace.tokens.clone(),
-        worktree: workspace.worktree.as_ref().map(|worktree| Worktree {
-            key: worktree.key.clone(),
-            label: worktree.label.clone(),
-            linked: worktree.is_linked_worktree,
-        }),
+        worktree: workspace
+            .worktree
+            .as_ref()
+            .map(|worktree| Worktree {
+                key: worktree.key.clone(),
+                label: worktree.label.clone(),
+                linked: worktree.is_linked_worktree,
+            })
+            .or_else(|| folders.get(&workspace.new_workspace_cwd).cloned()),
     }
+}
+
+/// The folders of `snapshot`'s workspaces the daemon reports no worktree
+/// for, which Git is asked about instead.
+pub(crate) fn unreported_folders(snapshot: &ClientShellSnapshot) -> impl Iterator<Item = &str> {
+    snapshot
+        .workspaces
+        .iter()
+        .filter(|workspace| workspace.worktree.is_none())
+        .map(|workspace| workspace.new_workspace_cwd.as_str())
+        .filter(|cwd| std::path::Path::new(cwd).is_absolute())
 }
 
 /// A snapshot's session, built once for each snapshot that lands rather
 /// than on every read. Keyed by the snapshot itself, so a snapshot swapped
 /// in by any path, a test's included, is never read through a stale one.
+/// Folder answers count too, so a checkout Git found rebuilds it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SnapshotSession(RefCell<Option<(Arc<ClientShellSnapshot>, Arc<Session>)>>);
+pub(crate) struct SnapshotSession(RefCell<Option<Built>>);
+
+/// What a session was built from, and the session.
+type Built = (Arc<ClientShellSnapshot>, FolderCheckouts, Arc<Session>);
 
 impl SnapshotSession {
-    pub(crate) fn get(&self, snapshot: &Arc<ClientShellSnapshot>) -> Arc<Session> {
+    pub(crate) fn get(
+        &self,
+        snapshot: &Arc<ClientShellSnapshot>,
+        folders: &FolderCheckouts,
+    ) -> Arc<Session> {
         let mut cached = self.0.borrow_mut();
-        if let Some((built, session)) = cached.as_ref()
+        if let Some((built, answers, session)) = cached.as_ref()
             && Arc::ptr_eq(built, snapshot)
+            && Arc::ptr_eq(answers, folders)
         {
             return session.clone();
         }
-        let session = Arc::new(of_snapshot(snapshot));
-        *cached = Some((snapshot.clone(), session.clone()));
+        let session = Arc::new(of_snapshot_with(snapshot, folders));
+        *cached = Some((snapshot.clone(), folders.clone(), session.clone()));
         session
     }
 }

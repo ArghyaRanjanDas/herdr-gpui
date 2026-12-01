@@ -8,6 +8,18 @@
 -- since the timeline spreads its ticks over the height it gets. The layout
 -- floats this mod there.
 local LINK = "provider:sheprd"
+-- The rail's ticks, as Moonframe's gallery draws the chat rail.
+local TICK = 6
+local MAGNIFICATION = 4
+-- The widest tick, the selected one under the pointer, in tick widths.
+local WIDEST = 8 / 3 + MAGNIFICATION - 1
+
+-- The tick width that keeps the widest tick inside a gutter `width` wide,
+-- less the 16 points the timeline insets them: a narrow gutter draws
+-- smaller ticks rather than none.
+local function tick_width(width)
+	return math.clamp((width - 16) / WIDEST, 1, TICK)
+end
 
 return mod {
 	init = function(previous)
@@ -30,10 +42,9 @@ return mod {
 			preview = true,
 			width = turns.width,
 			height = turns.height,
-			-- As Moonframe's gallery draws the chat rail.
-			tick_width = 6,
+			tick_width = tick_width(turns.width),
 			spacing = turns.spacing,
-			magnification = 4,
+			magnification = MAGNIFICATION,
 			radius = 3,
 			-- The timeline adds the prompt's entry id as `revision`.
 			select = { chat_turn = turns.pane },

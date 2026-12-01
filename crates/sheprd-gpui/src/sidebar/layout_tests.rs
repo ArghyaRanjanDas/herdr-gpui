@@ -67,6 +67,8 @@ mod host_origin;
 #[cfg(test)]
 mod host_wash;
 #[cfg(test)]
+mod hub_worktree_depth;
+#[cfg(test)]
 mod layouts;
 #[cfg(test)]
 mod listening_ports;
@@ -112,6 +114,8 @@ mod rtl_layouts;
 mod search;
 #[cfg(test)]
 mod selection_scroll;
+#[cfg(test)]
+mod shared_checkout_popover;
 #[cfg(test)]
 mod short_list_scroll;
 #[cfg(test)]

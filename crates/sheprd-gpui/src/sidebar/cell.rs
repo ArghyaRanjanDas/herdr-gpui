@@ -162,6 +162,12 @@ pub(super) trait RowLayout {
     fn trunk_below(&self, _key: &str, _tree: RowTree, _cx: &RowContext<'_>) -> Option<Div> {
         None
     }
+    /// How far a child row steps in past its parent: one tree level. A
+    /// deeper row adds it to its parent's nest, so its guide hangs from the
+    /// parent's mark as a child's hangs from a top-level row's.
+    fn child_step(&self, cx: &RowContext<'_>) -> f32 {
+        cx.look.density.child_indent() + cx.indicators.width(cx.font) - super::STATUS_WIDTH
+    }
 }
 
 /// One row waiting for its state: build it, mark it, then take the element.
