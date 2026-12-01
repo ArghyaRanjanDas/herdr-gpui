@@ -12,6 +12,7 @@ overview-settled = 已处理
 overview-closed = 已关闭
 overview-alerts = 最近提醒
 overview-long-idle = 另有 { $count } 项空闲
+overview-row-doing = { $agent } · { $state }
 overview-main-checkout = 主检出
 overview-mode-list = 列表
 overview-mode-board = 看板

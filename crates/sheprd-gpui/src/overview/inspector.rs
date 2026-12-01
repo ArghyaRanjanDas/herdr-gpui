@@ -359,7 +359,7 @@ impl SheprdWindow {
             Shelf::Snoozed(until) => {
                 fl!("overview-wakes", time = presets::wakes(until, &frame.local))
             }
-            _ => row.doing.clone().unwrap_or_else(|| row.detail.clone()),
+            _ => super::row::doing(row),
         };
         block(look, fl!("overview-inspector-doing")).child(
             div()
@@ -370,6 +370,10 @@ impl SheprdWindow {
 
     fn inspector_output(&self, look: &Look, row: &Row) -> Option<Div> {
         let theme = look.theme;
+        // A blocked agent's pane is what it asks, shown above already.
+        if row.state == State::Blocked && self.overview_excerpt(row).is_some() {
+            return None;
+        }
         let (endpoint, pane) = row.reply_pane()?;
         let output = self
             .overview

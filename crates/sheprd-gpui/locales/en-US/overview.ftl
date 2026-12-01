@@ -18,6 +18,9 @@ overview-closed = Closed
 overview-alerts = Recent alerts
 # The row agents idle for over an hour fold into.
 overview-long-idle = +{ $count } idle
+# A row's third line when the agent's integration says nothing of what it
+# does: its name, then its state, as "pi · blocked".
+overview-row-doing = { $agent } · { $state }
 # Where a row's agent works, when it is the repository's own folder rather
 # than a linked worktree.
 overview-main-checkout = main checkout

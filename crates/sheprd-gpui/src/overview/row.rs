@@ -166,7 +166,7 @@ impl SheprdWindow {
             (None, _) => div()
                 .truncate()
                 .text_color(rgb(theme.muted))
-                .child(row.doing.clone().unwrap_or_else(|| row.detail.clone())),
+                .child(doing(row)),
         }
     }
 
@@ -355,6 +355,27 @@ pub(super) fn restore_action(
         cx.stop_propagation();
         this.mark_overview_row(cx, |marks| marks.release(&key));
     }))
+}
+
+/// What a row says its agent is doing: its integration's words, else its
+/// name and state, as `pi · blocked`. A failed run's is why it stopped.
+pub(super) fn doing(row: &Row) -> String {
+    if let Some(doing) = &row.doing {
+        return doing.clone();
+    }
+    if row.state == State::Failed {
+        return row.detail.clone();
+    }
+    let state = crate::sidebar::status_text(row.state.status());
+    if row.detail.is_empty() {
+        state
+    } else {
+        fl!(
+            "overview-row-doing",
+            agent = row.detail.as_str(),
+            state = state.as_str()
+        )
+    }
 }
 
 /// The agent's kind in a disc tinted by its state; a failed run's mark is
