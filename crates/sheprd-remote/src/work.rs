@@ -319,8 +319,9 @@ pub fn prompt(host: &Host, started: &Started, prompt: &str, cancelled: &AtomicBo
     match started {
         // The pane is the target: an agent name could match one elsewhere.
         Started::Herdr1 { pane_id } => host
-            .capture(
-                &Host::herdr_line(&["agent", "prompt", pane_id, &not_an_option(prompt)]),
+            .herdr_exec(
+                &["agent", "prompt", pane_id, &not_an_option(prompt)],
+                Host::QUERY_IDLE,
                 cancelled,
             )
             .map(drop)
