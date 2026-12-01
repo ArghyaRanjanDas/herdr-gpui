@@ -3,14 +3,16 @@ name: Deploy website
 on:
   push:
     branches: [main]
+    # Everything under website/ feeds the deploy except the herdrui.dev worker
+    # and files Netlify never publishes; later `!` patterns exclude earlier ones.
+    # The docs/ guides are the REPO_DOCS of website/tools/docs.py.
     paths:
-      - website/site/**
-      - website/docs/**
-      - website/tools/**
-      - website/requirements.txt
-      - website/netlify.toml
+      - website/**
+      - '!website/herdrui/**'
+      - '!website/*.md'
+      - '!website/*.svg'
       - netlify.toml
-      - crates/sheprd-relay-directory/keys/actions.ed25519.hex
+      - crates/sheprd-relay-directory/keys/*.hex
       - docs/automations.md
       - docs/cli.md
       - docs/mods.md
@@ -29,7 +31,9 @@ jobs:
   # workflow's Ed25519 key, which only this job of the protected `relays`
   # environment receives (allow it main only). Clients take the list when
   # this signature or the maintainer's OpenPGP one (relays.json.asc,
-  # committed by `just relays-sign`) holds (docs/relay-plan.md).
+  # committed by `just relays-sign`) holds (docs/relay-plan.md). If this job
+  # fails, `deploy` still publishes the site without relays.json.sig, and the
+  # run stays red until the signature is fixed.
   sign-relays:
     if: github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui'
     runs-on: ubuntu-24.04
@@ -50,7 +54,10 @@ jobs:
           umask 077
           KEY_DIR="$(mktemp -d "$RUNNER_TEMP/relays-key.XXXXXX")"
           trap 'rm -rf "$KEY_DIR"' EXIT
-          test -n "$RELAYS_SIGNING_KEY"
+          if [ -z "$RELAYS_SIGNING_KEY" ]; then
+            echo "::error::RELAYS_SIGNING_KEY is not set in the relays environment"
+            exit 1
+          fi
           printf '%s' "$RELAYS_SIGNING_KEY" > "$KEY_DIR/private.pem"
           unset RELAYS_SIGNING_KEY
           # The key must be the one clients have compiled in.
@@ -71,7 +78,9 @@ jobs:
           if-no-files-found: error
 
   deploy:
-    if: github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui'
+    # Runs when signing fails too: an unsigned deploy beats a stale site, and
+    # clients still take the list through relays.json.asc.
+    if: ${{ !cancelled() && (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') }}
     needs: sign-relays
     runs-on: ubuntu-24.04
     environment: website
@@ -94,6 +103,7 @@ jobs:
           "$RUNNER_TEMP/docs-venv/bin/pip" install --quiet --require-hashes -r website/requirements.txt
           "$RUNNER_TEMP/docs-venv/bin/python" website/tools/docs.py
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.sign-relays.result == 'success'
         with:
           name: relays-signature
           path: website/site
@@ -101,4 +111,17 @@ jobs:
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        run: netlify deploy --prod --dir=website/site --no-build
+          SIGNED: ${{ needs.sign-relays.result == 'success' }}
+        # Netlify's API sometimes fails a deploy that works moments later
+        # ("Project not found" with valid secrets), so try up to three times.
+        run: |
+          if [ "$SIGNED" != true ]; then
+            echo "::warning::sign-relays failed; publishing without relays.json.sig"
+            rm -f website/site/relays.json.sig
+          fi
+          for attempt in 1 2 3; do
+            netlify deploy --prod --dir=website/site --no-build && exit 0
+            echo "::warning::deploy attempt $attempt failed"
+            sleep $((attempt * 20))
+          done
+          exit 1
