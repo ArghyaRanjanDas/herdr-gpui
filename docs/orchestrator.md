@@ -77,6 +77,15 @@ keeps beside its restore records, read through `sheprd_chat_protocol::picks`),
 and the dialog says which. With no pick, or on another host, the agent uses its
 own default.
 
+An agent can start and then refuse its model at its first answer, as Copilot
+refuses a model it does not offer the agent, leaving it waiting at its prompt.
+After a Herdr 1 launch, and with the actions' lease let go, the action thread
+reads the pane's recent output every two seconds for up to twenty
+(`actions/refusal.rs`). A line that names the model and says a provider refused
+it, and that the prompt itself does not hold, is told as a failure banner
+naming the model and kept, cleaned and cut short, as the run's message. The run
+stays running, so the person can switch models in its pane.
+
 ## Branches name their item
 
 Dispatch names a branch as agent-launcher does: `agent/<identifier>-<title>-<hash>`,

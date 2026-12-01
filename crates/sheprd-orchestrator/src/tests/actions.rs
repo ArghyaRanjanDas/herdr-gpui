@@ -15,6 +15,7 @@ mod cleanup_identity;
 #[cfg(unix)]
 mod herdr2;
 mod parent;
+mod refused_model;
 mod remove;
 mod startup;
 mod titles;

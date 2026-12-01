@@ -6,7 +6,8 @@
 //! - `snapshot-default`, `snapshot`: `api snapshot` prints the second when it
 //!   exists, else the first;
 //! - `pane`: what `pane get` prints instead of pane `p9` on `term9`;
-//! - `busy`: how many `agent start` calls are refused as a busy shell.
+//! - `busy`: how many `agent start` calls are refused as a busy shell;
+//! - `screen`: what `pane read` prints, the agent's recent output.
 
 use std::{env, fs, io::Write, path::PathBuf, process::exit};
 
@@ -40,6 +41,7 @@ fn main() {
         ["pane", "get"] => read("pane").unwrap_or_else(|| {
             r#"{"result":{"pane":{"pane_id":"p9","terminal_id":"term9"}}}"#.into()
         }),
+        ["pane", "read"] => read("screen").unwrap_or_default(),
         ["agent", "start"] => {
             let busy: u32 = read("busy")
                 .and_then(|busy| busy.trim().parse().ok())

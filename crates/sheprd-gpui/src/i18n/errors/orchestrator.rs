@@ -88,6 +88,21 @@ impl Localize for Error {
             Self::HostCannotTake => fl!("error-orchestrator-host-cannot-take"),
             Self::Teleport(error) => fl!("error-orchestrator-teleport", error = error.localize()),
             Self::PullRequestChanged => fl!("error-orchestrator-pull-request-changed"),
+            Self::ModelRefused {
+                agent,
+                model: Some(model),
+                detail,
+            } => fl!(
+                "error-orchestrator-model-refused-named",
+                agent = agent.as_str(),
+                model = model.as_str(),
+                detail = detail.as_str()
+            ),
+            Self::ModelRefused { agent, detail, .. } => fl!(
+                "error-orchestrator-model-refused",
+                agent = agent.as_str(),
+                detail = detail.as_str()
+            ),
             Self::Work(error) => error.localize(),
             Self::OwnedAgent(error) => match error {
                 sheprd_remote::work::owned_agent::Error::Uncertain => {

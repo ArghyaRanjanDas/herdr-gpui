@@ -25,6 +25,7 @@ mod herdr2;
 pub mod legacy;
 pub(crate) mod lock;
 mod parent;
+pub(crate) mod refusal;
 mod restart;
 mod start;
 
@@ -162,6 +163,17 @@ pub enum Done {
     // keep-sorted end
 }
 
+/// Starts the agent `request` asks for, as [`perform`] does; the id of the
+/// run it started, for [`refusal::watch`] once the lease is let go.
+pub fn perform_dispatch(
+    site: &Site,
+    request: &DispatchRequest,
+    cancelled: &AtomicBool,
+) -> Result<String> {
+    let _lease = lock::take(site)?;
+    dispatch(site, request, cancelled)
+}
+
 /// Runs `action` to completion; what it did, or why it failed.
 pub fn perform(site: &Site, action: &Action, cancelled: &AtomicBool) -> Result<Done> {
     let _lease = lock::take(site)?;
@@ -169,7 +181,7 @@ pub fn perform(site: &Site, action: &Action, cancelled: &AtomicBool) -> Result<D
         Action::Adopt { run, receipt } => legacy::adopt(site, run, receipt, cancelled)?,
         Action::Recover { run } => restart::recover(site, run, cancelled)?,
         Action::Restart { run } => restart::restart(site, run, cancelled)?,
-        Action::Dispatch(request) => dispatch(site, request, cancelled)?,
+        Action::Dispatch(request) => drop(dispatch(site, request, cancelled)?),
         Action::Stop { run } => {
             let (mut store, mut found, session, host) = own_run(site, run, cancelled)?;
             match &session.pane {
@@ -535,7 +547,8 @@ struct Attempt {
 /// host of its database, so a bead someone holds starts nothing. A launch
 /// that fails gives the claim back, so nothing stays in progress that no
 /// agent is working on; the bead's status is otherwise the agent's to change.
-fn dispatch(site: &Site, request: &DispatchRequest, cancelled: &AtomicBool) -> Result<()> {
+/// The id of the run started.
+fn dispatch(site: &Site, request: &DispatchRequest, cancelled: &AtomicBool) -> Result<String> {
     let mut retained = false;
     let Some(key) = request.bead() else {
         return start_run(site, request, cancelled, &mut retained);
@@ -562,7 +575,7 @@ fn start_run(
     request: &DispatchRequest,
     cancelled: &AtomicBool,
     retained: &mut bool,
-) -> Result<()> {
+) -> Result<String> {
     let target = request
         .elsewhere
         .as_ref()
@@ -683,7 +696,7 @@ fn start_run(
             Err(error) => return Err(error),
         }
     }
-    outcome.map_err(|source| {
+    outcome.map(|()| run.id).map_err(|source| {
         if *retained {
             Error::Retained {
                 source: Box::new(source),
