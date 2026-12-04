@@ -19,7 +19,7 @@ use crate::{
 use anyhow::{Context as _, bail};
 use crossbeam_channel::{Receiver, bounded};
 use sheprd_chat_protocol::{
-    ByeReason, ClientMessage, ServerMessage, SessionInfo, Transcript, VERSION, read_frame,
+    ByeReason, ClientMessage, Command, ServerMessage, SessionInfo, Transcript, VERSION, read_frame,
     write_frame,
 };
 use std::{
@@ -75,11 +75,23 @@ pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
         match receiver.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
             Ok(ClientMessage::Command { id, command }) => {
                 // Historical permission requests are never actionable here.
-                observer.mirror.input(Input::Command {
-                    conn: CONN,
-                    id,
-                    command,
-                });
+                if let Command::ReadHistory { page } = command {
+                    observer.identity.check()?;
+                    let transcript = observer
+                        .source
+                        .page(page)
+                        .map(|transcript| project(&observer.session, transcript));
+                    // Reading history gets the same identity check as polling:
+                    // never display bytes from a replaced or rewritten session.
+                    observer.identity.check()?;
+                    observer.mirror.history(CONN, id, transcript);
+                } else {
+                    observer.mirror.input(Input::Command {
+                        conn: CONN,
+                        id,
+                        command,
+                    });
+                }
             }
             Ok(ClientMessage::Hello { .. }) => bail!("duplicate observer greeting"),
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,

@@ -163,10 +163,14 @@ fn explicit_compact_overrides_a_blocked_prompts_automatic_expansion(cx: &mut Tes
         });
         full_draw(window, cx).clear(cx);
     });
-    assert_eq!(
-        cx.debug_bounds("chat-terminal-input").unwrap().top(),
-        expanded.top()
-    );
+    let automatic = cx.debug_bounds("chat-terminal-input").unwrap();
+    assert!(automatic.top() > expanded.top());
+    assert!(automatic.top() < original.top());
+    // Expand explicitly, then Compact explicitly; Auto no longer takes almost
+    // the whole conversation merely because the daemon reports Blocked.
+    let button = cx.debug_bounds("chat-expand-input").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
     let button = cx.debug_bounds("chat-expand-input").unwrap();
     cx.simulate_click(button.center(), Modifiers::default());
     cx.update(|window, cx| full_draw(window, cx).clear(cx));

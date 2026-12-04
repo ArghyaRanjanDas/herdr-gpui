@@ -12,6 +12,7 @@ pub mod excerpt;
 mod frame;
 pub mod handoff;
 mod harnesses;
+mod history;
 mod media;
 mod model;
 pub mod naming;
@@ -30,6 +31,7 @@ pub use endpoint::{
 pub use error::{Error, Result};
 pub use frame::{MAX_FRAME_SIZE, encode_frame, read_frame, write_frame};
 pub use harnesses::Harnesses;
+pub use history::{HistoryCursor, HistoryPage, HistoryRequest};
 pub use media::{Author, Image, ImageType, MAX_IMAGE_DATA};
 pub use model::*;
 pub use origin::{Device, Origin, Via};

@@ -6,7 +6,7 @@ use sheprd_chat_protocol::Agent;
 use sheprd_client::{
     ConnectTarget, ScriptLimits,
     herdr::{
-        observe::{self, observable},
+        observe::{self, codex, observable},
         processes::{self, ProcessIdentity, agent_args, agent_processes},
     },
     protocol::{ClientShellAgent, ClientShellSnapshot},
@@ -32,6 +32,7 @@ const SETTLED: Duration = Duration::from_secs(30);
 const MAX_FAILURES: u8 = 2;
 mod batch;
 mod error;
+mod ownership;
 pub(crate) use error::Error;
 
 const LIMITS: ScriptLimits = ScriptLimits {
@@ -344,10 +345,27 @@ fn inspect_host(
     // globbing stays disabled because a process name may contain metacharacters.
     // i18n: data
     let mut script = String::from("set -f\n[ \"$(uname -s)\" = Linux ] || exit 1\n");
+    let ownership_pids: BTreeSet<_> = selected
+        .iter()
+        .filter(|selected| selected.agent == Agent::Codex)
+        .filter_map(|selected| infos.get(selected.pane.pane_id.as_str()))
+        .flat_map(|info| &info.foreground_processes)
+        .filter(|process| {
+            agent_args(Agent::Codex, &process.argv).is_some_and(codex::needs_ownership)
+        })
+        .map(|process| process.pid)
+        .collect();
+    // Leave room for every PID's numeric stat tuple and section framing. A
+    // truncated optional proof rejects only its pane, not the whole batch.
+    let ownership_limit = LIMITS.output.saturating_sub(pids.len() as u64 * 128)
+        / (ownership_pids.len() as u64).max(1);
     let mut names = Vec::with_capacity(pids.len() + 1);
     for pid in pids {
         names.push(pid.to_string());
         script.push_str(&STAT_SCRIPT.replace("{pid}", &pid.to_string()));
+        if ownership_pids.contains(&pid) {
+            script.push_str(&ownership::script(pid, ownership_limit));
+        }
     }
     // After the process reads: this snapshot fences what they saw.
     batch::snapshot(&mut script);
@@ -362,7 +380,12 @@ fn inspect_host(
         .iter()
         .zip(stats)
         .filter_map(|(pid, fields)| {
-            let mut fields = fields.split_whitespace();
+            let pid = pid.parse::<u32>().ok()?;
+            let mut lines = fields.lines();
+            let mut fields = lines.next()?.split_whitespace();
+            if !ownership_pids.contains(&pid) && lines.next().is_some() {
+                return None;
+            }
             let process = ProcessIdentity {
                 parent: fields.next()?.parse().ok()?,
                 group: fields.next()?.parse().ok()?,
@@ -371,7 +394,16 @@ fn inspect_host(
             if fields.next().is_some() {
                 return None;
             }
-            Some((pid.parse::<u32>().ok()?, process))
+            Some((pid, process))
+        })
+        .collect();
+    let owners: HashMap<_, _> = names
+        .iter()
+        .zip(&frames)
+        .take(names.len() - 1)
+        .filter_map(|(pid, frame)| {
+            let pid = pid.parse::<u32>().ok()?;
+            Some((pid, ownership::root(frame, pid)?))
         })
         .collect();
     let last = batch::decode_snapshot(after)?;
@@ -394,7 +426,13 @@ fn inspect_host(
                 .foreground_processes
                 .iter()
                 .find(|process| process.pid == pid)?;
-            if !observe::launch_agrees(agent, agent_args(agent, &process.argv)?, &session.value) {
+            if !observe::launch_agrees(agent, agent_args(agent, &process.argv)?, &session.value)
+                && !(agent == Agent::Codex
+                    && codex::needs_ownership(agent_args(agent, &process.argv)?)
+                    && owners.get(&pid).is_some_and(|owned| {
+                        Some(*owned) == uuid::Uuid::parse_str(&session.value).ok()
+                    }))
+            {
                 return None;
             }
             let unchanged = last.snapshot.pane(&pane.pane_id).is_some_and(|after| {

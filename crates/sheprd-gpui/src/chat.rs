@@ -29,6 +29,7 @@ pub(crate) mod effects;
 mod existing;
 mod glide;
 mod harnesses;
+mod history;
 mod link;
 mod list;
 pub(crate) mod modes;
@@ -255,18 +256,22 @@ impl Route {
 /// callers nesting this script in another shell must quote the complete script.
 pub(crate) fn remote_program_script(args: &str) -> String {
     let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
-    let candidates: String = ["sheprd-acp", "herdr-acp"]
-        .into_iter()
-        .flat_map(|program| {
+    let programs = ["sheprd-acp", "herdr-acp"];
+    // Keep the companion paired with this custom build ahead of system versions.
+    let candidates: String = programs
+        .iter()
+        .map(|program| format!("\"$HOME/.local/share/herdr-rich/{program}\" "))
+        .chain(std::iter::once(format!("{installed} ")))
+        .chain(programs.iter().flat_map(|program| {
             REMOTE_PROGRAM_DIRS
                 .iter()
                 .map(move |dir| format!("\"{dir}/{program}\" "))
                 .chain(std::iter::once(format!("\"$(command -v {program})\" ")))
-        })
+        }))
         .collect();
     format!(
         // i18n: data
-        "for p in {installed} {candidates}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
+        "for p in {candidates}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
          echo \"sheprd-acp is not installed here: install it in ~/.herdr/bin\" >&2; exit 127"
     )
 }

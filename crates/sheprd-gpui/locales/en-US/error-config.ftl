@@ -8,6 +8,7 @@ error-config-device-theme = devices.{ $device }.theme: { $error }
 error-config-empty-font-fallback = { $table }.fallback families must not be empty
 error-config-empty-font-family = { $table }.family must not be empty
 error-config-empty-theme = theme must not be empty
+error-config-gui-path-override = { $name } must be a nonempty absolute path
 error-config-invalid-chat-width = chat.max_width must be 0 (full width) or 320–4000 logical pixels
 error-config-invalid-code-table = code must be a TOML table
 # $device is the ID the config named, quoted.

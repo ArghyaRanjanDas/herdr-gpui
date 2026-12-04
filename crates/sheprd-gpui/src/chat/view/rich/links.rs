@@ -34,7 +34,7 @@ pub(in crate::chat::view) struct Links {
     target: Option<Target>,
     cursor: Option<Cursor>,
     selection_epoch: u64,
-    local: bool,
+    pub(super) local: bool,
     pub(in crate::chat::view) mode: Mode,
 }
 

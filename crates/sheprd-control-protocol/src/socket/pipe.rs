@@ -50,12 +50,13 @@ const IDENTIFICATION: u32 = 0x0001_0000;
 type Pipe = DuplexPipeStream<pipe_mode::Bytes>;
 
 /// The control pipe of the user running this process. A state directory
-/// chosen with `XDG_STATE_HOME`, as tests and side-by-side installs do, gets
+/// chosen with `HERDR_GPUI_STATE_DIR` or `XDG_STATE_HOME` gets
 /// a pipe of its own; otherwise every shell of the user reaches the same
 /// one, whatever `HOME` it was started with.
 pub(super) fn address(state: &Path) -> crate::Result<PathBuf> {
     let sid = security::user_sid().map_err(crate::Error::User)?;
-    let isolated = std::env::var_os("XDG_STATE_HOME")
+    let isolated = std::env::var_os("HERDR_GPUI_STATE_DIR")
+        .or_else(|| std::env::var_os("XDG_STATE_HOME"))
         .filter(|value| !value.is_empty())
         .map(|_| state);
     Ok(name(&sid, isolated))

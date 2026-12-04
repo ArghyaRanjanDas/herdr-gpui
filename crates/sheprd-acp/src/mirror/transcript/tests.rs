@@ -10,6 +10,7 @@ mod codex_messages;
 mod commands;
 mod compaction;
 mod metadata;
+mod native_completed;
 mod notices;
 mod question_replies;
 mod tool_activity;

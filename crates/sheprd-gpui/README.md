@@ -1311,6 +1311,10 @@ state (`powercfg /requests`), and Linux asks the session's
 `org.freedesktop.ScreenSaver` and logind (`systemd-inhibit --list`). Quitting
 or a crash lets go too. Closing a laptop lid still sleeps the machine.
 
+Source-worktree builds show a yellow build strip beneath the window. Set
+`status_bar.worktree_banner = false` with `sheprd config set` to reclaim that
+row. Build identity remains available in About and `sheprd --build-info`.
+
 Workspaces that run a server show the TCP ports it listens on, as `:3000`
 chips on a line under the workspace's sidebar row and, for the focused
 workspace, in the status bar. Clicking one opens the page in a browser tab of

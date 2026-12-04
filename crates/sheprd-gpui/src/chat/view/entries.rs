@@ -253,6 +253,16 @@ impl SheprdWindow {
             .iter()
             .rposition(|entry| matches!(entry.kind, EntryKind::User { .. }))
             .is_none_or(|start| index >= start);
+        let preferred_width = if self.config.chat.layout == crate::config::ChatLayoutMode::IMessage
+        {
+            super::rich::preferred_table_width(
+                chat.prepared.body(entry.id).as_deref(),
+                self.chat_text_size(),
+                chat.target.is_local(),
+            )
+        } else {
+            None
+        };
         let row = Row {
             entry,
             previous: near(index.checked_sub(1)),
@@ -271,6 +281,7 @@ impl SheprdWindow {
                 )),
                 _ => None,
             },
+            preferred_width,
             content,
         };
         let row = layout_for(self.config.chat.layout).row(row, &self.chat_look());

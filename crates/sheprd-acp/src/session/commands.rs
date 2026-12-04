@@ -24,6 +24,7 @@ impl<R: FnMut(Update)> Session<R> {
             );
         }
         let rejected = match command {
+            Command::ReadHistory { .. } => Err(Rejection::Unsupported),
             Command::Prompt {
                 text,
                 attachments,

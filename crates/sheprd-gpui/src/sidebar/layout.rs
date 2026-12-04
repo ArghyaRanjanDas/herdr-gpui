@@ -394,7 +394,7 @@ impl SidebarLook {
                 let hover = quiet.fill;
                 layer
                     .border_1()
-                    .border_color(rgba(0))
+                    .border_color(quiet.border)
                     .when(focused, |layer| {
                         layer.bg(raised.fill).border_color(raised.border)
                     })

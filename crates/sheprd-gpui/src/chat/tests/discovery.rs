@@ -2,6 +2,8 @@ use super::*;
 
 #[cfg(unix)]
 mod installed;
+#[cfg(unix)]
+mod private_helpers;
 use crate::{chat::discovery, state::LiveState};
 use sheprd_client::{ConnectTarget, protocol::ClientShellSnapshot};
 
@@ -284,4 +286,41 @@ fn the_remote_script_finds_an_older_macs_program() {
     let new = script.find("/Applications/Sheprd.app/Contents/MacOS/sheprd-acp");
     let old = script.find("/Applications/Herdr.app/Contents/MacOS/herdr-acp");
     assert!(new < old);
+}
+
+#[cfg(unix)]
+#[core::prelude::v1::test]
+fn private_runtime_helper_precedes_standard_helpers_and_keeps_fallbacks() {
+    use std::os::unix::fs::PermissionsExt;
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().join("home with spaces");
+    let private = home.join(".local/share/herdr-rich/herdr-acp");
+    let standard = home.join(".herdr/bin/sheprd-acp");
+    for (path, label) in [(&private, "private"), (&standard, "standard")] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("#!/bin/sh\nprintf '%s\\n' {label} \"$@\"\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let script = remote_program_script("observe codex test-session 41 73 --pane test-pane");
+    let invoke = || {
+        sheprd_client::new_command("/bin/sh")
+            .arg("-c")
+            .arg(&script)
+            .env("HOME", &home)
+            .env("PATH", "/nonexistent")
+            .output()
+            .unwrap()
+    };
+    let output = invoke();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "private\nobserve\ncodex\ntest-session\n41\n73\n--pane\ntest-pane\n"
+    );
+    std::fs::remove_file(private).unwrap();
+    let output = invoke();
+    assert!(output.status.success());
+    assert!(output.stdout.starts_with(b"standard\nobserve\n"));
+    std::fs::remove_file(standard).unwrap();
+    assert_eq!(invoke().status.code(), Some(127));
 }

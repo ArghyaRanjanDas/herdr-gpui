@@ -38,7 +38,8 @@ pub enum Placement {
 /// 16: `via` on the caller and on feedback, for requests `sheprd mcp` relays.
 /// 17: `chat` `favorite`.
 /// 18: `fleet`. 19: `chat` `new` `prompt`. 20: `phone`. 21: Settings navigation and agent guidance.
-pub const PROTOCOL_VERSION: u32 = 21;
+/// 22: `chat` `history` (local read-only transcript paging).
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

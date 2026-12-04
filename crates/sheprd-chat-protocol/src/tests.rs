@@ -13,6 +13,7 @@ mod endpoint;
 mod excerpt;
 mod frame;
 mod harnesses;
+mod history;
 mod media;
 mod naming;
 mod notices;

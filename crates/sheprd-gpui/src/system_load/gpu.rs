@@ -60,15 +60,22 @@ const NVIDIA_ARGS: &[&str] = &[
 /// Prints a `gpu-amd` line per AMD card and a `gpu-nvidia` line per NVIDIA
 /// card. `timeout` keeps a wedged driver from stalling the whole sample.
 // i18n: data
-pub(super) const LINUX_COMMAND: &str = "for herdr_g in /sys/class/drm/card*/device/gpu_busy_percent; do \
+pub(super) const LINUX_COMMAND: &str = concat!(
+    "for herdr_g in /sys/class/drm/card*/device/gpu_busy_percent; do \
      [ -r \"$herdr_g\" ] || continue; herdr_d=${herdr_g%/gpu_busy_percent}; \
      printf 'gpu-amd %s %s %s\\n' \"$(cat \"$herdr_g\" 2>/dev/null)\" \
      \"$(cat \"$herdr_d/mem_info_vram_used\" 2>/dev/null)\" \
      \"$(cat \"$herdr_d/mem_info_vram_total\" 2>/dev/null)\"; done; \
      if command -v nvidia-smi >/dev/null 2>&1; then herdr_t=; \
      command -v timeout >/dev/null 2>&1 && herdr_t='timeout 3'; \
-     $herdr_t nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total \
-     --format=csv,noheader,nounits 2>/dev/null | sed 's/^/gpu-nvidia /'; fi";
+     herdr_n=$($herdr_t nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total \
+     --format=csv,noheader,nounits 2>/dev/null); \
+     [ -z \"$herdr_n\" ] || printf '%s\\n' \"$herdr_n\" | sed 's/^/gpu-nvidia /'; \
+     case \"$herdr_n\" in *'['*) \
+     if command -v python3 >/dev/null 2>&1; then python3 -I - 2>/dev/null <<'HERDR_GPU_MIG' || :\n",
+    include_str!("gpu_mig.py"),
+    "\nHERDR_GPU_MIG\nfi;; esac; fi"
+);
 
 /// Prints a `gpu-apple` line per GPU with its utilization.
 // i18n: data
@@ -136,6 +143,8 @@ pub(super) const TOOL_LIMIT: usize = 1024 * 1024;
 /// This machine's cards, read with the same tools a remote host runs.
 pub(super) struct Local {
     nvidia: Probe<'static>,
+    #[cfg(target_os = "linux")]
+    mig: Probe<'static>,
     #[cfg(target_os = "macos")]
     ioreg: Probe<'static>,
 }
@@ -148,6 +157,8 @@ impl Local {
                 installed: !cfg!(target_os = "macos"),
                 ..Probe::new("nvidia-smi", NVIDIA_ARGS)
             },
+            #[cfg(target_os = "linux")]
+            mig: Probe::new("python3", &["-I", "-c", include_str!("gpu_mig.py")]),
             #[cfg(target_os = "macos")]
             ioreg: Probe::new(
                 "ioreg",
@@ -161,8 +172,17 @@ impl Local {
         let mut cards = Vec::new();
         #[cfg(target_os = "linux")]
         cards.extend(amd_cards());
-        if let Some(text) = self.nvidia.read(TOOL_TIMEOUT) {
+        let nvidia_text = self.nvidia.read(TOOL_TIMEOUT);
+        if let Some(text) = nvidia_text.as_deref() {
             cards.extend(text.lines().filter_map(nvidia));
+        }
+        #[cfg(target_os = "linux")]
+        if nvidia_text
+            .as_deref()
+            .is_some_and(|text| text.lines().any(|line| nvidia(line).is_none()))
+            && let Some(text) = self.mig.read(TOOL_TIMEOUT)
+        {
+            cards.extend(text.lines().filter_map(parse_line));
         }
         #[cfg(target_os = "macos")]
         if let Some(text) = self.ioreg.read(TOOL_TIMEOUT) {

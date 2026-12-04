@@ -56,6 +56,35 @@ pub fn session_matches(args: &[String], advertised: &str) -> bool {
     !resume || session.is_some()
 }
 
+/// Only recognized picker/last invocations may use process-owned evidence.
+/// In particular, an explicit conflicting UUID never reaches that fallback.
+pub fn needs_ownership(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str);
+    let mut resume = false;
+    let mut literal = false;
+    while let Some(arg) = args.next() {
+        if !literal && arg == "--" {
+            literal = true;
+            continue;
+        }
+        if !literal && arg.starts_with('-') {
+            if resume && arg == "--last" {
+                continue;
+            }
+            if !skip_option(arg, &mut args) {
+                return false;
+            }
+            continue;
+        }
+        if !resume && !literal && arg == "resume" {
+            resume = true;
+        } else {
+            return false;
+        }
+    }
+    resume
+}
+
 /// Only known fixed-arity options can be skipped without mistaking a value
 /// (or an image list) for the resume selector. New CLI options fail closed.
 fn skip_option<'a>(arg: &'a str, args: &mut impl Iterator<Item = &'a str>) -> bool {

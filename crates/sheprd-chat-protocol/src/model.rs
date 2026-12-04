@@ -57,6 +57,9 @@ pub struct Transcript {
     /// agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harnesses: Option<crate::Harnesses>,
+    /// Read-only native-log paging, absent from ordinary ACP sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<crate::HistoryPage>,
     #[serde(default)]
     pub modes: Option<Modes>,
     /// The session's settings the agent lets a client change, such as the
@@ -75,7 +78,7 @@ pub struct Transcript {
     #[serde(default)]
     pub queued: Vec<Queued>,
     /// A transcript viewer: prompts, permissions, and settings stay in the
-    /// original agent terminal. The server refuses every command as well.
+    /// original agent terminal. Only read-only history commands are accepted.
     #[serde(default)]
     pub read_only: bool,
     #[serde(default)]
