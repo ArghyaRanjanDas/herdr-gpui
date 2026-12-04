@@ -1,14 +1,15 @@
 //! Native rich blocks. No HTML is executed and code-copy buttons only copy.
 use crate::chat::code_block::scroll_sideways;
 use crate::chat::{
-    rich::{Block, Inline, Kind, Size, Style},
+    prepared::{Body, Part},
+    rich::{Block, Inline, Kind, Size, Style, remote_content},
     visual::{Shown, VisualId, Visuals},
 };
 use crate::i18n::fl;
 use crate::{SheprdWindow, fonts::StyledFont};
 use gpui::{prelude::*, *};
 use pulldown_cmark::{Alignment, HeadingLevel};
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 mod accents;
 mod code;
@@ -118,7 +119,11 @@ impl SheprdWindow {
                 let previous = index.checked_sub(1).and_then(|before| blocks.get(before));
                 div()
                     .id(("rich-block", index))
+                    .debug_selector(move || format!("chat-rich-block-{index}"))
                     .min_w_0()
+                    .when(matches!(block, Block::Table { .. }), |row| {
+                        row.flex().justify_center()
+                    })
                     .pt(px(size * rhythm::space_before(previous, block)))
                     .when_some(
                         measure.filter(|_| rhythm::is_prose(block)),
@@ -421,11 +426,14 @@ impl SheprdWindow {
         } else {
             div()
                 .debug_selector(|| "chat-math-display".into())
+                .flex()
+                .justify_center()
                 .min_w_0()
                 .max_w_full()
                 .py(px(8.))
                 .child(
                     img(drawn.texture.clone())
+                        .debug_selector(|| "chat-math-picture".into())
                         .w(px(width))
                         .h(px(height))
                         .max_w_full()
@@ -441,30 +449,16 @@ impl SheprdWindow {
         block: usize,
         context: &mut RichContext<'_, '_, '_>,
     ) -> Stateful<Div> {
-        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-        let widths: Vec<_> = (0..columns)
-            .map(|column| {
-                let length = rows
-                    .iter()
-                    .filter_map(|row| row.get(column))
-                    .map(|cell| {
-                        cell.iter()
-                            .map(|inline| match inline {
-                                Inline::Text(text, _) => text.chars().count(),
-                                Inline::Math { source, .. } => source.chars().count(),
-                                Inline::Break => 0,
-                            })
-                            .sum::<usize>()
-                    })
-                    .max()
-                    .unwrap_or(0);
-                (length as f32 * self.chat_text_size() * 0.5 + 24.).clamp(100., 260.)
-            })
-            .collect();
+        let widths = table_column_widths(rows, context.size, context.links.local);
+        let columns = widths.len();
         let width: f32 = widths.iter().sum();
         div()
             .id("table-scroll")
             .debug_selector(|| "chat-rich-table".into())
+            // Include both borders so a fitting table has no needless overflow.
+            // Larger tables keep their column widths inside a bounded scroller.
+            .w(px(width + 2.))
+            .max_w_full()
             .min_w_0()
             .map(scroll_sideways)
             .rounded(px(5.))
@@ -551,6 +545,61 @@ impl SheprdWindow {
             ..Default::default()
         }
     }
+}
+
+/// A fitted bubble must leave room for a table when the reading column can.
+/// The renderer and layout use the same natural widths; a narrow viewport
+/// still clamps the table's outer scroller rather than shrinking its cells.
+pub(super) fn preferred_table_width(body: Option<&Body>, size: f32, local: bool) -> Option<Pixels> {
+    let Some(Body::Message(parts)) = body else {
+        return None;
+    };
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Rich(blocks) => Some(blocks.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|block| match block {
+            Block::Table { rows, .. } => {
+                Some(table_column_widths(rows, size, local).iter().sum::<f32>() + 2.)
+            }
+            _ => None,
+        })
+        .max_by(f32::total_cmp)
+        .map(px)
+}
+
+fn table_column_widths(rows: &[Vec<Vec<Inline>>], size: f32, local: bool) -> Vec<f32> {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    (0..columns)
+        .map(|column| {
+            let length = rows
+                .iter()
+                .filter_map(|row| row.get(column))
+                .map(|cell| {
+                    // Remote file labels also show their destination. Measure
+                    // the same content that is painted and copied, not just
+                    // a short label such as "PDF" in a much longer cell.
+                    let cell = if local {
+                        Cow::Borrowed(cell.as_slice())
+                    } else {
+                        remote_content(cell)
+                    };
+                    cell.iter()
+                        .map(|inline| match inline {
+                            Inline::Text(text, _) => text.chars().count(),
+                            Inline::Math { source, .. } => source.chars().count(),
+                            Inline::Break => 0,
+                        })
+                        .sum::<usize>()
+                })
+                .max()
+                .unwrap_or(0);
+            (length as f32 * size * 0.5 + 24.).clamp(100., 260.)
+        })
+        .collect()
 }
 
 fn heading(kind: Kind) -> Option<HeadingLevel> {

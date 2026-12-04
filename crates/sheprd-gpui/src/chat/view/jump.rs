@@ -13,11 +13,16 @@ const SIZE: f32 = 28.;
 
 impl SheprdWindow {
     pub(super) fn render_chat_jump(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Option<Div> {
-        let shown = chat.glide.away_shown(motion::now())?;
+        let browsing = chat.history_browsing();
+        let shown = if browsing {
+            1.
+        } else {
+            chat.glide.away_shown(motion::now())?
+        };
         let theme = &self.theme;
         let pane = chat.target.pane_id.clone();
-        let waiting = chat.glide.waiting();
-        let labelled = layout::layout_for(self.config.chat.layout).jump_label();
+        let waiting = !browsing && chat.glide.waiting();
+        let labelled = browsing || layout::layout_for(self.config.chat.layout).jump_label();
         Some(
             div()
                 .absolute()
@@ -34,6 +39,8 @@ impl SheprdWindow {
                         .role(Role::Button)
                         .aria_label(if waiting {
                             fl!("chat-jump-waiting")
+                        } else if browsing {
+                            fl!("chat-history-latest")
                         } else {
                             fl!("chat-jump-to-end")
                         })
@@ -67,7 +74,11 @@ impl SheprdWindow {
                                     .debug_selector(|| "chat-jump-label".into())
                                     .text_size(self.chat_small_text())
                                     .text_color(rgb(theme.foreground))
-                                    .child(fl!("chat-jump-to-end")),
+                                    .child(if browsing {
+                                        fl!("chat-history-latest")
+                                    } else {
+                                        fl!("chat-jump-to-end")
+                                    }),
                             )
                         })
                         .child(
@@ -90,7 +101,11 @@ impl SheprdWindow {
             // A selection holds the list, which could not follow from here.
             pane.selection.clear();
             pane.text_drag = Default::default();
-            pane.glide.reset(&pane.list);
+            if pane.history_browsing() {
+                pane.read_history(sheprd_chat_protocol::HistoryRequest::Latest);
+            } else {
+                pane.glide.reset(&pane.list);
+            }
         }
         self.redraw_terminal(cx);
         cx.notify();

@@ -87,6 +87,10 @@ pub enum ClientMessage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
 pub enum Command {
+    /// Reads a bounded page of an observed native log without sending agent input.
+    ReadHistory {
+        page: crate::HistoryRequest,
+    },
     /// Sends a prompt now, or queues it behind the running turn.
     Prompt {
         text: String,

@@ -99,6 +99,24 @@ Chats on an SSH host keep the agent they start with, because the host's own
 found on this machine's `PATH`: Sheprd asks for the choice only when the
 program's `--help` offers `--choose`. The other launcher placements put a
 button per agent in the strip instead, and those chats can switch too.
+## Reading older CLI history
+
+Existing CLI conversations use bounded pages so long sessions do not fill
+memory. Scroll upward at the top of the retained page, or choose **Load older**,
+to read earlier messages. **Load newer** moves forward one page. Earlier pages
+pause live updates; **Jump to latest** returns to the current conversation and
+follows new output. A refreshed page keeps the entry you were reading when it
+still exists. If retention drops that entry, the view stays at the oldest
+retained entry instead of jumping to the end. Moving to an adjacent page keeps
+the boundary in view: the end of the older page or the start of the newer page.
+The page controls remain available when a page has no displayable messages.
+
+For an existing Codex CLI, plain F8/F9 reach that CLI after selecting rich text.
+Other typing stays owned by the transcript reader. Audio remains provided by
+the machine running Codex; this does not forward a microphone to an SSH host.
+A pending question or approval exposes half the pane's original terminal by
+default; the caret stays visible and **Expand input** reveals the full dialog.
+Manual Compact, Expand and dragged input heights stay manual.
 
 ## Chats in Herdr 2 panes
 

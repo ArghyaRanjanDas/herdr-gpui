@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChatOp {
     Status,
+    /// Reads or changes the bounded history window without sending agent input.
+    History {
+        #[serde(default)]
+        action: HistoryAction,
+        #[serde(default)]
+        pane: Option<String>,
+    },
     /// Opens a tab running a `herdr-acp` chat with a built-in agent, by name.
     New {
         agent: String,
@@ -30,6 +37,28 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryAction {
+    #[default]
+    Status,
+    Older,
+    Newer,
+    Latest,
+}
+
+/// Capabilities and state of the currently displayed history window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryInfo {
+    pub attached: bool,
+    pub can_load_newer: bool,
+    pub can_load_older: bool,
+    pub is_live: Option<bool>,
+    pub pane_id: String,
+    pub pending: bool,
+    pub supported: bool,
 }
 
 /// Who owns input in the conversation pane.
@@ -73,6 +102,11 @@ pub struct ChatInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    History {
+        info: HistoryInfo,
+        /// A read was queued; this does not claim its page has arrived.
+        requested: bool,
+    },
     Chats {
         chats: Vec<ChatInfo>,
     },

@@ -10,7 +10,9 @@ use crate::{SheprdWindow, chat::chats::Chats, config::ChatLayoutMode};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use sheprd_client::ConnectTarget;
 
+mod alignment;
 mod prompt_width;
+mod remote_tables;
 mod send_first_line;
 mod setting_icons;
 mod terminal_footer;

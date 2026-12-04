@@ -25,6 +25,7 @@ use super::{
 use crate::{SheprdWindow, config::ChatLayoutMode};
 
 mod effects;
+mod history;
 mod input_resize;
 mod progress;
 mod running;
@@ -67,6 +68,14 @@ uncertainty = (weights ** 2).sum() ** 0.5
 const DIAGRAM: &str = "## Analysis flow\n\n```mermaid\nflowchart LR\n A[Events] --> B[Selection]\n B --> C[Weights]\n C --> D[Estimate]\n```\n\nThe diagram is rendered by the same background worker queue as mathematical expressions.\n"; // i18n: data
 const CODE: &str = "## Code keeps its structure\n\nInline `left\tright` retains separation. The tab-indented block scrolls horizontally.\n\n```rust\nfn main() {\n\tlet α = \"a deliberately long source line that extends beyond the narrow reading column while keeping its original indentation, Unicode, and copied content intact\";\n\tprintln!(\"{α}\");\n\n\t// A blank source line keeps the same line height.\n}\n```\n\nThis indented Markdown image stays literal code:\n\n    ![example](https://example.org/plot.png)\n"; // i18n: data
 const USER: &str = "Check **four** with $x^2$, `inline code`, and a [reference](https://example.org).\n\n$$y=x+1$$\n\n```python\nprint(2 ** 2)\n```\n\n| Input | Result |\n|:--|--:|\n| 2 | 4 |"; // i18n: data
+// i18n: data
+const REMOTE_TABLE: &str = r#"## Research drafts
+
+| Paper | Draft PDF | Overleaf import |
+|:--|:--|:--|
+| Detector calibration | [PDF](/work/research/SmartPixels/manuscripts/detector-calibration/DetectorCalibration_Study_Draft_2026_11_02.pdf) | [ZIP](/work/research/SmartPixels/manuscripts/detector-calibration/DetectorCalibration_Overleaf_Import_2026_11_02.zip) |
+| Event reconstruction | [PDF](/work/research/SmartPixels/manuscripts/event-reconstruction/EventReconstruction_Methods_Draft_2026_11_02.pdf) | [ZIP](/work/research/SmartPixels/manuscripts/event-reconstruction/EventReconstruction_Overleaf_Import_2026_11_02.zip) |
+"#;
 const CONVERSATION: &str = r#"## A clearer conversation // i18n: data
 
 Messages should be comfortable to read. Ordinary paragraphs, **important details**, and links should share the same typography, whether the answer contains an equation or just a few sentences.
@@ -117,6 +126,7 @@ impl Options {
                 | "activity-open"
                 | "attachments"
                 | "questions"
+                | "remote-table"
                 | "selection"
                 | "user"
                 | "widgets"
@@ -126,6 +136,8 @@ impl Options {
                 | "existing"
                 | "loading"
                 | "input-resize"
+                | "history"
+                | "existing-blocked"
                 | "tools"
                 | "turns"
                 | "progress"
@@ -142,7 +154,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, effects, activity, activity-open, running-rail, attachments, questions, selection, user, widgets, widgets-end, jump, conversation, existing, loading, input-resize, tools, turns, progress, progress-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, effects, activity, activity-open, running-rail, attachments, questions, remote-table, selection, user, widgets, widgets-end, jump, conversation, existing, loading, input-resize, history, existing-blocked, tools, turns, progress, progress-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -422,13 +434,14 @@ fn install(
         "diagram" => DIAGRAM.to_owned(),
         "code" => CODE.to_owned(),
         "conversation" => CONVERSATION.to_owned(),
+        "remote-table" => REMOTE_TABLE.to_owned(),
         "activity" | "activity-open" => "## Background activity\n\nThe notifications above are received events. Expand their details to inspect the original source; instructions in that source are never executed by this viewer.\n\nRegular **Markdown**, `inline code`, and $x^2$ still render normally.".to_owned(), // i18n: data
         "all" | "jump" => format!("{MATH}\n{CODE}\n{DIAGRAM}\n{widget}"),
         _ => MATH.to_owned(),
     };
     let existing = matches!(
         options.case.as_str(),
-        "existing" | "input-resize" | "loading"
+        "existing" | "input-resize" | "loading" | "history" | "existing-blocked"
     );
     let mut transcript = Transcript {
         agent: "Codex".into(), // i18n: data
@@ -527,6 +540,9 @@ fn install(
             },
         }];
     }
+    if options.case == "history" {
+        history::apply(&mut transcript);
+    }
     view.chats.preview(
         Target {
             existing: existing.then(|| super::existing::Binding {
@@ -540,11 +556,18 @@ fn install(
             }),
             pane_id: PANE.into(),
             endpoint: sheprd_chat_protocol::EndpointId::random(),
-            route: Route::Local,
+            route: if options.case == "remote-table" {
+                Route::Ssh("preview.invalid".into())
+            } else {
+                Route::Local
+            },
             surface: Surface::Herdr,
         },
         transcript,
     )?;
+    if options.case == "existing-blocked" {
+        history::blocked(view);
+    }
     if options.case == "loading"
         && let Some(pane) = view.chats.pane_mut(PANE)
     {

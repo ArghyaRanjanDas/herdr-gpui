@@ -1,10 +1,15 @@
 //! `chat`: the native views of `herdr-acp` chats over their panes.
 use super::{Args, CliError, Switch, unknown};
+use sheprd_control_protocol::protocol::chat::HistoryAction;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
     /// The window's chat panes and how each shows.
     Status,
+    History {
+        action: HistoryAction,
+        pane: Option<String>,
+    },
     /// Open a tab running a chat with `agent`.
     New {
         agent: sheprd_chat_protocol::Agent,
@@ -33,6 +38,23 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
     let switch = match verb.to_str() {
         Some("status" | "list") => return Ok(ChatCommand::Status),
         Some("shortcuts") => return Ok(ChatCommand::Shortcuts),
+        Some("history") => {
+            let pane = args.text_option("--pane")?;
+            let mut action = HistoryAction::Status;
+            for (flag, selected) in [
+                ("--older", HistoryAction::Older),
+                ("--newer", HistoryAction::Newer),
+                ("--latest", HistoryAction::Latest),
+            ] {
+                if args.flag(flag) {
+                    if action != HistoryAction::Status {
+                        return Err(CliError::InvalidValue("--older|--newer|--latest"));
+                    }
+                    action = selected;
+                }
+            }
+            return Ok(ChatCommand::History { action, pane });
+        }
         Some("new") => {
             let pane = args.text_option("--pane")?;
             let agent = args

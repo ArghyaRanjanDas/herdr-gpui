@@ -121,4 +121,5 @@ fn a_larger_daemon_frame_shows_an_affordance_inside_the_actual_viewport() {
     assert_eq!(fitted.input.height, 8);
 }
 
+mod blocked;
 mod resize;

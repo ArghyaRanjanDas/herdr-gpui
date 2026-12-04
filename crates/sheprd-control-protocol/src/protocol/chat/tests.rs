@@ -2,6 +2,8 @@
 use super::*;
 use crate::protocol::{Call, Caller, Request, Response};
 
+mod history;
+
 #[test]
 fn chat_requests_have_a_stable_wire_form() {
     let request = Request::Chat(Call {

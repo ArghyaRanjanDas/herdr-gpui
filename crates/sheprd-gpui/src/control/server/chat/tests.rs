@@ -7,6 +7,8 @@ use crate::{
     sidebar::layout_tests::fixture_window,
 };
 
+mod history;
+
 fn call(op: ChatOp) -> Call<ChatOp> {
     Call {
         caller: Caller::default(),

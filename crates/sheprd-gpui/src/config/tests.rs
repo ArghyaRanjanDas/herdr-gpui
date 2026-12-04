@@ -34,6 +34,7 @@ mod font_weight;
 mod fonts;
 mod github;
 mod github_accounts;
+mod gui_paths;
 mod herdr_2_scrollback;
 mod herdr_2_terminals;
 mod icon_font;

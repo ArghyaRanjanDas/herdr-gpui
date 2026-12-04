@@ -36,6 +36,7 @@ fn document_prompt_body_keeps_normal_text_below_its_speaker_label(cx: &mut TestA
                     current: true,
                     expanded: false,
                     tool: None,
+                    preferred_width: None,
                     content,
                 },
                 &view.chat_look(),

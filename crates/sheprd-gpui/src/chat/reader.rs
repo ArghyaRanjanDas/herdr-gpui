@@ -194,6 +194,42 @@ impl SheprdWindow {
             return false;
         }
         let key = &event.keystroke;
+        // Codex's voice keys belong to this existing CLI even after a click
+        // put the keyboard in its rich transcript. Nothing else typed here
+        // may leak to the terminal or an ACP composer's draft.
+        if matches!(key.key.as_str(), "f8" | "f9") && !key.modifiers.modified() {
+            let same_cli =
+                self.chats.pane(pane_id).is_some_and(|pane| {
+                    pane.input() == super::ChatInput::Terminal
+                        && pane.target.surface == super::Surface::Herdr
+                        && pane.target.existing.as_ref().is_some_and(|binding| {
+                            binding.agent == sheprd_chat_protocol::Agent::Codex
+                                && binding.pane_id == pane_id
+                        })
+                }) && self.input_ready()
+                    && self
+                        .live
+                        .surface
+                        .as_ref()
+                        .is_some_and(|surface| surface.popup.is_none())
+                    && self.live.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.focused_pane_id.as_deref() == Some(pane_id)
+                    });
+            if same_cli {
+                window.focus(&self.focus, cx);
+                // The terminal's configurable pane-key map can send text.
+                // Reader focus grants only these semantic voice keys.
+                if let Some(input) = crate::terminal::key_input(event, false) {
+                    let input =
+                        self.held_keys
+                            .press(&key.key, input, self.live.keyboard_report_all);
+                    self.send(input, cx);
+                }
+            }
+            cx.stop_propagation();
+            window.prevent_default();
+            return true;
+        }
         let edit = crate::actions::edit_modifiers(key.modifiers)
             || ((key.modifiers.platform != key.modifiers.control)
                 && !key.modifiers.alt
@@ -243,6 +279,9 @@ impl SheprdWindow {
                 }
                 _ => {}
             }
+        }
+        if matches!(key.key.as_str(), "up" | "pageup" | "home") && !key.modifiers.modified() {
+            self.chat_history_up(pane_id, cx);
         }
         cx.stop_propagation();
         window.prevent_default();

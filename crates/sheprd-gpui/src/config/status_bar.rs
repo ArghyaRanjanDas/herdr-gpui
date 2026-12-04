@@ -83,6 +83,8 @@ pub struct StatusBar {
     pub theme: Button,
     pub shortcuts: Button,
     pub report_issue: Button,
+    /// Show the full-width source-worktree build strip beneath the window.
+    pub worktree_banner: bool,
 }
 
 impl Default for StatusBar {
@@ -97,6 +99,7 @@ impl Default for StatusBar {
             theme: Button::default(),
             shortcuts: Button::default(),
             report_issue: Button::default(),
+            worktree_banner: true,
         }
     }
 }

@@ -9,4 +9,6 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error("the transcript is not a regular file")]
     NotRegularFile,
+    #[error("the history source changed; return to the latest page")]
+    StaleHistory,
 }

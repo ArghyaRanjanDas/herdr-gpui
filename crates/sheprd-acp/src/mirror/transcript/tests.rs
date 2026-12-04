@@ -8,6 +8,7 @@ mod activities;
 mod bounds;
 mod codex_messages;
 mod metadata;
+mod native_completed;
 mod notices;
 mod question_replies;
 mod tool_activity;

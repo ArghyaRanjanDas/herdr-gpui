@@ -2,8 +2,8 @@
 
 use uuid::Uuid;
 
-/// `resume UUID` must agree with the daemon. A picker, named session, `--last`,
-/// or unknown option cannot supply that check, so it keeps the terminal.
+/// `resume UUID` must agree with the daemon. Pickers and `--last` need separate
+/// process-owned evidence; named sessions and unknown options remain unsupported.
 /// Bare/new sessions and `fork` still use the existing daemon/file checks:
 /// a fork's argument names its parent, not the conversation it creates.
 /// This is only a conflict guard: argv cannot attest to an in-process switch.
@@ -54,6 +54,35 @@ pub(super) fn session_matches(args: &[String], advertised: &str) -> bool {
         }
     }
     !resume || session.is_some()
+}
+
+/// Only recognized picker/last invocations may use process-owned evidence.
+/// In particular, an explicit conflicting UUID never reaches that fallback.
+pub(super) fn needs_ownership(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str);
+    let mut resume = false;
+    let mut literal = false;
+    while let Some(arg) = args.next() {
+        if !literal && arg == "--" {
+            literal = true;
+            continue;
+        }
+        if !literal && arg.starts_with('-') {
+            if resume && arg == "--last" {
+                continue;
+            }
+            if !skip_option(arg, &mut args) {
+                return false;
+            }
+            continue;
+        }
+        if !resume && !literal && arg == "resume" {
+            resume = true;
+        } else {
+            return false;
+        }
+    }
+    resume
 }
 
 /// Only known fixed-arity options can be skipped without mistaking a value

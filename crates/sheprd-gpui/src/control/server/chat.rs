@@ -2,12 +2,31 @@
 use crate::control::protocol::{Call, ErrorCode, Response, chat::ChatOp};
 use gpui::App;
 
+mod history;
+
 pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
     use super::{in_window, not_found};
     use crate::control::protocol::chat::Reply;
 
     let Call { caller, op } = call;
     match op {
+        ChatOp::History { action, pane } => in_window(&caller, cx, |view, window, cx| {
+            let pane = pane
+                .or_else(|| caller.pane_id.clone())
+                .or_else(|| view.focused_core_chat_key(window, cx))
+                .or_else(|| {
+                    view.live
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.focused_pane_id.clone())
+                });
+            let Some(pane) = pane else {
+                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
+            };
+            let response = history::serve(view, &pane, action);
+            cx.notify();
+            response
+        }),
         ChatOp::Status => in_window(&caller, cx, |view, _, _| Response::Chat {
             reply: Reply::Chats {
                 chats: info::infos(view),

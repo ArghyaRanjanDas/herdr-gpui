@@ -15,7 +15,7 @@ use std::{
 use anyhow::Context as _;
 use crossbeam_channel::{Sender, bounded};
 use sheprd_chat_protocol::{
-    Change, Cursor, EndpointId, Rejection, ServerMessage, Transcript, VERSION,
+    Change, Command, CommandId, Cursor, EndpointId, Rejection, ServerMessage, Transcript, VERSION,
 };
 
 use crate::{
@@ -43,6 +43,13 @@ pub(crate) fn run(options: MirrorOptions) -> anyhow::Result<()> {
     loop {
         match receiver.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
             Ok(Input::Shutdown) | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            Ok(Input::Command {
+                conn,
+                id,
+                command: Command::ReadHistory { page },
+            }) => {
+                mirror.history(conn, id, source.page(page));
+            }
             Ok(input) => mirror.input(input),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
         }
@@ -61,10 +68,15 @@ pub(crate) fn run(options: MirrorOptions) -> anyhow::Result<()> {
 }
 
 pub(crate) struct Mirror {
-    clients: HashMap<ConnId, Sender<ServerMessage>>,
+    clients: HashMap<ConnId, Client>,
     cursor: Cursor,
     pane: Option<String>,
     transcript: Transcript,
+}
+
+struct Client {
+    live: bool,
+    outbox: Sender<ServerMessage>,
 }
 
 impl Mirror {
@@ -101,7 +113,13 @@ impl Mirror {
                 if attach.outbox.try_send(welcome).is_ok()
                     && attach.outbox.try_send(self.snapshot()).is_ok()
                 {
-                    self.clients.insert(attach.conn, attach.outbox);
+                    self.clients.insert(
+                        attach.conn,
+                        Client {
+                            live: true,
+                            outbox: attach.outbox,
+                        },
+                    );
                 }
             }
             Input::Detach(conn) => {
@@ -112,6 +130,7 @@ impl Mirror {
                 // old log records never become actionable permission requests.
                 if let Some(client) = self.clients.get(&conn)
                     && client
+                        .outbox
                         .try_send(ServerMessage::Ack {
                             id,
                             rejected: Some(Rejection::NotReady),
@@ -127,7 +146,56 @@ impl Mirror {
 
     fn broadcast(&mut self, message: &ServerMessage) {
         self.clients
-            .retain(|_, client| client.try_send(message.clone()).is_ok());
+            .retain(|_, client| !client.live || client.outbox.try_send(message.clone()).is_ok());
+    }
+
+    /// Navigation replaces only the requesting client's window. It never
+    /// turns historical permission/tool records into actionable agent input.
+    pub(crate) fn history(&mut self, conn: ConnId, id: CommandId, page: Result<Transcript>) {
+        if !self.clients.contains_key(&conn) {
+            return;
+        }
+        let (snapshot, rejected) = match page {
+            Ok(transcript) => {
+                let live = transcript.history.as_ref().is_some_and(|page| page.is_live);
+                if live {
+                    if let Some(client) = self.clients.get_mut(&conn) {
+                        client.live = false;
+                    }
+                    self.update(transcript);
+                    (Some((true, self.snapshot())), None)
+                } else {
+                    (
+                        Some((
+                            false,
+                            ServerMessage::Snapshot {
+                                cursor: Cursor::new_epoch(),
+                                transcript: Box::new(transcript),
+                            },
+                        )),
+                        None,
+                    )
+                }
+            }
+            Err(_) => (None, Some(Rejection::NotReady)),
+        };
+        let Some(client) = self.clients.get_mut(&conn) else {
+            return;
+        };
+        if let Some((live, message)) = snapshot {
+            client.live = live;
+            if client.outbox.try_send(message).is_err() {
+                self.clients.remove(&conn);
+                return;
+            }
+        }
+        if client
+            .outbox
+            .try_send(ServerMessage::Ack { id, rejected })
+            .is_err()
+        {
+            self.clients.remove(&conn);
+        }
     }
 
     pub(crate) fn update(&mut self, mut next: Transcript) {
@@ -157,6 +225,12 @@ impl Mirror {
 /// The existing reducer keeps scroll position and prepared bodies stable on
 /// ordinary appends; only a rewritten file needs another snapshot.
 fn changes(previous: &Transcript, next: &Transcript) -> Option<Vec<Change>> {
+    // Metadata is an optional snapshot field, so old clients never receive
+    // a change variant they do not know. A moving page boundary needs one
+    // snapshot, while ordinary appends still use the shared reducer.
+    if previous.history != next.history {
+        return None;
+    }
     let mut changes = Vec::new();
     let first = next.entries.first()?.id;
     let retained: Vec<_> = previous

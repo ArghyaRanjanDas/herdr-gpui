@@ -11,6 +11,7 @@ mod display;
 mod endpoint;
 mod frame;
 mod harnesses;
+mod history;
 mod media;
 mod notices;
 mod origin;

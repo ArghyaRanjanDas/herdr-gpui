@@ -20,6 +20,7 @@ impl Localize for Error {
             }
             Self::EmptyFontFamily(table) => fl!("error-config-empty-font-family", table = *table),
             Self::EmptyTheme => fl!("error-config-empty-theme"),
+            Self::GuiPathOverride(name) => fl!("error-config-gui-path-override", name = *name),
             Self::InvalidChatWidth => fl!("error-config-invalid-chat-width"),
             Self::InvalidCodeTable => fl!("error-config-invalid-code-table"),
             Self::InvalidDeviceId(device) => fl!(

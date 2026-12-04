@@ -74,6 +74,7 @@ impl SheprdWindow {
                 current: true,
                 expanded: false,
                 tool: None,
+                preferred_width: None,
                 content,
             },
             &look,

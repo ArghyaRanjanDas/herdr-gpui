@@ -76,7 +76,7 @@ impl ChatLayout for IMessage {
                         if row.live && matches!(kind, EntryKind::Agent { .. }) {
                             return bubble.w(relative(1.));
                         }
-                        match message_width(kind, look) {
+                        match message_width(kind, look, row.preferred_width) {
                             Some(width) => bubble.w(width),
                             None => bubble,
                         }
@@ -255,7 +255,7 @@ impl ChatLayout for IMessage {
 /// Markdown lines wrap to whatever width they are given and claim none of
 /// their own, so a bubble sized to its content would fold to a word per
 /// line; the bubble's own `max_w` still caps a long one.
-fn message_width(kind: &EntryKind, look: &Look<'_>) -> Option<Pixels> {
+fn message_width(kind: &EntryKind, look: &Look<'_>, preferred: Option<Pixels>) -> Option<Pixels> {
     let EntryKind::Agent { text } = kind else {
         return None;
     };
@@ -263,7 +263,9 @@ fn message_width(kind: &EntryKind, look: &Look<'_>) -> Option<Pixels> {
     let scale = look.text / TEXT;
     // An average proportional glyph, and room for the copy button.
     let text = columns.max(8) as f32 * look.text * 0.56;
-    Some(px(text + 24. * scale))
+    let padding = px(24. * scale);
+    let width = px(text) + padding;
+    Some(preferred.map_or(width, |content| width.max(content + padding)))
 }
 
 fn user_blue(look: &Look<'_>) -> u32 {

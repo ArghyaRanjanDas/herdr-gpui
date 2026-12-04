@@ -345,6 +345,19 @@ pub(crate) fn run() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    if matches!(
+        &mode,
+        LaunchMode::Normal | LaunchMode::Control(_) | LaunchMode::Link(_)
+    ) {
+        // Validate before control/link handoff and before opening logs, so an
+        // invalid private override can never reach the installed app's files.
+        for name in [crate::config::GUI_CONFIG_PATH, crate::config::GUI_STATE_DIR] {
+            if let Err(error) = crate::config::gui_path_override(name, std::env::var_os(name)) {
+                eprintln!("{error}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
     if let LaunchMode::Control(invocation) = mode {
         return crate::control::run(invocation);
     }

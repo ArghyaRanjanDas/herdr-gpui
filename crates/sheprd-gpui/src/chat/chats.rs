@@ -153,6 +153,10 @@ pub(crate) struct ChatPane {
     failures: u32,
     /// Prompts sent from this window, for Up and Down to recall.
     pub(crate) history: sheprd_chat_protocol::assist::History,
+    /// The last automatic page request; a failed cursor needs an explicit retry.
+    pub(super) history_auto: Option<sheprd_chat_protocol::HistoryCursor>,
+    /// Placement to apply when the requested bounded snapshot arrives.
+    pub(super) history_move: Option<sheprd_chat_protocol::HistoryRequest>,
     /// Bumped for each connection, so nothing of an earlier one is applied.
     generation: u64,
     /// How the list follows a streaming reply.
@@ -283,6 +287,8 @@ impl ChatPane {
             generation: 0,
             glide,
             history: Default::default(),
+            history_auto: None,
+            history_move: None,
             link: None,
             list,
             list_keys: Vec::new(),
@@ -420,6 +426,16 @@ impl ChatPane {
         let mut changed = false;
         let mut end = None;
         for message in polled.messages {
+            if matches!(
+                message,
+                sheprd_chat_protocol::ServerMessage::Ack {
+                    rejected: Some(_),
+                    ..
+                }
+            ) && self.session.history_pending()
+            {
+                self.history_move = None;
+            }
             match self.session.receive(message) {
                 Ok(shown) => changed |= shown,
                 Err(error) => {
@@ -458,11 +474,22 @@ impl ChatPane {
         } else {
             match list::splices(&self.list_keys, &keys) {
                 Some(splices) => {
+                    let top = self.list.logical_scroll_top();
+                    let reading = self.glide.stopped();
+                    let anchor = self.list_keys.get(top.item_ix).map(|key| key.0);
                     if self.list_keys.last() != keys.last() {
                         self.glide.note_output();
                     }
                     for Splice { range, count } in splices {
                         super::glide::splice_in_place(&self.list, range, count);
+                    }
+                    if reading {
+                        let item_ix = anchor.and_then(|id| keys.iter().position(|key| key.0 == id));
+                        self.list.scroll_to(gpui::ListOffset {
+                            item_ix: item_ix.unwrap_or(0),
+                            offset_in_item: item_ix.map_or(px(0.), |_| top.offset_in_item),
+                        });
+                        self.glide.pause();
                     }
                 }
                 None => self.restart_list(&keys),
@@ -486,9 +513,26 @@ impl ChatPane {
     fn restart_list(&mut self, keys: &[(EntryId, u64)]) {
         let tail_changed = self.session.take_tail_changed();
         let top = self.list.logical_scroll_top();
-        let place = self
-            .glide
-            .stopped()
+        // A live update may already be queued when a history read is sent.
+        // Keep its placement until the requested kind of snapshot arrives.
+        let live = self
+            .session
+            .transcript()
+            .history
+            .as_ref()
+            .map(|page| page.is_live);
+        let arrived = match self.history_move {
+            Some(sheprd_chat_protocol::HistoryRequest::Latest) => live == Some(true),
+            Some(_) => live == Some(false),
+            None => false,
+        };
+        let navigation = arrived.then(|| self.history_move.take()).flatten();
+        let latest = matches!(
+            navigation,
+            Some(sheprd_chat_protocol::HistoryRequest::Latest)
+        );
+        let reading = !latest && (self.glide.stopped() || navigation.is_some());
+        let place = reading
             .then(|| self.list_keys.get(top.item_ix))
             .flatten()
             .and_then(|(reading, _)| keys.iter().position(|(id, _)| id == reading));
@@ -496,11 +540,23 @@ impl ChatPane {
         match place {
             Some(item_ix) => {
                 self.list.scroll_to(gpui::ListOffset { item_ix, ..top });
+                self.glide.pause();
                 if tail_changed
                     || self.list_keys.last().map(|key| key.0) != keys.last().map(|key| key.0)
                 {
                     self.glide.note_output();
                 }
+            }
+            None if reading => {
+                let older = matches!(
+                    navigation,
+                    Some(sheprd_chat_protocol::HistoryRequest::Older { .. })
+                );
+                self.list.scroll_to(gpui::ListOffset {
+                    item_ix: if older { keys.len() } else { 0 },
+                    offset_in_item: px(0.),
+                });
+                self.glide.pause();
             }
             None => self.glide.reset(&self.list),
         }
@@ -726,7 +782,7 @@ impl Chats {
         for pane in &mut self.panes {
             if pane.selection.is_selecting() {
                 more |= pane.tick_text_drag(now);
-            } else if pane.selection.is_empty() {
+            } else if pane.selection.is_empty() && !pane.history_browsing() {
                 more |= pane.glide.tick(&pane.list, now, smooth);
             }
         }

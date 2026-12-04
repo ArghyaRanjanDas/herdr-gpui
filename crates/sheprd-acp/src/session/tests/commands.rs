@@ -11,6 +11,22 @@ fn acks(receiver: &Receiver<ServerMessage>) -> Vec<(CommandId, Option<Rejection>
 }
 
 #[test]
+fn ordinary_sessions_refuse_log_paging_without_advertising_it() {
+    let mut harness = ready();
+    let receiver = harness.subscribe(1, false, None);
+    drain(&receiver);
+    let id = harness.command(
+        1,
+        Command::ReadHistory {
+            page: sheprd_chat_protocol::HistoryRequest::Latest,
+        },
+    );
+    assert_eq!(acks(&receiver), [(id, Some(Rejection::Unsupported))]);
+    assert!(harness.transcript().history.is_none());
+    assert!(harness.sent().is_empty());
+}
+
+#[test]
 fn prompts_during_a_turn_queue_and_run_in_order() {
     let mut harness = ready();
     let first = prompt(&mut harness, 0, "one");

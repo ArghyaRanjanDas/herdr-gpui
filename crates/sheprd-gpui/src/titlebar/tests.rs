@@ -9,6 +9,7 @@ use gpui::{
 pub(super) const AVATAR_URL: &str = "https://avatars.githubusercontent.com/u/1";
 
 mod rate_limit;
+mod worktree_banner;
 
 /// The fixture window with Herdr's tab bar at the bottom, so it keeps the
 /// full-width header these tests measure.

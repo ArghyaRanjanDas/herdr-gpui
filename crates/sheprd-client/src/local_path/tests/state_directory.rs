@@ -61,3 +61,29 @@ fn windows_logs_and_preferences_work_without_xdg_or_home() {
         Some(PathBuf::from("profile").join("AppData/Local/herdr/gpui"))
     );
 }
+
+#[core::prelude::v1::test]
+fn gui_state_override_is_exact_without_an_extra_herdr_suffix() {
+    let private = std::env::temp_dir().join("herdr-preview-state");
+    let shared = std::env::temp_dir().join("herdr-shared-state");
+    let selected = state_dir_with(|name| match name {
+        "HERDR_GPUI_STATE_DIR" => Some(private.clone().into_os_string()),
+        "XDG_STATE_HOME" => Some(shared.clone().into_os_string()),
+        _ => None,
+    });
+    assert_eq!(selected, Some(private));
+}
+
+#[core::prelude::v1::test]
+fn invalid_gui_state_override_disables_storage_instead_of_falling_back() {
+    for invalid in ["", ".", "relative/state"] {
+        assert_eq!(
+            directory(&[
+                ("HERDR_GPUI_STATE_DIR", invalid),
+                ("XDG_STATE_HOME", "installed-state"),
+                ("HOME", "home"),
+            ]),
+            None
+        );
+    }
+}
