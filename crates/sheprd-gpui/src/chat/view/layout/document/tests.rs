@@ -39,6 +39,7 @@ fn document_prompt_body_keeps_normal_text_below_its_speaker_label(cx: &mut TestA
                     current: true,
                     expanded: false,
                     tool: None,
+                    preferred_width: None,
                     content,
                 },
                 &view.chat_look(),
@@ -75,6 +76,7 @@ fn a_guest_speaks_anew_under_its_own_name() {
         current: true,
         expanded: false,
         tool: None,
+        preferred_width: None,
         content: div(),
     };
     // After the person's own words, the guest starts a new speaker; after

@@ -5,7 +5,7 @@ use crate::{
     cli::control::{ChatCommand, ChatPrCommand},
     control::protocol::{
         Request, Response,
-        chat::{ChatInfo, ChatOp, Reply, ShortcutInfo},
+        chat::{ChatInfo, ChatOp, HistoryInfo, Reply, ShortcutInfo},
     },
 };
 use std::fmt::Write as _;
@@ -39,9 +39,27 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
     line
 }
 
+pub(super) fn describe_history(info: &HistoryInfo, requested: bool) -> String {
+    let state = if requested {
+        "history read queued"
+    } else if !info.supported {
+        "paged history unavailable"
+    } else if !info.attached {
+        "history disconnected"
+    } else if info.pending {
+        "loading history"
+    } else if info.is_live == Some(true) {
+        "live history"
+    } else {
+        "reading older history"
+    };
+    format!("{}  {state}", info.pane_id)
+}
+
 pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
         ChatCommand::Status => ChatOp::Status,
+        ChatCommand::History { action, pane } => ChatOp::History { action, pane },
         ChatCommand::New { agent, pane, brief } => ChatOp::New {
             agent: agent.map(|agent| agent.name().to_owned()),
             pane,
@@ -57,6 +75,12 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
     };
     match context.call(Request::Chat, op)? {
+        Response::Chat {
+            reply: Reply::History { info, requested },
+        } => Output::data(
+            describe_history(&info, requested),
+            &serde_json::json!({ "info": info, "requested": requested }),
+        ),
         Response::Chat {
             reply: Reply::Chats { chats },
         } => {

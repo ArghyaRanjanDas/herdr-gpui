@@ -35,6 +35,7 @@ mod files;
 mod font_weight;
 mod fonts;
 mod github;
+mod gui_paths;
 mod herdr_2;
 mod keybindings;
 mod layout;
@@ -98,6 +99,7 @@ pub use fonts::symbol_fallbacks;
 pub use fonts::{FONT_SIZE_RANGE, FONT_SIZE_STEP, FontConfig};
 pub(crate) use github::MAX_ACCOUNTS;
 pub use github::{EnterpriseAccount, GitHubAccount, GitHubConfig};
+pub(crate) use gui_paths::{GUI_CONFIG_PATH, GUI_STATE_DIR, gui_path_override};
 pub(crate) use herdr_2::HERDR_2_SCROLLBACK;
 pub use layout::{Density, Layout, LayoutMode, Style};
 pub use machine::MachineConfig;
@@ -661,10 +663,6 @@ impl Config {
             opensandbox: config.opensandbox,
             sprites: config.sprites,
         })
-    }
-
-    pub fn path() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/config-gpui.toml"))
     }
 
     /// Where mods live, one folder each (`docs/mods-plan.md`). Beside this

@@ -12,6 +12,9 @@ use crate::{
     sidebar::layout_tests::fixture_window,
 };
 
+mod history;
+mod history_routing;
+
 fn call(op: ChatOp) -> Call<ChatOp> {
     Call {
         caller: Caller::default(),

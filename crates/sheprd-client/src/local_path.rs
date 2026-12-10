@@ -74,6 +74,13 @@ pub fn state_dir() -> Option<PathBuf> {
 }
 
 fn state_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if let Some(value) = var("HERDR_GPUI_STATE_DIR") {
+        // This helper owns GUI state only; daemon and ACP endpoint roots keep
+        // their usual environment. Invalid overrides disable storage, never
+        // fall back to an installed app's files. GUI startup reports the error.
+        let path = PathBuf::from(value);
+        return path.is_absolute().then_some(path);
+    }
     let var = |name| var(name).filter(|value| !value.is_empty());
     let root = var("XDG_STATE_HOME").map(PathBuf::from).or_else(|| {
         // Existing Windows installations with HOME already store preferences

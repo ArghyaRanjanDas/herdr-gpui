@@ -231,6 +231,8 @@ pub fn dispatch(
             ..
         }
         | Command::GuestPrompt { .. } => return Err(Rejection::Unsupported),
+        // Paged history is read from a native CLI log; a T3 thread has none.
+        Command::ReadHistory { .. } => return Err(Rejection::Unsupported),
         Command::Prompt {
             text, attachments, ..
         } => {

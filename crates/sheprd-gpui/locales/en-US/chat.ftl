@@ -87,7 +87,7 @@ chat-convert-failed = The agent did not move into a chat: { $error }
 
 # The agent's terminal input under a chat that is shown in its terminal.
 chat-input-awaiting-fit = Activate to fit agent input
-chat-input-blocked = Question or approval pending · original agent input
+chat-input-blocked = Question or approval pending below · expand to see the full dialog
 chat-input-ready = Agent input · same session
 chat-input-fit = Fit input
 chat-input-compact = Compact input
@@ -302,3 +302,11 @@ chat-viewer-next = Next
 
 chat-open-message-text = Open full message as a text file
 chat-message-file-error = Could not save the message as a text file: { $error }
+
+# Existing CLI history is read in bounded pages; Latest resumes live updates.
+chat-history-older = Load older
+chat-history-newer = Load newer
+chat-history-latest = Jump to latest
+chat-history-live = Live conversation
+chat-history-reading = Reading earlier history · live updates paused
+chat-history-loading = Loading history…

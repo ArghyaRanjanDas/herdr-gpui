@@ -46,7 +46,8 @@ pub enum Placement {
 /// runbooks, drop-zones, mini-diffs, spotlights, and semantic cues).
 /// 24: scoped `tab list --workspace` with per-pane lifecycle metadata and
 /// `tab close-finished` (local and remote Herdr 2).
-pub const PROTOCOL_VERSION: u32 = 24;
+/// 25: `chat` `history` (local read-only transcript paging).
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

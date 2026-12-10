@@ -17,7 +17,8 @@ const COMPACT_ROWS: u16 = 8;
 
 mod resize;
 
-/// Automatic expansion exposes a blocked agent's original question/approval.
+/// Automatic expansion exposes a blocked agent's original question/approval
+/// while leaving half the conversation visible. Expand shows the whole dialog.
 /// Explicit compact mode still grows enough to keep its editing cursor visible.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputSize {
@@ -42,6 +43,7 @@ impl InputSize {
     fn rows(self, height: u16, blocked: bool) -> u16 {
         match self {
             Self::Rows(rows) => rows.clamp(3, height.saturating_sub(3).max(3)),
+            Self::Auto if blocked => (height / 2).max(COMPACT_ROWS),
             _ if self.expanded(blocked) => height.saturating_sub(3).max(COMPACT_ROWS),
             _ => COMPACT_ROWS,
         }
@@ -192,9 +194,7 @@ impl SheprdWindow {
         );
         let pane = chat.target.pane_id.clone();
         let focus_pane = pane.clone();
-        let expanded = chat
-            .terminal_size
-            .expanded(layout.state == InputState::Blocked);
+        let expanded = chat.terminal_size.expanded(false);
         let awaiting_fit = layout.state == InputState::AwaitingFit;
         let theme = &self.theme;
         let bar = div()

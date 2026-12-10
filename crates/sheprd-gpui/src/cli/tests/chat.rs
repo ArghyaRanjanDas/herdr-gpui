@@ -1,6 +1,8 @@
 use super::*;
 use control::{ChatCommand, ControlCommand, Invocation, Switch};
 
+mod history;
+
 fn parse(args: &[&str]) -> Result<Invocation, CliError> {
     LaunchOptions::parse(args.iter().copied()).map(|options| match options.mode {
         LaunchMode::Control(invocation) => invocation,

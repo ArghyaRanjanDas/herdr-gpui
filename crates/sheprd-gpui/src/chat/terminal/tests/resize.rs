@@ -39,7 +39,13 @@ fn manual_height_still_exposes_the_live_editor_cursor() {
             state: InputState::Ready,
             ..blocked
         },
-        layout(RECT, InputSize::Expanded, false, None, VIEWPORT)
+        layout(
+            RECT,
+            InputSize::Rows(RECT.height / 2),
+            false,
+            None,
+            VIEWPORT
+        )
     );
     assert_eq!(
         layout(RECT, InputSize::Auto, false, None, VIEWPORT),

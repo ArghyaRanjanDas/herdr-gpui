@@ -119,6 +119,12 @@ impl Session {
         self.rejection
     }
 
+    pub(crate) fn history_pending(&self) -> bool {
+        self.pending
+            .iter()
+            .any(|pending| matches!(pending.command, Command::ReadHistory { .. }))
+    }
+
     pub(crate) fn snapshots(&self) -> u64 {
         self.snapshots
     }
@@ -186,7 +192,10 @@ impl Session {
 
     /// Records `command` as waiting and returns the message that sends it.
     pub(crate) fn submit(&mut self, command: Command) -> Result<ClientMessage> {
-        if self.transcript.read_only {
+        if self.transcript.read_only
+            && !(matches!(command, Command::ReadHistory { .. })
+                && self.transcript.history.is_some())
+        {
             return Err(Error::ReadOnly);
         }
         if self.pending.len() >= MAX_PENDING {

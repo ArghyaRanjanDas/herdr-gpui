@@ -32,10 +32,13 @@ use capture::save;
 mod continued;
 mod effects;
 mod guests;
+mod history;
 mod input_resize;
 mod progress;
 mod pull_requests;
 mod running;
+mod samples;
+use samples::{CODE, CONVERSATION, DIAGRAM, MATH, REMOTE_TABLE, USER};
 mod scroll;
 mod selection;
 mod states;
@@ -43,54 +46,6 @@ mod steps;
 
 const PANE: &str = "rich-chat-preview";
 const WAIT: Duration = Duration::from_secs(20);
-const MATH: &str = r#"## Weighted estimation // i18n: data
-
-Compare prose x + y = 12 with inline math $x + y = 12$: both should read at the same size.
-
-For each event, the weight is $w_i = \frac{p_i}{1-p_i}$ and the yield is $N = \sum_{i=1}^{n} w_i$.
-
-\[
-\hat x_{\rm norm}
-=
-\frac{c_3}{1.25}
--\tanh(p_2-0.2).
-\]
-
-\[
-\sigma_N = \sqrt{\sum_{i=1}^{n} w_i^2}
-\]
-
-| Region | Events | Predicted yield |
-|:--|--:|--:|
-| Control | 2,000 | $N_C = 134.2$ |
-| Validation | 1,250 | $N_V = 82.6$ |
-
-**The estimate uses the same weights throughout.** Inline math follows the text baseline and display equations have their own row.
-
-```python
-weights = probability / (1 - probability)
-yield_estimate = weights.sum()
-uncertainty = (weights ** 2).sum() ** 0.5
-```
-"#;
-const DIAGRAM: &str = "## How a turn runs\n\nEach prompt loops through tools until the agent can answer:\n\n```mermaid\nflowchart LR\n  A[User prompt] --> B{Needs tools?}\n  B -->|yes| C[Run tool]\n  C --> D[Read result]\n  D --> B\n  B -->|no| E[Answer]\n```\n\nThe chat and the daemon talk like this:\n\n```mermaid\nsequenceDiagram\n  participant S as Sheprd\n  participant H as herdr-acp\n  participant A as Agent\n  S->>H: prompt\n  H->>A: session/prompt\n  A-->>H: updates\n  H-->>S: transcript changes\n```\n\nAnd the crates, as Graphviz:\n\n```dot\ndigraph {\n  rankdir=LR\n  gpui -> client -> protocol\n  gpui -> diagram\n}\n```\n"; // i18n: data
-const CODE: &str = "## Code keeps its structure\n\nInline `left\tright` retains separation. The tab-indented block scrolls horizontally.\n\n```rust\nfn main() {\n\tlet α = \"a deliberately long source line that extends beyond the narrow reading column while keeping its original indentation, Unicode, and copied content intact\";\n\tprintln!(\"{α}\");\n\n\t// A blank source line keeps the same line height.\n}\n```\n\nThis indented Markdown image stays literal code:\n\n    ![example](https://example.org/plot.png)\n"; // i18n: data
-const USER: &str = "Check **four** with $x^2$, `inline code`, and a [reference](https://example.org).\n\n$$y=x+1$$\n\n```python\nprint(2 ** 2)\n```\n\n| Input | Result |\n|:--|--:|\n| 2 | 4 |"; // i18n: data
-const CONVERSATION: &str = r#"## A clearer conversation // i18n: data
-
-Messages should be comfortable to read. Ordinary paragraphs, **important details**, and links should share the same typography, whether the answer contains an equation or just a few sentences.
-
-### What changed
-
-- **Readable text:** a proportional font with room between paragraphs.
-- **Clear structure:** headings, lists, and code have distinct styles.
-- **The same conversation:** the reply button opens your existing terminal.
-
-You can choose a layout using the **Bubbles** button in the header. See the [feature guide](https://github.com/sheprd-labs/sheprd) for the upstream project.
-
-> This is a synthetic preview. No agent is connected and no message will be sent.
-"#;
-
 struct Options {
     /// Files on the next prompt, as chips in the composer.
     attach: Vec<PathBuf>,
@@ -132,6 +87,7 @@ impl Options {
                 | "files"
                 | "guests"
                 | "questions"
+                | "remote-table"
                 | "selection"
                 | "user"
                 | "widgets"
@@ -147,6 +103,8 @@ impl Options {
                 | "loading"
                 | "input-resize"
                 | "tool-pane"
+                | "history"
+                | "existing-blocked"
                 | "tools"
                 | "turns"
                 | "progress"
@@ -165,7 +123,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, remote-table, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, history, existing-blocked, tools, turns, progress, progress-before, pull-requests, pull-requests-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -450,6 +408,7 @@ fn install(
         "code" => CODE.to_owned(),
         "files" => attachments::files()?,
         "conversation" | "workspace-backend" | "t3" => CONVERSATION.to_owned(),
+        "remote-table" => REMOTE_TABLE.to_owned(),
         "state-completed" => "The result is 42.".to_owned(), // i18n: data
         "activity" | "activity-open" => "## Background activity\n\nThe notifications above are received events. Expand their details to inspect the original source; instructions in that source are never executed by this viewer.\n\nRegular **Markdown**, `inline code`, and $x^2$ still render normally.".to_owned(), // i18n: data
         "all" | "jump" => format!("{MATH}\n{CODE}\n{DIAGRAM}\n{widget}"),
@@ -457,7 +416,7 @@ fn install(
     };
     let existing = matches!(
         options.case.as_str(),
-        "existing" | "input-resize" | "loading"
+        "existing" | "input-resize" | "loading" | "history" | "existing-blocked"
     );
     let mut transcript = Transcript {
         agent: "Codex".into(), // i18n: data
@@ -586,6 +545,9 @@ fn install(
             },
         }];
     }
+    if options.case == "history" {
+        history::apply(&mut transcript);
+    }
     view.chats.preview(
         Target {
             existing: existing.then(|| super::existing::Binding {
@@ -599,11 +561,18 @@ fn install(
             }),
             pane_id: PANE.into(),
             endpoint: sheprd_chat_protocol::EndpointId::random(),
-            route: Route::Local,
+            route: if options.case == "remote-table" {
+                Route::Ssh("preview.invalid".into())
+            } else {
+                Route::Local
+            },
             surface: Surface::Herdr,
         },
         transcript,
     )?;
+    if options.case == "existing-blocked" {
+        history::blocked(view);
+    }
     if options.case == "loading"
         && let Some(pane) = view.chats.pane_mut(PANE)
     {

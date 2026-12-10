@@ -12,9 +12,28 @@ use std::time::Duration;
 /// How long writing a brief's file may take before `chat new` gives up.
 const WRITE_WAIT: Duration = Duration::from_secs(10);
 
+mod history;
+
 pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
     let Call { caller, op } = call;
     match op {
+        ChatOp::History { action, pane } => in_window(&caller, cx, |view, window, cx| {
+            let pane = pane
+                .or_else(|| callers_pane(&caller))
+                .or_else(|| view.focused_core_chat_key(window, cx))
+                .or_else(|| {
+                    view.live
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.focused_pane_id.clone())
+                });
+            let Some(pane) = pane else {
+                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
+            };
+            let response = history::serve(view, &pane, action);
+            cx.notify();
+            response
+        }),
         ChatOp::Status => in_window(&caller, cx, |view, _, _| Response::Chat {
             reply: Reply::Chats {
                 chats: info::infos(view),

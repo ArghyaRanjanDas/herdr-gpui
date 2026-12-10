@@ -904,7 +904,7 @@ pub(crate) fn entry_size(entry: &sheprd_chat_protocol::Entry) -> usize {
 }
 
 /// The image data an entry adds to a snapshot, counted apart from its text.
-fn entry_media(entry: &sheprd_chat_protocol::Entry) -> usize {
+pub(crate) fn entry_media(entry: &sheprd_chat_protocol::Entry) -> usize {
     use sheprd_chat_protocol::{EntryKind, ToolContent};
     match &entry.kind {
         EntryKind::Image { image, .. } => image.data.len(),

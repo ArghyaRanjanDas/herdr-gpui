@@ -1,13 +1,7 @@
 //! Bounded, pure projections of native Codex rollout and Claude JSONL records.
 //! Logs are data: no links, tool calls, permissions, or files in them are run.
 
-use std::{
-    collections::{HashMap, HashSet},
-    fs::{File, Metadata},
-    io::{Read, Seek, SeekFrom},
-    path::PathBuf,
-    time::SystemTime,
-};
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 use sheprd_chat_protocol::{
@@ -15,17 +9,21 @@ use sheprd_chat_protocol::{
     ToolContent, ToolStatus, Transcript, Usage,
 };
 
-use super::{Error, Result};
-use crate::{
-    agents::Agent,
-    session::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT, keep_from},
-};
+#[cfg(test)]
+use super::Error;
+use super::Result;
+use crate::agents::Agent;
+#[cfg(test)]
+use crate::session::keep_from;
+use crate::session::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT};
 
 mod activities;
 mod codex_messages;
 mod commands;
 mod notices;
 mod question_replies;
+mod source;
+pub(crate) use source::Source;
 mod tool_activity;
 mod tool_metadata;
 
@@ -105,105 +103,6 @@ impl Role {
     }
 }
 
-pub(crate) struct Source {
-    agent: TranscriptAgent,
-    path: PathBuf,
-    pinned: Option<File>,
-    stamp: Option<Stamp>,
-}
-
-/// What a file looked like when it was last parsed. A file without a
-/// modification time has no stamp and is parsed on every read.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    len: u64,
-    modified: SystemTime,
-}
-
-impl Stamp {
-    fn of(metadata: &Metadata) -> Option<Self> {
-        Some(Self {
-            len: metadata.len(),
-            modified: metadata.modified().ok()?,
-        })
-    }
-}
-
-/// `metadata`, when it describes a regular file rather than a directory,
-/// device, or FIFO.
-fn regular(metadata: Metadata) -> Result<Metadata> {
-    if metadata.is_file() {
-        Ok(metadata)
-    } else {
-        Err(Error::NotRegularFile)
-    }
-}
-
-impl Source {
-    pub(crate) fn new(path: PathBuf, agent: TranscriptAgent) -> Self {
-        Self {
-            agent,
-            path,
-            pinned: None,
-            stamp: None,
-        }
-    }
-
-    /// An observer pins the file it verified, so replacing a pathname cannot
-    /// swap another conversation into an already attached view.
-    pub(crate) fn pinned(path: PathBuf, agent: TranscriptAgent, file: File) -> Self {
-        Self {
-            pinned: Some(file),
-            ..Self::new(path, agent)
-        }
-    }
-
-    pub(crate) fn read(&mut self) -> Result<Option<Transcript>> {
-        let mut file = match &self.pinned {
-            Some(file) => file.try_clone()?,
-            None => {
-                // Reject devices and FIFOs before opening, since opening a
-                // FIFO can wait for another process indefinitely.
-                regular(std::fs::metadata(&self.path)?)?;
-                File::open(&self.path)?
-            }
-        };
-        let metadata = regular(file.metadata()?)?;
-        let stamp = Stamp::of(&metadata);
-        if stamp.is_some() && self.stamp == stamp {
-            return Ok(None);
-        }
-        // ponytail: reparse at most 8 MiB only when the file changes. An
-        // incremental reader is warranted if large active logs make this hot.
-        let mut offset = metadata.len().saturating_sub(TAIL);
-        let mut partial = false;
-        if offset > 0 {
-            file.seek(SeekFrom::Start(offset - 1))?;
-            let mut previous = [0];
-            file.read_exact(&mut previous)?;
-            // Starting at a newline keeps the first complete record's ID.
-            partial = previous[0] != b'\n';
-        } else {
-            file.seek(SeekFrom::Start(0))?;
-        }
-        file.seek(SeekFrom::Start(offset))?;
-        let mut bytes = Vec::new();
-        file.take(TAIL + 1).read_to_end(&mut bytes)?;
-        if partial {
-            // The first record may start before the bounded window.
-            let skip = bytes
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(bytes.len(), |end| end + 1);
-            offset += skip as u64;
-            bytes.drain(..skip);
-        }
-        let transcript = parse(self.agent, &bytes, offset);
-        self.stamp = stamp;
-        Ok(Some(transcript))
-    }
-}
-
 /// A Codex `session_meta` payload's session id. The observer verifies a file
 /// with this same reader, so both always agree on which session it holds.
 pub(crate) fn codex_session(payload: &Value) -> Option<&str> {
@@ -238,6 +137,7 @@ struct Projection {
     /// The Claude compaction notice still waiting for the summary Claude
     /// writes after it, by its index in the entries.
     compacted: Option<usize>,
+    completed: codex_messages::Completed,
     /// The tool each call ran, by call id.
     names: HashMap<String, String>,
     transcript: Transcript,
@@ -381,6 +281,9 @@ impl Projection {
                 if let Some(notice) = self.retained_answer(payload, "acceptance_order") {
                     self.push(id, notice);
                 }
+            }
+            "event_msg" if string(payload, "type") == "item_completed" => {
+                self.codex_completed(id, record);
             }
             "event_msg" if string(payload, "type") == "token_count" => {
                 let info = &payload["info"];
@@ -584,65 +487,105 @@ impl Projection {
         }
         self.push(id, notices::compacted(content));
     }
-}
 
-fn parse(agent: TranscriptAgent, bytes: &[u8], mut offset: u64) -> Transcript {
-    let mut projection = Projection {
-        transcript: Transcript {
-            agent: Agent::from(agent).display_name().to_owned(),
-            read_only: true,
-            truncated: offset > 0,
-            ..Transcript::default()
-        },
-        ..Projection::default()
-    };
-    let mut seen = HashSet::new();
-    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
-        let start = offset;
-        offset = offset.saturating_add(line.len() as u64);
-        // A writer may be halfway through its final JSON record.
-        if line.last() != Some(&b'\n') {
-            break;
+    fn new(agent: TranscriptAgent, offset: u64) -> Self {
+        Self {
+            transcript: Transcript {
+                agent: Agent::from(agent).display_name().to_owned(),
+                read_only: true,
+                truncated: offset > 0,
+                ..Transcript::default()
+            },
+            ..Projection::default()
         }
-        let record_limit = match agent {
-            TranscriptAgent::Codex => TAIL as usize,
-            TranscriptAgent::Claude => RECORD,
-        };
-        if line.len() > record_limit {
-            projection.transcript.truncated = true;
-            continue;
-        }
-        let Ok(record) = serde_json::from_slice::<Value>(line) else {
-            projection.transcript.truncated |= line.len() > RECORD;
-            continue;
-        };
-        if line.len() > RECORD && !codex_messages::image_record(&record) {
-            projection.transcript.truncated = true;
-            continue;
-        }
-        let Some(base) = start
-            .checked_add(1)
-            .and_then(|offset| offset.checked_mul(BLOCKS as u64))
-        else {
-            break;
-        };
-        match agent {
-            TranscriptAgent::Codex => projection.codex(EntryId(base), &record),
-            TranscriptAgent::Claude => {
-                let uuid = string(&record, "uuid");
-                if uuid.is_empty() || seen.insert(limited(uuid, MAX_ID)) {
-                    projection.claude(EntryId(base), &record);
+    }
+
+    fn records(&mut self, agent: TranscriptAgent, bytes: &[u8], mut offset: u64, neighbors: bool) {
+        let mut seen = HashSet::new();
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let start = offset;
+            offset = offset.saturating_add(line.len() as u64);
+            // A writer may be halfway through its final JSON record.
+            if line.last() != Some(&b'\n') {
+                break;
+            }
+            let record_limit = match agent {
+                TranscriptAgent::Codex => TAIL as usize,
+                TranscriptAgent::Claude => RECORD,
+            };
+            if line.len() > record_limit {
+                self.transcript.truncated = true;
+                continue;
+            }
+            // Neighbor probes inspect only candidate assistant messages. In
+            // particular, tool arguments and outputs are never projected here.
+            if neighbors
+                && ![b"\"AgentMessage\"".as_slice(), b"\"assistant\"".as_slice()]
+                    .iter()
+                    .any(|token| line.windows(token.len()).any(|part| part == *token))
+            {
+                continue;
+            }
+            let Ok(record) = serde_json::from_slice::<Value>(line) else {
+                self.transcript.truncated |= line.len() > RECORD;
+                continue;
+            };
+            if line.len() > RECORD && !codex_messages::image_record(&record) {
+                self.transcript.truncated = true;
+                continue;
+            }
+            let Some(base) = start
+                .checked_add(1)
+                .and_then(|offset| offset.checked_mul(BLOCKS as u64))
+            else {
+                break;
+            };
+            if neighbors {
+                let payload = &record["payload"];
+                match string(&record, "type") {
+                    "event_msg" if string(payload, "type") == "item_completed" => {
+                        self.codex_completed(EntryId(base), &record)
+                    }
+                    "response_item"
+                        if string(payload, "type") == "message"
+                            && string(payload, "role") == "assistant" =>
+                    {
+                        self.codex_message(EntryId(base), &record)
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            match agent {
+                TranscriptAgent::Codex => self.codex(EntryId(base), &record),
+                TranscriptAgent::Claude => {
+                    let uuid = string(&record, "uuid");
+                    if uuid.is_empty() || seen.insert(limited(uuid, MAX_ID)) {
+                        self.claude(EntryId(base), &record);
+                    }
                 }
             }
         }
     }
-    let transcript = &mut projection.transcript;
+}
+
+#[cfg(test)]
+fn project(agent: TranscriptAgent, bytes: &[u8], offset: u64) -> Transcript {
+    let mut projection = Projection::new(agent, offset);
+    projection.records(agent, bytes, offset, false);
+    projection.finish_codex_messages();
+    projection.transcript
+}
+
+#[cfg(test)]
+fn parse(agent: TranscriptAgent, bytes: &[u8], offset: u64) -> Transcript {
+    let mut transcript = project(agent, bytes, offset);
     let keep = keep_from(&transcript.entries);
     if keep > 0 {
         transcript.entries.drain(..keep);
         transcript.truncated = true;
     }
-    projection.transcript
+    transcript
 }
 
 #[cfg(test)]

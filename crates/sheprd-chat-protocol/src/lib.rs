@@ -13,6 +13,7 @@ mod frame;
 mod guest;
 pub mod handoff;
 mod harnesses;
+mod history;
 mod media;
 mod model;
 pub mod mux;
@@ -40,6 +41,7 @@ pub use guest::{
     MAX_GUEST_TOOL, MAX_GUESTS_WAITING, shows_as_written,
 };
 pub use harnesses::Harnesses;
+pub use history::{HistoryCursor, HistoryPage, HistoryRequest};
 pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
 pub use model::*;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};

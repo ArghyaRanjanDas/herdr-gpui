@@ -5,6 +5,7 @@ mod connect;
 mod diagnostics;
 #[cfg(feature = "diagram")]
 mod diagrams;
+mod placement;
 mod retry;
 mod room;
 
@@ -104,6 +105,10 @@ pub(crate) struct ChatPane {
     failures: u32,
     /// Prompts sent from this window, for Up and Down to recall.
     pub(crate) history: sheprd_chat_protocol::assist::History,
+    /// The last automatic page request; a failed cursor needs an explicit retry.
+    pub(super) history_auto: Option<sheprd_chat_protocol::HistoryCursor>,
+    /// Placement to apply when the requested bounded snapshot arrives.
+    pub(super) history_move: Option<sheprd_chat_protocol::HistoryRequest>,
     /// Bumped for each connection, so nothing of an earlier one is applied.
     generation: u64,
     /// How the list follows a streaming reply.
@@ -272,6 +277,8 @@ impl ChatPane {
             generation: 0,
             glide,
             history: Default::default(),
+            history_auto: None,
+            history_move: None,
             link: None,
             list,
             list_keys: Vec::new(),
@@ -438,6 +445,16 @@ impl ChatPane {
         let mut changed = false;
         let mut end = None;
         for message in polled.messages {
+            if matches!(
+                message,
+                sheprd_chat_protocol::ServerMessage::Ack {
+                    rejected: Some(_),
+                    ..
+                }
+            ) && self.session.history_pending()
+            {
+                self.history_move = None;
+            }
             match self.session.receive(message) {
                 Ok(shown) => changed |= shown,
                 Err(error) => {
@@ -491,6 +508,7 @@ impl ChatPane {
         } else {
             match list::splices(&self.list_keys, &keys) {
                 Some(splices) => {
+                    let anchor = self.reading_anchor();
                     if self.list_keys.last() != keys.last() {
                         self.glide.note_output();
                     }
@@ -500,6 +518,7 @@ impl ChatPane {
                         }
                         super::glide::splice_in_place(&self.list, range, count);
                     }
+                    self.keep_reading(anchor, &keys);
                 }
                 None => self.restart_list(&keys),
             }
@@ -520,32 +539,6 @@ impl ChatPane {
             history,
             crate::motion::now(),
         );
-    }
-
-    /// Starts the list over for `keys`: at its end, unless the user left it
-    /// above the end and the entry they were reading is still there, as it
-    /// is when a reconnect sends the same transcript again.
-    fn restart_list(&mut self, keys: &[(EntryId, u64)]) {
-        let tail_changed = self.session.take_tail_changed();
-        let top = self.list.logical_scroll_top();
-        let place = self
-            .glide
-            .stopped()
-            .then(|| self.list_keys.get(top.item_ix))
-            .flatten()
-            .and_then(|(reading, _)| keys.iter().position(|(id, _)| id == reading));
-        self.list.reset(keys.len());
-        match place {
-            Some(item_ix) => {
-                self.list.scroll_to(gpui::ListOffset { item_ix, ..top });
-                if tail_changed
-                    || self.list_keys.last().map(|key| key.0) != keys.last().map(|key| key.0)
-                {
-                    self.glide.note_output();
-                }
-            }
-            None => self.glide.reset(&self.list),
-        }
     }
 
     /// How many rows the list has, and the last one's version: what changes
@@ -827,7 +820,7 @@ impl Chats {
         for pane in &mut self.panes {
             if pane.selection.is_selecting() {
                 more |= pane.tick_text_drag(now);
-            } else if pane.selection.is_empty() {
+            } else if pane.selection.is_empty() && !pane.history_browsing() {
                 more |= pane.glide.tick(&pane.list, now, smooth);
             }
         }

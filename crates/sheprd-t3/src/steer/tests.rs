@@ -426,3 +426,14 @@ fn a_guests_words_never_reach_t3_however_they_are_sent() {
         );
     }
 }
+
+#[test]
+fn a_history_page_read_is_refused_rather_than_steered() {
+    let command = Command::ReadHistory {
+        page: sheprd_chat_protocol::HistoryRequest::Latest,
+    };
+    assert_eq!(
+        dispatch(&idle(), &[], id(1), &command),
+        Err(Rejection::Unsupported)
+    );
+}

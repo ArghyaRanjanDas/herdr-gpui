@@ -4,6 +4,7 @@ use super::*;
 mod attribution;
 mod batching;
 mod loading;
+mod ownership;
 mod scripts;
 
 fn scope() -> Scope {

@@ -6,6 +6,9 @@ use sheprd_chat_protocol::{Author, EntryId, EntryKind, Image, MAX_IMAGE_DATA};
 
 use super::{BLOCKS, Projection, Role, TEXT, notices, string, text_block};
 
+mod completed;
+pub(super) use completed::Completed;
+
 /// Larger records are useful only for inline image bytes, never arbitrary
 /// tool output or text. The caller still enforces the bounded tail size.
 pub(super) fn image_record(record: &Value) -> bool {
@@ -23,6 +26,18 @@ pub(super) fn image_record(record: &Value) -> bool {
 
 impl Projection {
     pub(super) fn codex_message(&mut self, base: EntryId, record: &Value) {
+        let start = self.transcript.entries.len();
+        self.codex_message_content(base, record);
+        let payload = &record["payload"];
+        if string(payload, "role") == "assistant"
+            && let Some(id) = completed::native_id(payload)
+        {
+            self.completed
+                .canonical(id, base, start..self.transcript.entries.len());
+        }
+    }
+
+    fn codex_message_content(&mut self, base: EntryId, record: &Value) {
         let payload = &record["payload"];
         let role = if string(payload, "channel") == "analysis" {
             Some(Role::Thought)

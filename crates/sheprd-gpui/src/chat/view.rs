@@ -340,6 +340,7 @@ impl SheprdWindow {
         let release_pane = pane_id.clone();
         let release_out_pane = pane_id.clone();
         let drop_pane = pane_id.clone();
+        let scroll_pane = pane_id.clone();
         div()
             .id(SharedString::from(format!("chat-{pane_id}")))
             .debug_selector(|| "chat-view".into())
@@ -400,7 +401,9 @@ impl SheprdWindow {
             )
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                this.chat_history_scroll(&scroll_pane, event, cx);
+            }))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 this.move_chat_text(&move_pane, event, cx);
             }))
@@ -445,6 +448,7 @@ impl SheprdWindow {
             .children(self.chat_ground())
             .children(self.chat_pages_check(chat))
             .child(self.render_chat_header(chat, rail::fits(bounds), cx))
+            .children(self.render_chat_history(chat, cx))
             .child(
                 div()
                     .flex_1()
@@ -475,7 +479,9 @@ impl SheprdWindow {
                             )
                             .child(chat.glide.watch(
                                 &chat.list,
-                                !chat.selection.is_empty() || chat.selection.is_selecting(),
+                                chat.history_browsing()
+                                    || !chat.selection.is_empty()
+                                    || chat.selection.is_selecting(),
                             ))
                             .children(chat.tool_pane.live.map(|key| {
                                 self.chat_column(self.render_tool_pane(chat, key, true, cx))

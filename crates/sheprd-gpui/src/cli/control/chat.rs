@@ -1,11 +1,16 @@
 //! `chat`: the native views of `herdr-acp` chats over their panes.
 use super::{Args, CliError, Switch, unknown};
+use sheprd_control_protocol::protocol::chat::HistoryAction;
 use std::ffi::OsString;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
     /// The window's chat panes and how each shows.
     Status,
+    History {
+        action: HistoryAction,
+        pane: Option<String>,
+    },
     /// Open a tab running a chat with `agent`, else the caller's own
     /// chat's agent with that chat's settings.
     New {
@@ -90,6 +95,23 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("status" | "list") => return Ok(ChatCommand::Status),
         Some("shortcuts") => return Ok(ChatCommand::Shortcuts),
         Some("pr") => return pull_requests(args).map(ChatCommand::PullRequests),
+        Some("history") => {
+            let pane = args.text_option("--pane")?;
+            let mut action = HistoryAction::Status;
+            for (flag, selected) in [
+                ("--older", HistoryAction::Older),
+                ("--newer", HistoryAction::Newer),
+                ("--latest", HistoryAction::Latest),
+            ] {
+                if args.flag(flag) {
+                    if action != HistoryAction::Status {
+                        return Err(CliError::InvalidValue("--older|--newer|--latest"));
+                    }
+                    action = selected;
+                }
+            }
+            return Ok(ChatCommand::History { action, pane });
+        }
         Some("new") => {
             let pane = args.text_option("--pane")?;
             let brief = brief(args)?;

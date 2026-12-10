@@ -114,6 +114,14 @@ impl Glide {
         self.scrolled.set(true);
     }
 
+    /// Replacing a bounded window must not turn a reader into a live follower.
+    pub(crate) fn pause(&mut self) {
+        self.following.set(false);
+        self.scrolled.set(false);
+        self.last_step = None;
+        self.speed = 0.;
+    }
+
     /// Whether the user left the list, or is leaving it, above its end.
     pub(crate) fn stopped(&self) -> bool {
         self.scrolled.get() || !self.following.get()

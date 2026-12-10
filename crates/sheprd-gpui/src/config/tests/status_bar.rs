@@ -5,6 +5,16 @@ use crate::config::{
 };
 
 #[test]
+fn the_banner_setting_defaults_on_and_accepts_an_opt_out() -> anyhow::Result<()> {
+    assert!(Config::default().status_bar.worktree_banner);
+    let config = Config::parse("[status_bar]\nworktree_banner = false\n")?;
+    assert!(!config.status_bar.worktree_banner);
+    assert!(config.unknown_keys.is_empty());
+    assert!(Config::parse("[status_bar]\nworktree_banner = 'hidden'\n").is_err());
+    Ok(())
+}
+
+#[test]
 fn status_bar_items_default_to_the_full_bar() -> anyhow::Result<()> {
     for config in [
         Config::default(),
@@ -37,6 +47,7 @@ fn status_bar_items_parse_and_report_unknown_keys() -> anyhow::Result<()> {
             theme: Button::Icon,
             shortcuts: Button::Hidden,
             report_issue: Button::Icon,
+            worktree_banner: true,
         }
     );
     assert_eq!(config.unknown_keys, ["status_bar.clock"]);
@@ -87,6 +98,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
             theme: Button::Icon,
             shortcuts: Button::Hidden,
             report_issue: Button::Icon,
+            worktree_banner: true,
         }
     );
     for edit in [

@@ -78,6 +78,8 @@ pub(super) struct Row<'a> {
     pub(super) expanded: bool,
     /// Where the entry stands, when it is a tool call.
     pub(super) tool: Option<ToolState>,
+    /// Natural width of rich content a fitted bubble should admit when it fits.
+    pub(super) preferred_width: Option<Pixels>,
     pub(super) content: Div,
 }
 

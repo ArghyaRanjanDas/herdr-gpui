@@ -14,6 +14,7 @@ mod excerpt;
 mod frame;
 mod guests;
 mod harnesses;
+mod history;
 mod media;
 mod naming;
 mod notices;
